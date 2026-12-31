@@ -17,6 +17,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import sqlglot
@@ -89,11 +90,6 @@ class BronzeContractReport:
     skipped_optional_tables: tuple[str, ...] = field(default_factory=tuple)
 
     def format_error(self) -> str:
-        """Render a human-readable multi-line diagnostic report for contract violations.
-
-        Returns:
-            Formatted summary listing mode, ERP, tier, and per-violation remediation.
-        """
         lines = [
             (
                 f"[BRONZE CONTRACT GATE FAILED] mode={self.source_mode}, erp={self.source_erp}, "
@@ -114,11 +110,6 @@ class BronzeSchemaContractError(RuntimeError):
     """Raised when DuckDB Bronze tables fail pre-dbt schema contract validation."""
 
     def __init__(self, report: BronzeContractReport) -> None:
-        """Store the structured ``BronzeContractReport`` and initialize ``RuntimeError``.
-
-        Args:
-            report: Structured Bronze schema contract violation report.
-        """
         self.report = report
         super().__init__(report.format_error())
 
@@ -149,12 +140,7 @@ class UpstreamProbeReport:
     tables: tuple[UpstreamTableProbe, ...] = field(default_factory=tuple)
 
     def format_summary(self) -> str:
-        """Render a human-readable upstream probe summary table.
-
-        Returns:
-            Multi-line summary string reporting probe backend, coverage, and per-table status.
-        """
-        # Build top-level probe header with backend, mode, ERP, tier, and column coverage %.
+        """Render a human-readable upstream probe summary table."""
         status_word = "PASSED" if self.passed else "GAPS DETECTED"
         lines = [
             (
@@ -177,19 +163,11 @@ class UpstreamProbeReport:
 
 
 def _iter_select_direct_columns(select_node: exp.Select) -> list[tuple[exp.Column, bool]]:
-    """Collect ``(exp.Column, is_post_projection)`` references directly owned by a ``SELECT``.
+    """Yield ``(exp.Column, is_post_projection)`` belonging directly to ``select_node``.
 
-    Stops recursion at nested ``Select``, ``With``, and ``Subquery`` boundaries
-    so inner CTE/subquery column names are resolved against their own local
-    ``FROM``/``JOIN`` table aliases instead of leaking outward. ``is_post_projection``
-    marks references inside ``GROUP BY``, ``HAVING``, or ``ORDER BY`` where
-    unqualified names may alias ``SELECT`` outputs.
-
-    Args:
-        select_node: A ``sqlglot.exp.Select`` AST node.
-
-    Returns:
-        List of ``(exp.Column, is_post_projection)`` tuples scoped to ``select_node``.
+    ``is_post_projection`` is ``True`` inside ``GROUP BY``, ``HAVING``, and ``ORDER BY``
+    where unqualified names may reference ``SELECT`` output aliases rather than
+    upstream table columns, and ``False`` inside ``SELECT``, ``WHERE``, and ``JOIN``.
     """
     # Track AST node IDs for post-projection clauses where SELECT aliases are valid identifiers.
     post_nodes = {
@@ -201,13 +179,6 @@ def _iter_select_direct_columns(select_node: exp.Select) -> list[tuple[exp.Colum
     cols: list[tuple[exp.Column, bool]] = []
 
     def _walk(node: exp.Expr, post_proj: bool) -> None:
-        """Recursively collect ``exp.Column`` nodes while stopping at nested query scopes.
-
-        Args:
-            node: Current ``sqlglot`` expression node being visited.
-            post_proj: Whether traversal has entered a ``GROUP BY``/``HAVING``/``ORDER BY`` subtree.
-        """
-        # Do not descend into child SELECT/WITH/Subquery nodes (they resolve their own aliases).
         if node is not select_node and isinstance(node, (exp.Select, exp.With, exp.Subquery)):
             return
         # Propagate post-projection flag once traversal enters GROUP BY, HAVING, or ORDER BY.
@@ -230,35 +201,11 @@ def _extract_source_columns_from_sql(
     warnings: list[str] | None = None,
     compiled_sql_path: Path | None = None,
 ) -> dict[tuple[str, str], set[str]]:
-    """Parse Jinja + DuckDB SQL to extract referenced columns per ``source()``.
-
-    Substitutes ``{{ source('src', 'tbl') }}``, ``{{ sis_source('tbl') }}``, and
-    ``{{ external_source('tbl') }}`` macros with deterministic dummy table
-    identifiers so ``sqlglot`` can parse the SQL AST without invoking dbt's
-    Jinja compiler, then maps qualified and unqualified column references back
-    to ``(source_name, table_name)``.
-
-    Args:
-        sql_text: Raw dbt model SQL file contents.
-        model_label: Relative model label for warning context.
-        warnings: Optional list receiving AST parse fallback warnings.
-        compiled_sql_path: Optional compiled SQL path used if raw AST parsing fails.
-
-    Returns:
-        Mapping ``{(source_name, table_name): {column_name, ...}}`` in lowercase.
-    """
+    """Parse Jinja+DuckDB SQL using sqlglot to map `(source_name, table_name)` -> referenced columns."""
     alias_to_source: dict[str, tuple[str, str]] = {}
     counter = 0
 
     def _replace_source(m: re.Match[str]) -> str:
-        """Substitute ``{{ source(src, tbl) }}`` with a unique SQL placeholder table.
-
-        Args:
-            m: Regex match containing named ``src`` and ``tbl`` groups.
-
-        Returns:
-            Deterministic dummy table identifier registered in ``alias_to_source``.
-        """
         nonlocal counter
         counter += 1
         key = (m.group("src").lower(), m.group("tbl").lower())
@@ -268,14 +215,6 @@ def _extract_source_columns_from_sql(
         return placeholder
 
     def _replace_sis_source(m: re.Match[str]) -> str:
-        """Substitute ``{{ sis_source(tbl) }}`` with a unique ``raw_sis`` SQL placeholder.
-
-        Args:
-            m: Regex match containing the named ``tbl`` group.
-
-        Returns:
-            Deterministic dummy table identifier registered in ``alias_to_source``.
-        """
         nonlocal counter
         counter += 1
         key = ("raw_sis", m.group("tbl").lower())
@@ -285,15 +224,6 @@ def _extract_source_columns_from_sql(
         return placeholder
 
     def _replace_external_source(m: re.Match[str]) -> str:
-        """Substitute ``{{ external_source(tbl) }}`` with a unique ``raw_external`` SQL placeholder.
-
-        Args:
-            m: Regex match containing the named ``tbl`` group.
-
-        Returns:
-            Deterministic dummy table identifier registered in ``alias_to_source``.
-        """
-        # Increment placeholder counter and bind table name to `raw_external`.
         nonlocal counter
         counter += 1
         key = ("raw_external", m.group("tbl").lower())
@@ -400,15 +330,6 @@ def _active_csv_tables_for_tier(
     tier: int,
     registry: CanonicalEntitiesRegistry | None = None,
 ) -> set[str]:
-    """Return expected raw CSV table names allowed for the configured ingestion tier.
-
-    Args:
-        tier: Progressive ingestion tier (``1`` core, ``2`` mid, ``3`` full).
-        registry: Optional preloaded canonical entity contract registry.
-
-    Returns:
-        Lowercase set of CSV source table names.
-    """
     reg = load_canonical_entities() if registry is None else registry
     if tier in (1, 2):
         return reg.csv_tables_for_tier(tier)
@@ -426,20 +347,7 @@ def _collect_expected_contracts(
     present_tables: set[tuple[str, str]] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[dict[tuple[str, str], tuple[str, set[str]]], list[str]]:
-    """Collect expected Bronze ``(schema, table) -> (model_path, cols)`` contracts.
-
-    Args:
-        config: Active connector configuration (synthetic vs. campus ERP + tier).
-        models_dir: Path to dbt ``university_analytics/models``.
-        registry: Optional canonical entity contract registry override.
-        warnings: Optional list capturing AST parse warnings.
-        present_tables: Present ``(schema, table)`` tuples discovered in DuckDB.
-        env: Optional environment mapping for external source checks.
-
-    Returns:
-        Tuple ``(expected_map, skipped_optional_tables)``.
-    """
-    # Load canonical entity registry and initialize contract expectation / skip accumulators.
+    """Return `(expected_map, skipped_optional)` for active mode, ERP, and tier."""
     reg = load_canonical_entities() if registry is None else registry
     expected: dict[tuple[str, str], tuple[str, set[str]]] = {}
     skipped_optional: list[str] = []
@@ -597,27 +505,7 @@ def validate_bronze_schema_contract(
     fail_on_error: bool = True,
     registry: CanonicalEntitiesRegistry | None = None,
 ) -> BronzeContractReport:
-    """Validate that DuckDB Bronze tables & columns satisfy dbt SQL contracts.
-
-    Queries ``information_schema.columns`` in read-only mode on DuckDB and
-    verifies every table and column referenced by active dbt staging/adapter SQL
-    files is present before running ``dbt build``.
-
-    Args:
-        config: Optional connector configuration override; loads from env when omitted.
-        duckdb_path: Optional override path to the DuckDB lakehouse file.
-        models_dir: Path to dbt ``university_analytics/models``.
-        fail_on_error: When ``True``, raise ``BronzeSchemaContractError`` if any
-            violation is found.
-
-    Returns:
-        ``BronzeContractReport`` summarizing checked table/column counts and any
-        contract violations.
-
-    Raises:
-        BronzeSchemaContractError: If ``fail_on_error`` is ``True`` and one or
-            more expected tables or columns are missing.
-    """
+    """Validate that DuckDB Bronze tables & columns satisfy dbt adapter/staging SQL contracts."""
     cfg = load_connector_config() if config is None else config
     db_path = duckdb_path or cfg.duckdb_path
     reg = load_canonical_entities() if registry is None else registry
@@ -763,20 +651,7 @@ def probe_upstream_sources(
     models_dir: Path = DBT_MODELS_DIR,
     registry: CanonicalEntitiesRegistry | None = None,
 ) -> UpstreamProbeReport:
-    """Perform read-only upstream schema introspection against configured connectors (``PROBE=1``).
-
-    Args:
-        config: Optional preloaded ``ConnectorConfig``; reads environment if ``None``.
-        csv_dir: Optional directory of campus CSV extracts for header-only probing.
-        sql_uri: Optional read-only SQLAlchemy URI for live ERP schema introspection.
-        duckdb_path: Optional DuckDB file override for fallback local inspection.
-        models_dir: Root dbt models directory used to derive expected column contracts.
-        registry: Optional preloaded ``CanonicalEntitiesRegistry``.
-
-    Returns:
-        ``UpstreamProbeReport`` summarizing table/column coverage across the probed backend.
-    """
-    # Resolve active connector config, canonical registry, and optional CSV/SQL probe inputs.
+    """Perform read-only upstream schema introspection against configured connectors (``PROBE=1``)."""
     cfg = load_connector_config() if config is None else config
     reg = load_canonical_entities() if registry is None else registry
     # Resolve optional campus CSV directory from argument or `CAMPUS_CSV_DIR`.
@@ -820,8 +695,13 @@ def probe_upstream_sources(
         probe_backend = "sql"
         import sqlalchemy as sa
 
-        # Collect expected vendor columns from the ERP's tier-scoped SQL table specs.
-        for spec in get_table_specs_for_erp(cfg.source_erp, cfg.ingestion_tier):  # type: ignore[arg-type]
+        if cfg.source_erp == "banner":
+            sql_erp: Literal["banner", "peoplesoft", "jenzabar"] = "banner"
+        elif cfg.source_erp == "peoplesoft":
+            sql_erp = "peoplesoft"
+        else:
+            sql_erp = "jenzabar"
+        for spec in get_table_specs_for_erp(sql_erp, cfg.ingestion_tier):
             expected_map[spec.table_name.lower()] = {c.lower() for c in spec.included_columns}
         engine = sa.create_engine(resolved_sql_uri)
         try:
@@ -929,21 +809,7 @@ def scaffold_adapter_files(
     ingestion_tier: int = 3,
     registry: CanonicalEntitiesRegistry | None = None,
 ) -> tuple[Path, list[Path]]:
-    """Generate starter dbt adapter SQL views, ``sources.yml``, and crosswalk CSV skeletons.
-
-    Args:
-        erp: Lowercase ERP slug matching ``^[a-z][a-z0-9_]{1,31}$``.
-        out_dir: Optional output directory; defaults to ``data/exports/scaffold/<erp>``.
-        ingestion_tier: Maximum canonical entity tier (1–3) to scaffold.
-        registry: Optional preloaded ``CanonicalEntitiesRegistry``.
-
-    Returns:
-        Tuple ``(target_dir, written_file_paths)`` for all generated adapter and seed files.
-
-    Raises:
-        ValueError: If ``erp`` fails identifier validation.
-    """
-    # Validate ERP slug strictly before constructing filesystem paths or SQL identifiers.
+    """Generate starter dbt adapter SQL views, ``sources.yml``, and crosswalk CSV skeletons."""
     slug = erp.strip().lower()
     if not _ERP_SLUG_RE.fullmatch(slug):
         raise ValueError(f"Invalid ERP slug {erp!r}; expected lowercase identifier matching ^[a-z][a-z0-9_]{{1,31}}$.")

@@ -43,13 +43,6 @@ def resolve_ods_topology(env_map: Mapping[str, str] | None = None) -> dict[str, 
       - External Central-IT-hosted PostgreSQL ODS (`ODS_POSTGRES_HOST` set to an external host).
       - Lean lakehouse-only or existing SQL Server / Oracle reporting ODS (`INGESTION_TARGET=lakehouse`
         with zero per-source `postgres_ods` targets).
-
-    Args:
-        env_map: Optional environment variable mapping; defaults to ``os.environ``.
-
-    Returns:
-        Dictionary containing ``mode``, ``uses_local_postgres``, ``is_external_postgres``,
-        ``ods_host``, ``default_target``, and normalized ``source_targets``.
     """
     # Normalize base source mode, default ingestion target, and optional external ODS hostname.
     src = os.environ if env_map is None else env_map
@@ -129,16 +122,7 @@ DEFAULT_GEMMA_CPU_2BIT_MODEL = "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL
 
 
 def detect_host_ollama_reachable(url: str = "http://127.0.0.1:11434/api/tags", timeout_s: float = 1.0) -> bool:
-    """Return ``True`` when a native Ollama server is listening on the host.
-
-    Args:
-        url: Local Ollama tags endpoint URL to probe.
-        timeout_s: HTTP socket timeout in seconds.
-
-    Returns:
-        ``True`` if Ollama responds with HTTP 200, else ``False``.
-    """
-    # Issue lightweight GET to Ollama tags endpoint and catch connection/timeout errors.
+    """Return True when a native Ollama server is listening on the host."""
     try:
         with urlopen(url, timeout=timeout_s) as resp:
             return int(getattr(resp, "status", 200)) == 200
@@ -149,15 +133,7 @@ def detect_host_ollama_reachable(url: str = "http://127.0.0.1:11434/api/tags", t
 def detect_nvidia_gpu_and_runtime(
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> tuple[bool, bool]:
-    """Return ``(has_nvidia_gpu, has_nvidia_docker_runtime)`` without raising on CPU/macOS hosts.
-
-    Args:
-        cmd_runner: Optional subprocess runner callback for deterministic unit testing.
-
-    Returns:
-        Tuple ``(has_nvidia_gpu, has_nvidia_docker_runtime)``.
-    """
-    # Probe NVIDIA GPU hardware via `nvidia-smi -L`, then inspect Docker runtimes if found.
+    """Return (has_nvidia_gpu, has_nvidia_docker_runtime) without raising on CPU/macOS hosts."""
     runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
     has_gpu = False
     # Check `nvidia-smi` existence (or injected mock runner) before invoking GPU probe.
@@ -186,24 +162,7 @@ def resolve_ollama_topology(
     host_ollama_probe: Callable[[], bool] | None = None,
     nvidia_probe: Callable[[], tuple[bool, bool]] | None = None,
 ) -> dict[str, object]:
-    """Resolve host-GPU-first -> 2-bit Gemma 4 26B MoE CPU-fallback Ollama routing.
-
-    Args:
-        eduoss_env: Active deployment mode (``dev``, ``demo``, ``sandbox``, ``production``).
-        security_profile: Active security posture (``demo`` or ``standup``).
-        configured_upstream: Explicit ``EDUOSS_OLLAMA_UPSTREAM`` override, if set.
-        configured_model: Explicit ``OLLAMA_MODEL`` override, if set.
-        gpu_profile_requested: Whether Compose ``gpu`` profile was requested.
-        allow_cpu_fallback: Permit falling back to 2-bit quantized Gemma 4 GGUF on CPU hosts.
-        system_name: Optional OS name override for tests (e.g. ``"Darwin"``).
-        machine_arch: Optional CPU arch override for tests (e.g. ``"arm64"``).
-        host_ollama_probe: Optional host Ollama reachability probe callback.
-        nvidia_probe: Optional NVIDIA GPU/runtime probe callback.
-
-    Returns:
-        Topology dictionary containing ``upstream``, ``model``, and hardware detection flags.
-    """
-    # Detect Apple Silicon MLX host architecture and probe local Ollama / NVIDIA hardware.
+    """Resolve host-GPU-first -> 2-bit Gemma 4 26B MoE CPU-fallback Ollama routing."""
     sys_name = system_name if system_name is not None else platform.system()
     arch = machine_arch if machine_arch is not None else platform.machine()
     is_apple_silicon = sys_name == "Darwin" and arch.lower() in {"arm64", "aarch64"}
@@ -268,32 +227,23 @@ def resolve_ollama_topology(
 
 
 def is_production_env() -> bool:
-    """Return ``True`` when ``EDUOSS_ENV=production`` or ``EDUOSS_SECURITY_PROFILE=standup``.
-
-    Returns:
-        Boolean indicating whether standup or production hardening is active.
-    """
-    # Resolve active runtime tier and security profile to gate demo fixtures.
+    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup."""
     env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
     return env_mode == "production" or sec_profile == "standup"
 
 
 def origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host path prefix (e.g. ``/helpdesk``, ``/superset``) to obtain the root origin.
-
-    Args:
-        url: Configured public URL possibly ending in ``path_prefix``.
-        path_prefix: Expected single-host reverse-proxy mount path to strip.
-
-    Returns:
-        Normalized origin URL without trailing slash or ``path_prefix``.
-    """
-    # Parse scheme and host so single-host path routes resolve cleanly to origin.
+    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
     parsed = urlparse(url)
     if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
         return f"{parsed.scheme}://{parsed.netloc}"
     return url.rstrip("/")
+
+
+def resolve_mlflow_tracking_uri(explicit: str | None = None) -> str:
+    """Resolve active MLflow tracking URI from an explicit argument or `MLFLOW_TRACKING_URI`."""
+    return (explicit if explicit is not None else os.getenv("MLFLOW_TRACKING_URI", "")).strip()
 
 
 def resolve_duckdb_path(
@@ -301,32 +251,14 @@ def resolve_duckdb_path(
     default_rel: str = "data/university_lakehouse.duckdb",
     env_var: str = "DUCKDB_PATH",
 ) -> Path:
-    """Resolve ``DUCKDB_PATH`` relative to ``repo_root`` when not already absolute.
-
-    Args:
-        repo_root: Repository root directory.
-        default_rel: Default relative DuckDB path when ``env_var`` is unset.
-        env_var: Environment variable name to inspect.
-
-    Returns:
-        Absolute resolved ``Path`` to the DuckDB file.
-    """
-    # Resolve absolute paths verbatim and anchor relative paths against `repo_root`.
+    """Resolve DUCKDB_PATH relative to `repo_root` when not already absolute."""
     raw = os.getenv(env_var, "").strip() or default_rel
     p = Path(raw)
     return p if p.is_absolute() else (repo_root / p).resolve()
 
 
 def parse_env_file(env_path: Path) -> dict[str, str]:
-    """Parse a ``.env`` file using pure stdlib without requiring ``python-dotenv``.
-
-    Args:
-        env_path: Path to ``.env`` file.
-
-    Returns:
-        Dictionary of parsed ``KEY: VALUE`` pairs.
-    """
-    # Return empty dictionary immediately when `.env` does not exist.
+    """Parse a `.env` file using pure stdlib without requiring `python-dotenv`."""
     if not env_path.is_file():
         return {}
     parsed: dict[str, str] = {}
@@ -345,12 +277,7 @@ def parse_env_file(env_path: Path) -> dict[str, str]:
 
 
 def load_env_defaults(env_path: Path) -> None:
-    r"""Load ``.env`` via ``python-dotenv`` when installed, falling back to pure-stdlib parsing.
-
-    Args:
-        env_path: Path to ``.env`` file.
-    """
-    # Do nothing when `.env` is absent so host environment remains untouched.
+    r"""Load `.env` via python-dotenv when installed, falling back to pure-stdlib parsing."""
     if not env_path.is_file():
         return
     # Fall back to `parse_env_file` + `os.environ.setdefault` when `python-dotenv` is missing.
@@ -365,28 +292,12 @@ def load_env_defaults(env_path: Path) -> None:
 
 
 def venv_bin_dir(repo_root: Path) -> Path:
-    r"""Return ``.venv/Scripts`` on Windows or ``.venv/bin`` on POSIX.
-
-    Args:
-        repo_root: Repository root directory containing ``.venv``.
-
-    Returns:
-        Path to the virtual environment's executable directory.
-    """
+    r"""Return `.venv/Scripts` on Windows or `.venv/bin` on POSIX."""
     return repo_root / ".venv" / ("Scripts" if os.name == "nt" else "bin")
 
 
 def venv_executable(name: str, repo_root: Path) -> Path:
-    r"""Resolve an executable inside ``.venv``, appending ``.exe`` on Windows when needed.
-
-    Args:
-        name: Base executable name (e.g. ``"python"``, ``"dbt"``).
-        repo_root: Repository root directory.
-
-    Returns:
-        Path to the target executable inside ``.venv``.
-    """
-    # Check `.exe` binary variant on Windows before falling back to extensionless name.
+    r"""Resolve an executable inside `.venv`, appending `.exe` on Windows when needed."""
     bin_dir = venv_bin_dir(repo_root)
     if os.name == "nt" and not name.lower().endswith(".exe"):
         exe = bin_dir / f"{name}.exe"
@@ -397,16 +308,7 @@ def venv_executable(name: str, repo_root: Path) -> Path:
 
 
 def container_logs_tail(container: str, lines: int = 25) -> str:
-    r"""Return the trailing log lines from a Docker container for error diagnostics.
-
-    Args:
-        container: Docker container name or ID.
-        lines: Number of trailing lines to retrieve.
-
-    Returns:
-        Formatted diagnostic block, or empty string if no output was captured.
-    """
-    # Capture combined stdout/stderr tail from `docker logs` without raising.
+    r"""Return the trailing log lines from a Docker container for error diagnostics."""
     res = subprocess.run(
         ["docker", "logs", "--tail", str(lines), container],
         capture_output=True,
@@ -419,16 +321,7 @@ def container_logs_tail(container: str, lines: int = 25) -> str:
 
 
 def wait_for_container_healthy(container: str, timeout_s: int = 180) -> None:
-    """Poll ``docker inspect`` until a container reports ``healthy`` or ``running``.
-
-    Args:
-        container: Docker container name.
-        timeout_s: Maximum wait time in seconds before raising ``RuntimeError``.
-
-    Raises:
-        RuntimeError: If the container exits unexpectedly or exceeds ``timeout_s``.
-    """
-    # Poll container health/state every 2 seconds until healthy or exited.
+    """Poll `docker inspect` until a container reports `healthy` or `running`."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         # Query Docker health status if configured, else fall back to container running status.
@@ -458,16 +351,7 @@ def wait_for_container_healthy(container: str, timeout_s: int = 180) -> None:
 
 
 def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
-    """Poll an init container until it exits with status code ``0``.
-
-    Args:
-        container: One-shot init container name.
-        timeout_s: Maximum wait time in seconds before raising ``RuntimeError``.
-
-    Raises:
-        RuntimeError: If the init container exits non-zero or times out.
-    """
-    # Poll init container status/exit code every 3 seconds until `exited:0`.
+    """Poll an init container until it exits with status code 0."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         res = subprocess.run(
@@ -492,20 +376,7 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def resolve_blueprint_path(relative_path: str, repo_root: Path) -> Path:
-    """Resolve a Layer 1/2 blueprint asset, preferring an optional override directory.
-
-    Checks ``EDUOSS_BLUEPRINT_DIR`` first while guarding against directory traversal
-    outside the configured override root, then falls back to ``repo_root``.
-
-    Args:
-        relative_path: Blueprint-relative file path to locate.
-        repo_root: Default repository root used when no override file exists.
-
-    Returns:
-        Resolved ``Path`` pointing to the override file if present, otherwise under
-        ``repo_root``.
-    """
-    # Check for an operator-supplied blueprint overlay directory before using repo defaults.
+    """Resolve a Layer 1/2 blueprint asset, preferring an optional EDUOSS_BLUEPRINT_DIR override if present."""
     override_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
     if override_root:
         # Resolve the candidate and reject path traversal escaping the override root.
@@ -524,16 +395,7 @@ def resolve_local_ca_verify(
     repo_root: Path,
     env_map: dict[str, str] | None = None,
 ) -> bool | str:
-    """Return configured local CA bundle path for HTTPS probes, or ``True`` for system trust.
-
-    Args:
-        repo_root: Repository root containing ``deploy/tls/certs/ca.crt``.
-        env_map: Optional environment mapping overriding ``os.environ``.
-
-    Returns:
-        Filesystem path string to the discovered CA certificate, or ``True``.
-    """
-    # Check explicit `EDUOSS_CA_CERT` override before probing demo/standup CA locations.
+    """Return configured local CA bundle path for HTTPS probes, or True for system trust."""
     src = env_map if env_map is not None else os.environ
     explicit = str(src.get("EDUOSS_CA_CERT", "")).strip()
     if explicit:
@@ -581,19 +443,7 @@ def compose_cmd(
     project: str | None = None,
     extra_compose_files: tuple[str, ...] = (),
 ) -> list[str]:
-    """Build a canonical ``docker compose`` CLI invocation across lifecycle scripts.
-
-    Args:
-        repo_root: Repository root containing Compose manifest files.
-        compose_file: Primary Compose YAML path relative to ``repo_root``.
-        profiles: Compose ``--profile`` names to activate.
-        project: Optional isolated Compose project name (``-p``).
-        extra_compose_files: Additional overlay Compose YAML paths relative to ``repo_root``.
-
-    Returns:
-        Argument list beginning with ``["docker", "compose", ...]``.
-    """
-    # Assemble base `-f` flags for primary and overlay Compose manifests.
+    """Build a canonical `docker compose` CLI invocation across lifecycle scripts."""
     cmd = ["docker", "compose", "-f", str(repo_root / compose_file)]
     for extra_file in extra_compose_files:
         cmd.extend(["-f", str(repo_root / extra_file)])
@@ -616,21 +466,7 @@ def docker_exec(
     env_vars: dict[str, str] | None = None,
     ui: StepProgress | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute a command inside a running Docker container with optional stdin and ``StepProgress`` routing.
-
-    Args:
-        container: Running Docker container name.
-        cmd: Command argv list to execute inside ``container``.
-        stdin_path: Optional host file path streamed into container stdin.
-        stdin_text: Optional raw string passed to container stdin.
-        check: Raise ``CalledProcessError`` when non-zero exit occurs.
-        env_vars: Optional container-scoped environment variables (``-e``).
-        ui: Optional ``StepProgress`` controller for quiet log capture vs verbose streaming.
-
-    Returns:
-        Completed subprocess result object.
-    """
-    # Build `docker exec` argv with optional `-e` environment flags and `-i` stdin pipe.
+    """Execute a command inside a running Docker container with optional stdin and StepProgress routing."""
     full = ["docker", "exec"]
     for key, val in (env_vars or {}).items():
         full.extend(["-e", f"{key}={val}"])
@@ -648,20 +484,24 @@ def docker_exec(
     return subprocess.run(full, input=payload, text=True, check=check)
 
 
+def is_remote_target(base_url: str) -> bool:
+    """Return True when `base_url` points to a non-loopback remote Center Node."""
+    cleaned = base_url.strip()
+    if not cleaned:
+        return False
+    host = (urlparse(cleaned).hostname or "localhost").strip().lower()
+    return host not in _LOOPBACK_HOSTS
+
+
 def detect_active_compose_project(
     preferred: tuple[str, ...] = ("eduoss_demo", "eduoss_prod", "eduoss"),
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    *,
+    target_base_url: str | None = None,
 ) -> str | None:
-    """Detect a running zero-trust Compose project (with an active dagster-webserver helper container).
-
-    Args:
-        preferred: Ordered Compose project prefixes checked first when multiple stacks run.
-        cmd_runner: Optional subprocess runner callback for unit tests.
-
-    Returns:
-        Detected Compose project name, or ``None`` if Docker is unavailable or no stack is active.
-    """
-    # Query running Docker container names unless Docker CLI is absent on this host.
+    """Detect a running zero-trust Compose project on the local host (always None for remote targets)."""
+    if target_base_url and is_remote_target(target_base_url):
+        return None
     runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
     if cmd_runner is None and shutil.which("docker") is None:
         return None
@@ -689,19 +529,7 @@ def run_in_app_network(
     env_vars: dict[str, str] | None = None,
     timeout: int = 45,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command inside the active zero-trust ``eduoss_data_internal`` network via dagster-webserver.
-
-    Args:
-        project: Active Compose project prefix owning ``<project>-dagster-webserver-1``.
-        cmd: Command argv list to execute inside the container.
-        stdin_text: Optional UTF-8 text piped to container stdin.
-        env_vars: Optional container-scoped environment variables (``-e``).
-        timeout: Maximum execution time in seconds before raising ``TimeoutExpired``.
-
-    Returns:
-        Completed subprocess result capturing stdout, stderr, and exit code.
-    """
-    # Build `docker exec` invocation with optional env vars and interactive stdin piping.
+    """Run a command inside the active zero-trust `eduoss_data_internal` network via dagster-webserver."""
     full = ["docker", "exec"]
     for key, val in (env_vars or {}).items():
         full.extend(["-e", f"{key}={val}"])
@@ -714,15 +542,7 @@ def run_in_app_network(
 
 
 def cleanup_managed_user_workspaces(remove: bool = True) -> list[str]:
-    """Stop (and optionally remove) dynamically brokered ``eduoss.component=user-workspace`` containers.
-
-    Args:
-        remove: When ``True``, force-remove containers (``docker rm -f``); else stop in place.
-
-    Returns:
-        List of container IDs discovered and stopped/removed.
-    """
-    # Return early on hosts without Docker CLI installed.
+    """Stop (and optionally remove) dynamically brokered `eduoss.component=user-workspace` containers."""
     if not shutil.which("docker"):
         return []
     # Enumerate all brokered user-workspace container IDs by their managed Docker label.
@@ -746,15 +566,7 @@ def cleanup_managed_user_workspaces(remove: bool = True) -> list[str]:
 
 
 def resolve_portal_base_url(env_map: dict[str, str] | None = None) -> str:
-    """Resolve canonical HTTPS portal base URL (matching Caddy ``default_sni`` / SAN).
-
-    Args:
-        env_map: Optional environment mapping overriding ``os.environ``.
-
-    Returns:
-        Canonical base URL without a trailing slash (e.g. ``"https://localhost"``).
-    """
-    # Honor explicit EDUOSS_BASE_URL override before constructing from EDUOSS_DOMAIN.
+    """Resolve canonical HTTPS portal base URL (matching Caddy default_sni / SAN)."""
     src = env_map if env_map is not None else os.environ
     explicit = str(src.get("EDUOSS_BASE_URL", "")).strip().rstrip("/")
     if explicit:
@@ -771,18 +583,7 @@ def load_merged_env(
     include_os_environ: bool = True,
     env_override: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Merge repository env files, process environment, and explicit overrides deterministically.
-
-    Args:
-        repo_root: Repository root directory containing relative env files.
-        filenames: Ordered env filenames loaded from lowest to highest precedence.
-        include_os_environ: Whether to layer live ``os.environ`` above parsed env files.
-        env_override: Optional highest-precedence dictionary layered last.
-
-    Returns:
-        Merged string-to-string environment mapping.
-    """
-    # Layer env files in caller-specified order from base defaults upward.
+    """Merge repository env files, process environment, and explicit overrides deterministically."""
     merged: dict[str, str] = {}
     for fname in filenames:
         merged.update(parse_env_file(repo_root / fname))
@@ -796,19 +597,7 @@ def load_merged_env(
 
 
 def load_python_module(module_name: str, path: Path) -> Any:
-    """Load an arbitrary repository Python file cleanly via ``importlib`` without mutating ``sys.path``.
-
-    Args:
-        module_name: Synthetic module name registered in the loaded module object.
-        path: Filesystem path to the Python source file to execute.
-
-    Returns:
-        Executed Python module object.
-
-    Raises:
-        RuntimeError: If ``importlib`` cannot create a module spec or loader for ``path``.
-    """
-    # Build a file-backed module spec and fail fast if the target path cannot be loaded.
+    """Load an arbitrary repository Python file cleanly via importlib without mutating sys.path."""
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load Python module spec from {path}")

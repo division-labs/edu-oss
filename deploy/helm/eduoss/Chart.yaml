@@ -3,5 +3,5 @@ name: eduoss
 description: EduOSS Higher-Education Lakehouse, Governance, BI & Multi-Office Workspace
   Platform
 type: application
-version: 0.6.0-rc.2
-appVersion: 0.6.0-rc.2
+version: 0.6.0
+appVersion: 0.6.0

@@ -37,7 +37,7 @@ review_cycle: semiannual
 
     ---
 
-    Orthogonal `Sensitivity` (`L1`–`L4`) × `FERPA` (`T1`–`T4`), canonical metric variants, `n < 10` masking, and IRB rules.
+    Independent `Sensitivity` (`L1`–`L4`) and `FERPA` (`T1`–`T4`) tags, canonical metric variants, `n < 10` masking, and IRB rules.
 
     [Business Glossary & Variants](governance/business-glossary-and-metrics.md) · [Dual-Axis Classification](governance/data-classification-and-ferpa.md)
 
@@ -94,6 +94,6 @@ flowchart LR
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL, Cookbook hybrid RAG (`Auto \| Data \| Cookbook`) & Superset/Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`/eduai/`](https://localhost/eduai/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`/dagster/`](https://localhost/dagster/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`/governance/`](https://localhost/governance/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk/`](https://localhost/helpdesk/) |
+| **Frappe Helpdesk & `Frappe Hub`** | 4-Tier SLA Service Desk, `Frappe Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk/`](https://localhost/helpdesk/) |
 | **Projects (`/projects/`)** | Epics, term-card Gantt timeline, SOP Cycles, Work Reports & Effort Scales | OIDC SSO (`admin`, `ir_analyst`, hidden from `provost_user`/`dean_eng_user` by default) | [`/projects/`](https://localhost/projects/) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & `lakehouse-statutory-filings` vault (`manifest.json`, `receipts/`) | `minioadmin` / `change_me_local_minio` (scoped `statutory-reader` in standup) | [`/minio/`](https://localhost/minio/) |

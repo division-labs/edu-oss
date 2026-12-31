@@ -194,19 +194,6 @@ OUTCOME_SALARY_BY_PLAN = {
 
 
 def regime_params(term_code: str) -> dict[str, float]:
-    """Return historical regime probabilities for instructional modality and outcomes.
-
-    Encodes three empirical institutional regimes across 2018-2026: COVID shock
-    (``20203``-``20213``), post-COVID Common App surge (``>= 2022``), and
-    pre-COVID baseline (``<= 20201``).
-
-    Args:
-        term_code: Five-digit SIS term code (e.g. ``"20253"`` for Fall 2025).
-
-    Returns:
-        Dictionary of normalized weights and rates used during synthetic student,
-        application, registration, and financial-aid generation.
-    """
     yr = int(term_code[:4])
     if term_code in ("20203", "20211", "20213"):
         # COVID-19 shock: online/hybrid surge, test-optional drop, higher PF/WDRL, HEERF grants.
@@ -272,21 +259,7 @@ _BULK_TRIGGER_TABLES: tuple[str, ...] = (
 
 
 def _set_bulk_user_triggers(cur: psycopg2.extensions.cursor, *, enabled: bool) -> None:
-    """Toggle PostgreSQL ``USER`` audit triggers during atomic initial bulk ``COPY``.
-
-    Disabling ``trg_*_audit`` BEFORE INSERT triggers inside the seed transaction
-    avoids 2.5M+ PL/pgSQL trigger invocations because ``load_synthetic_sis``
-    already populates ``created_at`` and ``updated_at`` explicitly.
-
-    INVARIANT: Always pair ``enabled=False`` with ``enabled=True`` before
-    ``conn.commit()`` so subsequent OLTP writes and RLS tests still trigger audit
-    timestamping. Uses ``TRIGGER USER`` (not ``TRIGGER ALL``) so PostgreSQL
-    internal foreign-key constraint triggers stay enforced.
-
-    Args:
-        cur: Open ``psycopg2`` cursor inside the atomic seed transaction.
-        enabled: ``False`` to suspend user audit triggers, ``True`` to restore.
-    """
+    r"""Toggle user audit triggers during initial bulk COPY where timestamps are set explicitly."""
     verb = "ENABLE" if enabled else "DISABLE"
     for tbl in _BULK_TRIGGER_TABLES:
         cur.execute(f"ALTER TABLE {tbl} {verb} TRIGGER USER;")
@@ -298,22 +271,6 @@ def copy_rows(
     columns: list[str],
     rows: Iterable[tuple[object, ...]],
 ) -> int:
-    """Bulk-load rows into PostgreSQL via ``COPY ... FROM STDIN`` CSV streaming.
-
-    Serializes Python tuples into an in-memory ``StringIO`` CSV buffer with
-    ``\\N`` sentinel strings representing SQL ``NULL``, then streams them over
-    the wire via ``psycopg2.extensions.cursor.copy_expert``.
-
-    Args:
-        cur: Open ``psycopg2`` cursor.
-        table: Target PostgreSQL table name in ``public``.
-        columns: Ordered column names matching tuple positions in ``rows``.
-        rows: Iterable of row tuples to bulk-insert.
-
-    Returns:
-        Number of rows copied into ``table`` (0 if ``rows`` is empty).
-    """
-    # Materialize generators once so we can short-circuit empty batches cleanly.
     materialized = rows if isinstance(rows, list) else list(rows)
     count = len(materialized)
     if count == 0:
@@ -331,31 +288,11 @@ def copy_rows(
 
 
 def clamp(val: float, lo: float, hi: float) -> float:
-    """Clamp numeric ``val`` inclusively into ``[lo, hi]``.
-
-    Args:
-        val: Input float value.
-        lo: Lower bound.
-        hi: Upper bound.
-
-    Returns:
-        Bounded value within ``[lo, hi]``.
-    """
     return max(lo, min(hi, val))
 
 
 def assert_not_campus_initialized(data_dir: Path) -> None:
-    """Abort synthetic seeding if ``.campus_initialized`` exists in ``data_dir``.
-
-    INVARIANT: Protects real institution campus data from accidental truncation
-    by ``load_synthetic_sis.py``.
-
-    Args:
-        data_dir: Workspace ``data/`` directory path.
-
-    Raises:
-        RuntimeError: If ``data_dir/.campus_initialized`` is present.
-    """
+    r"""Abort synthetic seeding if `.campus_initialized` exists to protect real campus records."""
     marker = data_dir / ".campus_initialized"
     if marker.exists():
         # Refuse to TRUNCATE/reseed when real campus cutover marker is present.
@@ -366,16 +303,7 @@ def assert_not_campus_initialized(data_dir: Path) -> None:
 
 
 def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
-    """Write ``.synthetic_initialized`` provenance metadata for doctor/cutover checks.
-
-    Args:
-        data_dir: Workspace ``data/`` directory path.
-        scale: Synthetic dataset scale (``"ci"`` or ``"full"``).
-        seed: Deterministic random seed used for generation.
-
-    Returns:
-        Path to the written marker JSON file.
-    """
+    r"""Record a local `.synthetic_initialized` marker so production campus cutover cannot mix data."""
     import json
 
     # Ensure `data/` exists and stamp JSON provenance marker for cutover/doctor checks.
@@ -402,15 +330,6 @@ def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
 
 
 def main() -> None:
-    """Generate and bulk-load deterministic synthetic SIS OLTP data into PostgreSQL.
-
-    Parses ``--scale`` (``ci`` ~1k students vs. ``full`` ~100k base students) and
-    ``--seed``, disables WAL fsync stalls via ``SET LOCAL synchronous_commit = off``
-    inside a single atomic transaction, bulk-copies all reference, student,
-    finance, housing, advancement, and CDC ledger tables, and stamps
-    ``.synthetic_initialized``.
-    """
-    # Parse `--scale` (`ci` vs `full`) and deterministic `--seed` CLI options.
     parser = argparse.ArgumentParser(description="Load deterministic synthetic SIS data.")
     parser.add_argument("--scale", choices=["ci", "full"], default="ci")
     parser.add_argument("--seed", type=int, default=42)
@@ -618,8 +537,8 @@ def main() -> None:
     person_rows = []
     # (base_ability, is_first_gen, is_pell_base, entry_idx, career_code, admit_type, is_adult, is_covid_hs, is_vet, home_state)
     person_traits: dict[int, tuple[float, bool, bool, int, str, str, bool, bool, bool, str]] = {}
-    # Weight Fall terms 3x higher than Spring/Summer for realistic cohort entry waves.
-    fall_weighted = [3 if t[2] == "FALL" else 1 for t in terms[:-1]]
+    # Weight opening term (20183) higher to represent continuing upperclassmen already enrolled at warehouse start.
+    fall_weighted = [6 if idx == 0 else (3 if t[2] == "FALL" else 1) for idx, t in enumerate(terms[:-1])]
     state_weights = [28, 22, 18, 8, 6, 5, 4, 3, 3, 3]
 
     # Generate core person identity records (`n_students` + `n_faculty`) with demographics & MDM dupes.
@@ -1014,8 +933,6 @@ def main() -> None:
     gc.collect()
 
     def _flush_student_batch() -> None:
-        """Stream buffered student, academic, financial, and advancement rows via COPY and clear."""
-        # Flush extra Common App applicant person records accumulated in this 5k student batch.
         counts["persons"] += copy_rows(
             # Pass open cursor, target table, column list, and buffered career tuples.
             cur,
@@ -1395,16 +1312,6 @@ def main() -> None:
     gl_acc: dict[tuple[int, str], dict[str, float]] = {}
 
     def _gl_add(fy: int, camp: str, key: str, amt: float) -> None:
-        """Accumulate a bursar or financial-aid amount into the ``(fy, camp)`` GL ledger.
-
-        Args:
-            fy: Four-digit fiscal year (e.g. ``2025``).
-            camp: Campus code (e.g. ``"CAMP_01"``).
-            key: Ledger bucket key (``tuition_gross``, ``schol_allow``, ``aux_rev``,
-                or ``fed_grants``).
-            amt: Dollar amount in USD to accumulate.
-        """
-        # Lazily initialize FY/campus ledger bucket and increment named revenue/discount key.
         bucket = gl_acc.setdefault(
             (fy, camp),
             {"tuition_gross": 0.0, "schol_allow": 0.0, "aux_rev": 0.0, "fed_grants": 0.0},
@@ -1687,17 +1594,30 @@ def main() -> None:
             residency = None if rng.random() < 0.015 else rng.choices(["IN", "OUT", "REC", "INT"], weights=res_w)[0]
             # Model Pell eligibility (2024+ FAFSA expansion lifts Pell share slightly) and term GPA drag.
             is_pell = (career_code == "UG") and (is_pell_base or (aid_yr >= 2024 and rng.random() < 0.12))
-            stopout_gpa_drag = -0.68 if (will_stopout_y1 and not has_bursar_hold_risk) else (-0.12 if will_stopout_y1 else 0.0)
-            term_gpa = round(clamp(base_ability + stopout_gpa_drag - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.28), 0.5, 4.0), 3)
+            # Reflect realistic contemporaneous academic struggle ahead of Y1 stopout (except pure bursar-hold stopouts)
+            term_rng = random.Random(args.seed * 1000003 + pid * 97 + t_i * 31)
+            stopout_gpa_drag = -0.62 if (will_stopout_y1 and not has_bursar_hold_risk) else (-0.12 if will_stopout_y1 else 0.0)
+            term_gpa = round(clamp(base_ability + stopout_gpa_drag - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.36), 0.5, 4.0), 3)
 
             # Determine FT vs PT load, attempted/earned credits, and student type (`FTFT`, `TRNS`, `CONT`).
             pt_p = 0.85 if admit_type == "DUAL" else (0.58 if is_adult else (0.28 if will_stopout_y1 else 0.14))
             enr_load = "PT" if rng.random() < pt_p else "FT"
-            att_cr = 6.0 if admit_type == "DUAL" else (9.0 if enr_load == "PT" else 15.0)
+            if admit_type == "DUAL":
+                att_cr = float(term_rng.choices([3.0, 6.0], weights=[35, 65])[0])
+            elif enr_load == "PT":
+                att_cr = float(term_rng.choices([6.0, 9.0, 10.0, 11.0], weights=[25, 45, 15, 15])[0])
+            else:
+                ft_weights = [32, 16, 16, 20, 10, 4, 2] if will_stopout_y1 else [16, 12, 14, 32, 16, 6, 4]
+                att_cr = float(term_rng.choices([12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0], weights=ft_weights)[0])
             term_st_type = "CONT" if t_i > entry_idx else ("FTFT" if admit_type == "GRAD" else admit_type)
-            # Compute unearned credits from withdrawals, low GPA, or Y1 stopout struggle.
-            earned_drop = 6.0 if is_wdrl else (4.5 if (term_gpa < 2.0 or (will_stopout_y1 and term_gpa < 2.6)) else (3.0 if term_gpa < 2.3 else 0.0))
-            # Append term enrollment snapshot (`sis_student_term_record`).
+            if is_wdrl:
+                earned_drop = float(term_rng.choice([3.0, 6.0, 9.0]))
+            elif term_gpa < 2.0 or (will_stopout_y1 and term_gpa < 2.6):
+                earned_drop = float(term_rng.choices([0.0, 3.0, 4.0, 6.0, 9.0], weights=[12, 34, 18, 26, 10])[0])
+            elif term_gpa < 2.4:
+                earned_drop = float(term_rng.choices([0.0, 3.0, 4.0], weights=[48, 38, 14])[0])
+            else:
+                earned_drop = float(term_rng.choices([0.0, 3.0], weights=[90, 10])[0])
             str_rows.append((
                 # Person, career, term, campus, student type & enrollment status.
                 pid, cid, tcode, campus, term_st_type,
@@ -1816,33 +1736,40 @@ def main() -> None:
                         "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
                     ))
 
-            # Sample enrolled course sections and correlate in-person weekly contact hours with retention.
-            n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else 4)
+            n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else (5 if att_cr >= 15.0 else 4))
             avail_secs = sec_keys[tcode]
             k_pick = min(n_courses, len(avail_secs))
-            # Students who later stop out carry fewer in-person contact hours (more ONLN/HYBR load).
-            if will_stopout_y1 and len(avail_secs) > k_pick:
-                onln_pool = [s for s in avail_secs if s[3] != "INPR"]
-                inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
-                # Bias stopout schedules toward non-in-person sections before filling remaining seats.
-                n_onln = min(len(onln_pool), max(1, k_pick - 1))
-                chosen_secs = rng.sample(onln_pool, k=n_onln) + rng.sample(inpr_pool, k=min(len(inpr_pool), k_pick - n_onln))
-            # Persisting on-campus students concentrate into high-contact in-person sections.
-            elif (not will_stopout_y1) and campus != "CAMP_ONL" and len(avail_secs) > k_pick:
-                inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
-                other_pool = [s for s in avail_secs if s[3] != "INPR"]
-                # Fill most of a persisting on-campus schedule with in-person contact sections.
-                n_inpr = min(len(inpr_pool), max(1, k_pick - 1))
-                chosen_secs = rng.sample(inpr_pool, k=n_inpr) + rng.sample(other_pool, k=min(len(other_pool), k_pick - n_inpr))
-            # Fall back to uniform random section sampling for online-campus or small section pools.
-            else:
-                chosen_secs = rng.sample(avail_secs, k=k_pick)
             is_covid_period = tcode in ("20203", "20211", "20213")
-            # Track whether any selected section uses online delivery modality.
+            inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
+            hybr_pool = [s for s in avail_secs if s[3] == "HYBR"]
+            onln_pool = [s for s in avail_secs if s[3] == "ONLN"]
+            # Probabilistic modality assignment: CAMP_ONL takes ONLN/HYBR; residential campuses draw INPR probabilistically
+            # with a realistic moderate engagement shift (no deterministic target leakage into weekly contact hours).
+            if campus == "CAMP_ONL" and (onln_pool or hybr_pool):
+                n_onln = sum(1 for _ in range(k_pick) if term_rng.random() < 0.90)
+                n_onln = min(len(onln_pool), n_onln)
+                n_hybr = min(len(hybr_pool), k_pick - n_onln)
+                chosen_secs = term_rng.sample(onln_pool, k=n_onln) + term_rng.sample(hybr_pool, k=n_hybr)
+                if len(chosen_secs) < k_pick:
+                    rem_pool = [s for s in (onln_pool + hybr_pool) if s not in chosen_secs]
+                    chosen_secs.extend(term_rng.sample(rem_pool, k=min(len(rem_pool), k_pick - len(chosen_secs))))
+            elif inpr_pool and (onln_pool or hybr_pool):
+                base_inpr_p = 0.48 if is_covid_period else (0.78 if acad_yr < 2020 else 0.70)
+                if will_stopout_y1:
+                    base_inpr_p = max(0.25, base_inpr_p - 0.14)
+                n_inpr = sum(1 for _ in range(k_pick) if term_rng.random() < base_inpr_p)
+                n_inpr = min(len(inpr_pool), n_inpr)
+                other_pool = hybr_pool + onln_pool
+                n_other = min(len(other_pool), k_pick - n_inpr)
+                chosen_secs = term_rng.sample(inpr_pool, k=n_inpr) + term_rng.sample(other_pool, k=n_other)
+                if len(chosen_secs) < k_pick:
+                    rem_pool = [s for s in avail_secs if s not in chosen_secs]
+                    chosen_secs.extend(term_rng.sample(rem_pool, k=min(len(rem_pool), k_pick - len(chosen_secs))))
+            else:
+                chosen_secs = term_rng.sample(avail_secs, k=k_pick)
             has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
             for r_i, (crn, cr_hrs, base_dfw, _sec_method, sec_is_adj) in enumerate(chosen_secs):
-                reg_st = "WD" if (r_i == 0 and rng.random() < 0.05) else ("DD" if (r_i == 3 and rng.random() < 0.04) else "RE")
-                # Combine course baseline DFW with COVID HS readiness, COVID leniency, adjunct, stopout, Pell & ability.
+                reg_st = "WD" if (r_i == 0 and term_rng.random() < 0.05) else ("DD" if (r_i == 3 and term_rng.random() < 0.04) else "RE")
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
                 period_dfw_shift = -0.04 if is_covid_period else 0.0
                 adj_dfw_shift = 0.035 if (sec_is_adj and cr_hrs >= 3) else 0.0
@@ -1852,39 +1779,36 @@ def main() -> None:
                 # Assign `D`/`F` vs passing letter grade (only `RE` registrations earn final grades).
                 if reg_st != "RE":
                     f_grade = None
-                elif rng.random() < dfw_p:
-                    f_grade = rng.choice(["D", "F"])
+                elif term_rng.random() < dfw_p:
+                    f_grade = term_rng.choice(["D", "F"])
                 else:
                     # COVID terms skew slightly higher on A/A- letter grades.
                     g_weights = [34, 20, 18, 16, 6, 6] if is_covid_period else [24, 16, 18, 22, 10, 10]
-                    f_grade = rng.choices(["A", "A-", "B+", "B", "C+", "C"], weights=g_weights)[0]
+                    f_grade = term_rng.choices(["A", "A-", "B+", "B", "C+", "C"], weights=g_weights)[0]
 
                 # Correlate midterm progress grades with final outcomes and Y1 stopout early-alert risk.
                 if f_grade in ("D", "F") or reg_st == "WD":
-                    mid_grade = rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
+                    mid_grade = term_rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
                 elif will_stopout_y1 and not has_bursar_hold_risk:
-                    mid_grade = rng.choices(["D", "C", "B", "A"], weights=[34, 36, 22, 8])[0]
-                # High-achieving students earn predominantly A/B midterm grades; average outcomes center on B/C.
+                    mid_grade = term_rng.choices(["D", "C", "B", "A"], weights=[34, 36, 22, 8])[0]
                 elif f_grade in ("A", "A-"):
-                    mid_grade = rng.choices(["A", "B", "C", "D"], weights=[62, 28, 8, 2])[0]
+                    mid_grade = term_rng.choices(["A", "B", "C", "D"], weights=[62, 28, 8, 2])[0]
                 else:
-                    mid_grade = rng.choices(["A", "B", "C", "D"], weights=[18, 44, 28, 10])[0]
+                    mid_grade = term_rng.choices(["A", "B", "C", "D"], weights=[18, 44, 28, 10])[0]
 
-                # Inject ~4% post-term grade appeals (`amended_grade = 'B'`) to test `effective_final_grade`.
-                is_amend = (f_grade in ("D", "F", "C")) and (rng.random() < 0.04)
+                is_amend = (f_grade in ("D", "F", "C")) and (term_rng.random() < 0.04)
                 enr_ts = datetime.combine(start_dt - timedelta(days=20), datetime.min.time(), tzinfo=UTC)
                 reg_rows.append((
                     # Registration keys, status date, billed credits, grade mode, midterm & final grade.
                     pid, cid, tcode, crn, reg_st, census_dt if reg_st == "RE" else start_dt + timedelta(days=3),
-                    cr_hrs, "PF" if (r_i == 2 and rng.random() < t_reg_p["pf_p"]) else "GR",
+                    cr_hrs, "PF" if (r_i == 2 and term_rng.random() < t_reg_p["pf_p"]) else "GR",
                     mid_grade, f_grade, start_dt + timedelta(days=108),
                     # Post-term grade appeal override, repeat status & enrollment/drop/withdraw timestamps.
                     "B" if is_amend else None,
                     datetime.combine(start_dt + timedelta(days=120), datetime.min.time(), tzinfo=UTC) if is_amend else None,
                     "instructor_01" if is_amend else None,
                     "GRADE_APPEAL" if is_amend else None,
-                    # Repeat flag, enrollment/drop/withdrawal dates & census freeze state.
-                    "R" if (f_grade in ("D", "F") and rng.random() < 0.15) else "N", enr_ts,
+                    "R" if (f_grade in ("D", "F") and term_rng.random() < 0.15) else "N", enr_ts,
                     enr_ts + timedelta(days=23) if reg_st == "DD" else None,
                     datetime.combine(census_dt + timedelta(days=15), datetime.min.time(), tzinfo=UTC) if reg_st == "WD" else None,
                     census_dt + timedelta(days=12) if reg_st == "WD" else None,

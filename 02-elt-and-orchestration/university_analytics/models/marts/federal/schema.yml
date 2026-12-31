@@ -90,6 +90,8 @@ models:
         description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
 
   - name: mart_ipeds_ef_key_value_upload
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L1_Public
@@ -121,6 +123,8 @@ models:
         description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
 
   - name: mart_ipeds_hr_summary
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -278,6 +282,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_ipeds_completions_c
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -307,6 +313,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_ipeds_e12_instructional
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L1_Public
@@ -336,6 +344,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_ipeds_ef_comprehensive
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -636,6 +646,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_cupahr_faculty_survey
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -669,6 +681,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_delaware_cost_study
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L2_Internal
@@ -731,4 +745,77 @@ models:
         description: "Percentage of cohort still enrolled at any institution (NULL when suppressed)."
       - name: invocation_id
         description: "Unique dbt run invocation UUID."
+
+  - name: mart_fvt_ge_readiness
+    config:
+      tags: ["tier2"]
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["34_CFR_668_FVT_GE", "HLC_4A"]
+    description: "Federal Financial Value Transparency and Gainful Employment (34 CFR Part 668, Subparts Q and S) Debt-to-Earnings and Earnings Premium readiness mart."
+    columns:
+      - name: program_code
+        description: "Institutional academic program code."
+        tests:
+          - not_null
+      - name: plan_code
+        description: "Institutional academic plan/major code."
+        tests:
+          - not_null
+      - name: college_code
+        description: "Academic college offering the program."
+      - name: cip_code_6
+        description: "6-digit NCES CIP code."
+        tests:
+          - not_null
+      - name: annual_de_ratio_pct
+        description: "Annualized loan payment divided by median 4-year post-completion earnings (federal pass <= 8.0%)."
+      - name: discretionary_de_ratio_pct
+        description: "Annualized loan payment divided by discretionary income over 150% HHS FPL (federal pass <= 20.0%)."
+      - name: earnings_premium_usd
+        description: "Program median 4-year earnings minus state high-school-graduate median earnings (federal pass > 0)."
+      - name: fvt_ge_status
+        description: "Computed 34 CFR Part 668 readiness status (PASS, FAIL_DE, FAIL_EP, FAIL_BOTH, INSUFFICIENT_DATA)."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["PASS", "FAIL_DE", "FAIL_EP", "FAIL_BOTH", "INSUFFICIENT_DATA"]
+
+  - name: mart_financial_health_ratios
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: CFO_Budget
+      accreditation_standards: ["HLC_5A", "SACSCOC_13_1", "34_CFR_668_172"]
+    description: "Audited institutional financial health mart computing the NACUBO Composite Financial Index (CFI) and Federal Financial Responsibility Composite Score (34 CFR 668.172)."
+    columns:
+      - name: fiscal_year
+        description: "Institutional fiscal year."
+        tests:
+          - not_null
+      - name: campus_code
+        description: "Campus identifier."
+        tests:
+          - not_null
+      - name: balance_sheet_status
+        description: "Indicates whether audited balance sheet inputs exist for the fiscal year."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["AUDITED_INPUTS_PRESENT", "MISSING_BALANCE_SHEET_INPUTS"]
+      - name: nacubo_cfi_score
+        description: "NACUBO Composite Financial Index weighted sum (35% Primary Reserve, 20% Viability, 20% RONA, 25% Net Operating Revenues)."
+      - name: ed_composite_score
+        description: "U.S. Dept. of Education 34 CFR 668.172 Financial Responsibility Composite Score (-1.0 to 3.0)."
+      - name: ed_financial_responsibility_band
+        description: "Federal responsibility classification (FINANCIALLY_RESPONSIBLE, ZONE, BELOW_THRESHOLD, MISSING_BALANCE_SHEET_INPUTS)."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["FINANCIALLY_RESPONSIBLE", "ZONE", "BELOW_THRESHOLD", "MISSING_BALANCE_SHEET_INPUTS"]
 

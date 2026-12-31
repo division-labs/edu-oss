@@ -1,14 +1,16 @@
-"""Reproducible, YAML-driven comparative RAG & Prompt A/B benchmark with MLflow tracking (#268 / #288).
+"""Reproducible, YAML-driven comparative RAG, Algorithm Playground & Prompt A/B benchmark with MLflow tracking.
 
 All queries, System-1 `noul` decider probes, Policy Q&A cases, Text-to-SQL cases, and A/B matrices
-are loaded from `04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml` (overridable via
-`$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml` or `--suite-file`) so campuses run full
-MLflow A/B comparisons without writing Python.
+are loaded from `04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml` (auto-overridden by
+`campus-overrides/rag_eval_suite.yaml`, `$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml`,
+or `--suite`). The live production `system_baseline` pipeline is always included so every matrix
+or `--stage`/`--plugin` run is measured directly against the certified production baseline.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -17,6 +19,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,12 +38,30 @@ for _p in (str(REPO_ROOT), _BI_DIR, _AI_DIR, _SCRIPTS_DIR):
         sys.path.insert(0, _p)
 
 from ai_assistant import eduai_engine
-from ai_assistant.cookbook_rag import ChunkMode, CookbookRagIndex, RagHit, RagMode, RerankMode
-from ai_assistant.prompt_registry import get_prompt_catalog
-from runtime_env import resolve_blueprint_path
+from ai_assistant.algorithm_sandbox import (
+    AlgorithmStage,
+    StagePluginBinding,
+    execute_pack_plugin,
+)
+from ai_assistant.cookbook_rag import (
+    ChunkMode,
+    CookbookRagIndex,
+    RagHit,
+    RagMode,
+    RerankMode,
+    filter_relevant_hits,
+    format_rag_context_block,
+    has_sufficient_grounding,
+)
+from scripts.api_contracts import MlflowExperimentSpec
+from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
+from scripts.service_clients import ensure_mlflow_experiment
+from ai_assistant.prompt_registry import clear_prompt_catalog_cache, get_prompt_catalog
+from runtime_env import resolve_blueprint_path, resolve_mlflow_tracking_uri
 
 DEFAULT_EVAL_SUITE_REL = Path("04-bi-and-analytics") / "ai_assistant" / "rag_eval_suite.yaml"
 DEFAULT_EVAL_SUITE_PATH = REPO_ROOT / DEFAULT_EVAL_SUITE_REL
+CAMPUS_OVERRIDE_SUITE_REL = Path("campus-overrides") / "rag_eval_suite.yaml"
 
 
 class EvalQuery(BaseModel):
@@ -89,6 +110,7 @@ class DefaultAbMatrixSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    include_system_baseline: bool = True
     modes: tuple[RagMode, ...] = ("fts5", "dense", "hybrid_rrf", "hybrid")
     chunk_modes: tuple[ChunkMode, ...] = ("section",)
     policy_recipes: tuple[str, ...] = ("policy_qa_v1_strict", "policy_qa_v2_helpful")
@@ -101,7 +123,7 @@ class RagEvalSuiteSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: int = 1
-    experiment_name: str = "eduai_prompt_and_rag_ab"
+    experiment_name: str = "eduoss-eduai-prompt-and-rag-ab"
     default_ab_matrix: DefaultAbMatrixSpec = Field(default_factory=DefaultAbMatrixSpec)
     retrieval_queries: tuple[EvalQuery, ...] = ()
     out_of_scope_queries: tuple[str, ...] = ()
@@ -110,32 +132,20 @@ class RagEvalSuiteSpec(BaseModel):
     text_to_sql_cases: tuple[TextToSqlCaseSpec, ...] = ()
 
 
-def load_eval_suite(suite_path: Path | None = None) -> RagEvalSuiteSpec:
-    """Load and validate the declarative RAG and prompt A/B evaluation suite.
-
-    Resolves the suite YAML from an explicit path, a campus blueprint override
-    under `$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml`, or the
-    repository default so institutions can customize probes without editing code.
-
-    Args:
-        suite_path: Optional explicit path to a `rag_eval_suite.yaml` file.
-            When omitted, blueprint resolution and override lookup are used.
-
-    Returns:
-        Validated `RagEvalSuiteSpec` containing retrieval queries, decider
-        probes, Policy Q&A cases, Text-to-SQL cases, and the default A/B matrix.
-    """
-    # Resolve explicit CLI path or fall back to blueprint-aware default resolution.
-    target = suite_path or resolve_blueprint_path(str(DEFAULT_EVAL_SUITE_REL), REPO_ROOT)
-    if suite_path is None:
-        # Allow campus blueprints to overlay custom probes without forking repo YAML.
+def load_eval_suite(suite_path: Path | None = None, *, repo_root: Path = REPO_ROOT) -> RagEvalSuiteSpec:
+    """Load `rag_eval_suite.yaml` with automatic `campus-overrides/` and `$EDUOSS_BLUEPRINT_DIR/overrides/` discovery."""
+    if suite_path is not None:
+        target = Path(suite_path)
+    else:
+        campus_override = repo_root / CAMPUS_OVERRIDE_SUITE_REL
         bp_dir = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
-        if bp_dir:
-            bp_override = Path(bp_dir) / "overrides" / "rag_eval_suite.yaml"
-            # Activate the blueprint overlay only when an override YAML actually exists.
-            if bp_override.is_file():
-                target = bp_override
-    # Fall back to the canonical repository suite if no override file exists on disk.
+        bp_override = (Path(bp_dir) / "overrides" / "rag_eval_suite.yaml") if bp_dir else None
+        if campus_override.is_file():
+            target = campus_override
+        elif bp_override is not None and bp_override.is_file():
+            target = bp_override
+        else:
+            target = resolve_blueprint_path(str(DEFAULT_EVAL_SUITE_REL), repo_root)
     if not target.is_file():
         target = DEFAULT_EVAL_SUITE_PATH
     # Parse YAML and enforce strict Pydantic schema validation (forbidding unknown keys).
@@ -149,21 +159,7 @@ OUT_OF_SCOPE_QUERIES: tuple[str, ...] = _DEFAULT_SUITE.out_of_scope_queries
 
 
 def _hit_relevance(hit: RagHit, eq: EvalQuery) -> int:
-    """Compute graded relevance for a single retrieved cookbook chunk.
-
-    Grades each hit on a 0-2 scale so nDCG@K rewards exact section-anchor
-    retrieval over coarser page-level matches.
-
-    Args:
-        hit: Retrieved cookbook chunk containing `page_path` and `anchor`.
-        eq: Annotated benchmark query specifying expected pages and anchors.
-
-    Returns:
-        Graded relevance score: 2 for an expected page and exact anchor match
-        (or when no anchors are specified), 1 for an expected page with a
-        different anchor, and 0 for an unrelated page.
-    """
-    # Reject chunks whose page path is outside the query's annotated target pages.
+    """Return graded relevance: 2 for exact expected page+anchor, 1 for expected page, 0 otherwise."""
     if hit.page_path not in eq.expected_pages:
         return 0
     # Award top grade (2) when the exact section anchor matches or no anchor is constrained.
@@ -174,26 +170,215 @@ def _hit_relevance(hit: RagHit, eq: EvalQuery) -> int:
 
 
 def _ndcg_at_k(relevances: list[int], k: int) -> float:
-    """Compute Normalized Discounted Cumulative Gain at cutoff `k`.
-
-    Normalizes observed DCG against an ideal ranking whose top slot is anchored
-    at relevance grade 2 whenever an exact target exists, ensuring scores stay
-    bounded in `[0.0, 1.0]` even when a retriever misses the exact anchor.
-
-    Args:
-        relevances: Ordered list of graded relevance labels (0, 1, or 2) for
-            the retrieved hits.
-        k: Maximum rank cutoff to include in the cumulative gain sum.
-
-    Returns:
-        nDCG@K score in `[0.0, 1.0]`, or `0.0` when ideal DCG is zero.
-    """
     dcg = sum((2**rel - 1) / math.log2(idx + 2) for idx, rel in enumerate(relevances[:k]))
     ideal = sorted(relevances, reverse=True)
     # Ideal top-1 is graded 2 if at least one exact target exists.
     ideal_top = [2] + ideal[1:] if any(r == 2 for r in ideal) else ([2] if not ideal else ideal)
     idcg = sum((2**rel - 1) / math.log2(idx + 2) for idx, rel in enumerate(ideal_top[:k]))
     return (dcg / idcg) if idcg > 0 else 0.0
+
+
+def _resolve_production_baseline_spec() -> tuple[RagMode, RerankMode, int]:
+    """Return live production `(mode, rerank_mode, top_k)` from `prompt_recipes.yaml` `rag_config`."""
+    cfg = get_prompt_catalog().rag_config
+    raw_mode = cfg.default_mode.strip().lower()
+    mode: RagMode = (
+        "fts5"
+        if raw_mode == "fts5"
+        else ("dense" if raw_mode == "dense" else ("hybrid_rrf" if raw_mode == "hybrid_rrf" else "hybrid"))
+    )
+    raw_rerank = cfg.rerank_mode.strip().lower()
+    rerank: RerankMode = (
+        "systemone"
+        if raw_rerank == "systemone"
+        else ("cross_encoder" if raw_rerank == "cross_encoder" else "off")
+    )
+    return mode, rerank, int(cfg.top_k)
+
+
+def _evaluate_variant(
+    idx: CookbookRagIndex,
+    *,
+    variant: str,
+    is_system_baseline: bool,
+    chunk_mode: ChunkMode,
+    mode: RagMode,
+    rerank_mode: RerankMode,
+    ks: tuple[int, ...],
+    suite: RagEvalSuiteSpec,
+    stats_pages: int,
+    stats_chunks: int,
+    sync_ms: float,
+    embed_ms: float,
+    embed_model: str | None = None,
+    apply_production_postfilter: bool = False,
+    production_top_k: int | None = None,
+    plugin_binding: StagePluginBinding | None = None,
+) -> dict[str, object]:
+    """Evaluate a single retrieval/plugin variant with uniform ranking, citation, and OOS metrics."""
+    max_k = max(ks)
+    fuse_plug = plugin_binding if (plugin_binding is not None and plugin_binding.stage == "fuse") else None
+    rerank_plug = plugin_binding if (plugin_binding is not None and plugin_binding.stage == "rerank") else None
+    pack_plug = plugin_binding if (plugin_binding is not None and plugin_binding.stage == "pack") else None
+
+    per_query_hits: list[tuple[EvalQuery, list[RagHit], list[RagHit], float, int]] = []
+    all_anchors_valid = True
+
+    for eq in suite.retrieval_queries:
+        t0 = time.monotonic()
+        hits = idx.search(
+            eq.query,
+            top_k=max_k,
+            mode=mode,
+            embed_model=embed_model,
+            rerank_mode=rerank_mode,
+            fuse_plugin=fuse_plug,
+            rerank_plugin=rerank_plug,
+        )
+        verified = [h for h in hits if idx.verify_citation_url(h.url)]
+        if len(verified) != len(hits):
+            all_anchors_valid = False
+
+        # Production serving applies filter_relevant_hits() on the top-k candidate set before packing context.
+        k_serve = production_top_k if production_top_k is not None else min(3, max_k)
+        cited_hits = filter_relevant_hits(verified[:k_serve]) if apply_production_postfilter else verified[:k_serve]
+
+        if pack_plug is not None:
+            packed = execute_pack_plugin(
+                pack_plug.fn,
+                query=eq.query,
+                hits=[h.model_dump() for h in cited_hits],
+                params=pack_plug.params,
+            )
+            packed_chars = packed.char_count
+            if packed.used_chunk_ids:
+                used_set = set(packed.used_chunk_ids)
+                cited_hits = [h for h in cited_hits if h.chunk_id in used_set]
+        else:
+            packed_chars = len(format_rag_context_block(cited_hits))
+
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        per_query_hits.append((eq, hits, cited_hits, dt_ms, packed_chars))
+
+    oos_max_scores: list[float] = []
+    oos_abstained = 0
+    for oos_q in suite.out_of_scope_queries:
+        oos_hits = idx.search(
+            oos_q,
+            top_k=max(1, production_top_k or 3),
+            mode=mode,
+            embed_model=embed_model,
+            rerank_mode=rerank_mode,
+            fuse_plugin=fuse_plug,
+            rerank_plugin=rerank_plug,
+        )
+        oos_max_scores.append(oos_hits[0].score if oos_hits else 0.0)
+        eff_oos = filter_relevant_hits(oos_hits) if apply_production_postfilter else oos_hits
+        if not has_sufficient_grounding(eff_oos):
+            oos_abstained += 1
+
+    latencies = [dt for _, _, _, dt, _ in per_query_hits]
+    packed_lengths = [pc for _, _, _, _, pc in per_query_hits]
+
+    cite_precisions: list[float] = []
+    cite_recalls: list[float] = []
+    for eq, _hits, cited_hits, _, _ in per_query_hits:
+        rel_cited = [h for h in cited_hits if _hit_relevance(h, eq) >= 1]
+        cite_precisions.append((len(rel_cited) / len(cited_hits)) if cited_hits else 0.0)
+        expected_set = set(eq.expected_pages)
+        matched_pages = {h.page_path for h in rel_cited}
+        cite_recalls.append((len(matched_pages & expected_set) / len(expected_set)) if expected_set else 1.0)
+
+    k_metrics: dict[str, dict[str, float]] = {}
+    for k in ks:
+        recalls: list[float] = []
+        mrrs: list[float] = []
+        ndcgs: list[float] = []
+        exact_anchor_hits: list[float] = []
+        for eq, hits, _cited, _, _ in per_query_hits:
+            top = hits[:k]
+            rels = [_hit_relevance(h, eq) for h in top]
+            recalls.append(1.0 if any(r >= 1 for r in rels) else 0.0)
+            exact_anchor_hits.append(1.0 if any(r == 2 for r in rels) else 0.0)
+            rr = 0.0
+            for rank, r in enumerate(rels, 1):
+                if r >= 1:
+                    rr = 1.0 / rank
+                    break
+            mrrs.append(rr)
+            ndcgs.append(_ndcg_at_k(rels, k))
+        k_metrics[f"k={k}"] = {
+            "recall": round(statistics.mean(recalls), 4) if recalls else 0.0,
+            "exact_anchor_recall": round(statistics.mean(exact_anchor_hits), 4) if exact_anchor_hits else 0.0,
+            "mrr": round(statistics.mean(mrrs), 4) if mrrs else 0.0,
+            "ndcg": round(statistics.mean(ndcgs), 4) if ndcgs else 0.0,
+        }
+
+    return {
+        "variant": variant,
+        "is_system_baseline": is_system_baseline,
+        "plugin_stage": plugin_binding.stage if plugin_binding is not None else "none",
+        "plugin_name": plugin_binding.name if plugin_binding is not None else "built_in",
+        "chunk_mode": chunk_mode,
+        "mode": mode,
+        "rerank_mode": rerank_mode,
+        "production_postfilter": apply_production_postfilter,
+        "pages": stats_pages,
+        "chunks": stats_chunks,
+        "sync_ms": sync_ms,
+        "embed_ms": embed_ms,
+        "p50_latency_ms": round(statistics.median(latencies), 2) if latencies else 0.0,
+        "packed_chars_p50": int(statistics.median(packed_lengths)) if packed_lengths else 0,
+        "cite_precision": round(statistics.mean(cite_precisions), 4) if cite_precisions else 0.0,
+        "cite_recall": round(statistics.mean(cite_recalls), 4) if cite_recalls else 0.0,
+        "oos_abstention_rate": round(oos_abstained / max(1, len(suite.out_of_scope_queries)), 4),
+        "all_anchors_valid": all_anchors_valid,
+        "oos_max_score": round(max(oos_max_scores) if oos_max_scores else 0.0, 4),
+        "metrics": k_metrics,
+    }
+
+
+def _compute_baseline_deltas(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, float]:
+    """Compute exact candidate minus `system_baseline` metric deltas for side-by-side comparison."""
+    bm = baseline.get("metrics", {})
+    cm = candidate.get("metrics", {})
+    bk3 = bm.get("k=3", {}) if isinstance(bm, dict) else {}
+    ck3 = cm.get("k=3", {}) if isinstance(cm, dict) else {}
+    return {
+        "delta_recall_at_3": round(float(ck3.get("recall", 0.0)) - float(bk3.get("recall", 0.0)), 4),
+        "delta_mrr_at_3": round(float(ck3.get("mrr", 0.0)) - float(bk3.get("mrr", 0.0)), 4),
+        "delta_ndcg_at_3": round(float(ck3.get("ndcg", 0.0)) - float(bk3.get("ndcg", 0.0)), 4),
+        "delta_cite_precision": round(float(candidate.get("cite_precision", 0.0)) - float(baseline.get("cite_precision", 0.0)), 4),
+        "delta_cite_recall": round(float(candidate.get("cite_recall", 0.0)) - float(baseline.get("cite_recall", 0.0)), 4),
+        "delta_oos_abstention_rate": round(
+            float(candidate.get("oos_abstention_rate", 0.0)) - float(baseline.get("oos_abstention_rate", 0.0)), 4
+        ),
+        "delta_p50_latency_ms": round(
+            float(candidate.get("p50_latency_ms", 0.0)) - float(baseline.get("p50_latency_ms", 0.0)), 2
+        ),
+    }
+
+
+@contextlib.contextmanager
+def _scoped_prompt_recipes_override(recipes_path: Path | None) -> Iterator[None]:
+    """Temporarily layer a draft `prompt_recipes.yaml` for offline benchmarking without touching live serving config."""
+    if recipes_path is None:
+        yield
+        return
+    resolved = Path(recipes_path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Draft prompt recipes file not found: {resolved}")
+    prev = os.environ.get("EDUOSS_PROMPT_RECIPES_FILE")
+    os.environ["EDUOSS_PROMPT_RECIPES_FILE"] = str(resolved)
+    clear_prompt_catalog_cache()
+    try:
+        yield
+    finally:
+        if prev is None:
+            os.environ.pop("EDUOSS_PROMPT_RECIPES_FILE", None)
+        else:
+            os.environ["EDUOSS_PROMPT_RECIPES_FILE"] = prev
+        clear_prompt_catalog_cache()
 
 
 def run_benchmark(
@@ -205,158 +390,185 @@ def run_benchmark(
     embed_model: str | None = None,
     rerank_mode: RerankMode = "off",
     suite: RagEvalSuiteSpec | None = None,
+    plugin_stage: AlgorithmStage | None = None,
+    plugin_path: Path | None = None,
+    plugin_params: dict[str, Any] | None = None,
+    recipes_override_path: Path | None = None,
+    include_system_baseline: bool = True,
 ) -> dict[str, object]:
-    """Run comparative retrieval benchmark across modes, chunking strategies, and top-k values.
-
-    Builds an isolated temporary SQLite RAG index per chunking strategy so
-    ingestion timing, embedding coverage, citation anchor validity, out-of-scope
-    score ceilings, and Hit@K / MRR@K / nDCG@K metrics are measured cleanly.
-
-    Args:
-        modes: Retrieval modes to evaluate (for example `fts5`, `dense`,
-            `hybrid_rrf`, or `hybrid`).
-        chunk_modes: Cookbook chunking strategies to compare (`section`, `sliding`).
-        ks: Rank cutoffs at which Recall@K, exact-anchor Recall@K, MRR@K, and
-            nDCG@K are computed.
-        source_dir: Optional directory of cookbook Markdown docs. Defaults to
-            `docs/cookbook`.
-        embed_model: Optional Ollama embedding model override for dense/hybrid runs.
-        rerank_mode: Post-retrieval reranking strategy (`off`, `systemone`, or
-            `cross_encoder`).
-        suite: Optional preloaded `RagEvalSuiteSpec`. Defaults to the repo suite.
-
-    Returns:
-        Dictionary containing `query_count` and a `runs` list with per-mode
-        corpus stats, latency, anchor validity, OOS ceiling, and cutoff metrics.
-    """
-    # Resolve effective evaluation suite, cookbook root, and run-results collector.
+    """Run comparative retrieval & plugin benchmark, always anchoring against the live production `system_baseline`."""
     eff_suite = suite or _DEFAULT_SUITE
     src = source_dir or (REPO_ROOT / "docs" / "cookbook")
     results: list[dict[str, object]] = []
+    prod_mode, prod_rerank, prod_top_k = _resolve_production_baseline_spec()
 
-    # Isolate each chunking strategy in a disposable temp directory to avoid stale cache bleed.
+    plugin_binding: StagePluginBinding | None = None
+    if plugin_stage is not None or plugin_path is not None:
+        if plugin_stage is None or plugin_path is None:
+            raise ValueError("Both --stage and --plugin must be provided together.")
+        plugin_binding = StagePluginBinding(stage=plugin_stage, plugin_path=plugin_path, params=plugin_params)
+
+    baseline_row: dict[str, Any] | None = None
+    candidate_row: dict[str, Any] | None = None
+
     with tempfile.TemporaryDirectory(prefix="eduoss_rag_eval_") as tmp_dir:
-        for chunk_mode in chunk_modes:
-            # Build a fresh cookbook index for the current chunking strategy.
-            db_path = Path(tmp_dir) / f"rag_{chunk_mode}.db"
-            idx = CookbookRagIndex(db_path=db_path, source_dir=src, chunk_mode=chunk_mode)
-            # Time Markdown chunking and FTS5 sync separately from query latency.
-            t_sync = time.monotonic()
-            stats = idx.sync_corpus()
-            sync_ms = round((time.monotonic() - t_sync) * 1000.0, 2)
+        tmp = Path(tmp_dir)
 
-            # Precompute dense embeddings only when vector or hybrid modes are requested.
-            if any(m in {"dense", "hybrid", "hybrid_rrf"} for m in modes):
+        # 1. Always evaluate the live production system_baseline first so every run has a certified anchor.
+        if include_system_baseline or plugin_binding is not None or recipes_override_path is not None:
+            base_idx = CookbookRagIndex(db_path=tmp / "rag_system_baseline.db", source_dir=src, chunk_mode="section")
+            t_sync = time.monotonic()
+            base_stats = base_idx.sync_corpus()
+            base_sync_ms = round((time.monotonic() - t_sync) * 1000.0, 2)
+
+            eff_base_mode: RagMode = prod_mode
+            base_embed_ms = 0.0
+            if prod_mode in {"dense", "hybrid", "hybrid_rrf"}:
                 t_emb = time.monotonic()
                 try:
-                    # Measure one-time embedding backfill latency for the active chunk mode.
-                    idx.ensure_embeddings(embed_model=embed_model)
-                    embed_ms = round((time.monotonic() - t_emb) * 1000.0, 2)
+                    base_idx.ensure_embeddings(embed_model=embed_model)
+                    base_embed_ms = round((time.monotonic() - t_emb) * 1000.0, 2)
                 except (urllib.error.URLError, OSError, ValueError) as exc:
-                    # Degrade gracefully to lexical FTS5 when the local embedding service is offline.
-                    embed_ms = -1.0
-                    print(f"[warn] Dense embedding unavailable ({exc}); skipping dense/hybrid for {chunk_mode}.", file=sys.stderr)
-                    active_modes: tuple[RagMode, ...] = tuple(m for m in modes if m == "fts5")
+                    base_embed_ms = -1.0
+                    eff_base_mode = "fts5"
+                    print(f"[warn] Dense embedding unavailable ({exc}); system_baseline degraded to fts5.", file=sys.stderr)
+
+            baseline_row = _evaluate_variant(
+                base_idx,
+                variant="system_baseline",
+                is_system_baseline=True,
+                chunk_mode="section",
+                mode=eff_base_mode,
+                rerank_mode=prod_rerank,
+                ks=ks,
+                suite=eff_suite,
+                stats_pages=base_stats.page_count,
+                stats_chunks=base_stats.chunk_count,
+                sync_ms=base_sync_ms,
+                embed_ms=base_embed_ms,
+                embed_model=embed_model,
+                apply_production_postfilter=True,
+                production_top_k=prod_top_k,
+            )
+            results.append(baseline_row)
+
+            # 2. When a stage plugin or draft recipes override is supplied, benchmark it directly against system_baseline.
+            if plugin_binding is not None or recipes_override_path is not None:
+                with _scoped_prompt_recipes_override(recipes_override_path):
+                    cand_mode, cand_rerank, cand_top_k = _resolve_production_baseline_spec()
+                    eff_cand_mode: RagMode = eff_base_mode if base_embed_ms < 0 else cand_mode
+                    if plugin_binding is not None and plugin_binding.stage == "chunk":
+                        plug_idx = CookbookRagIndex(
+                            db_path=tmp / "rag_plugin_chunk.db",
+                            source_dir=src,
+                            chunk_mode="section",
+                            chunk_plugin=plugin_binding,
+                        )
+                        t_ps = time.monotonic()
+                        p_stats = plug_idx.sync_corpus()
+                        p_sync_ms = round((time.monotonic() - t_ps) * 1000.0, 2)
+                        p_embed_ms = 0.0
+                        if eff_cand_mode in {"dense", "hybrid", "hybrid_rrf"}:
+                            t_pe = time.monotonic()
+                            plug_idx.ensure_embeddings(embed_model=embed_model)
+                            p_embed_ms = round((time.monotonic() - t_pe) * 1000.0, 2)
+                    else:
+                        plug_idx = base_idx
+                        p_stats = base_stats
+                        p_sync_ms = base_sync_ms
+                        p_embed_ms = base_embed_ms
+
+                    if plugin_binding is not None:
+                        variant_name = f"plugin:{plugin_binding.stage}:{plugin_binding.name}"
+                    else:
+                        assert recipes_override_path is not None
+                        variant_name = f"recipes:{Path(recipes_override_path).stem}"
+                    candidate_row = _evaluate_variant(
+                        plug_idx,
+                        variant=variant_name,
+                        is_system_baseline=False,
+                        chunk_mode="section",
+                        mode=eff_cand_mode,
+                        rerank_mode=cand_rerank,
+                        ks=ks,
+                        suite=eff_suite,
+                        stats_pages=p_stats.page_count,
+                        stats_chunks=p_stats.chunk_count,
+                        sync_ms=p_sync_ms,
+                        embed_ms=p_embed_ms,
+                        embed_model=embed_model,
+                        apply_production_postfilter=True,
+                        production_top_k=cand_top_k,
+                        plugin_binding=plugin_binding,
+                    )
+                    results.append(candidate_row)
+
+        # 3. Also evaluate requested comparative matrix modes when not in single-candidate comparison mode.
+        if plugin_binding is None and recipes_override_path is None:
+            for chunk_mode in chunk_modes:
+                db_path = tmp / f"rag_{chunk_mode}.db"
+                idx = CookbookRagIndex(db_path=db_path, source_dir=src, chunk_mode=chunk_mode)
+                t_sync = time.monotonic()
+                stats = idx.sync_corpus()
+                sync_ms = round((time.monotonic() - t_sync) * 1000.0, 2)
+
+                if any(m in {"dense", "hybrid", "hybrid_rrf"} for m in modes):
+                    t_emb = time.monotonic()
+                    try:
+                        idx.ensure_embeddings(embed_model=embed_model)
+                        embed_ms = round((time.monotonic() - t_emb) * 1000.0, 2)
+                    except (urllib.error.URLError, OSError, ValueError) as exc:
+                        embed_ms = -1.0
+                        print(f"[warn] Dense embedding unavailable ({exc}); skipping dense/hybrid for {chunk_mode}.", file=sys.stderr)
+                        active_modes: tuple[RagMode, ...] = tuple(m for m in modes if m == "fts5")
+                    else:
+                        active_modes = modes
                 else:
+                    embed_ms = 0.0
                     active_modes = modes
-            else:
-                # Skip embedding setup altogether when only lexical FTS5 is benchmarked.
-                embed_ms = 0.0
-                active_modes = modes
 
-            for mode in active_modes:
-                # Fetch up to max(ks) once per query so all K cutoffs evaluate identical rankings.
-                max_k = max(ks)
-                per_query_hits: list[tuple[EvalQuery, list[RagHit], float]] = []
-                all_anchors_valid = True
-                for eq in eff_suite.retrieval_queries:
-                    # Time retrieval per annotated campus query to compute median search latency.
-                    t0 = time.monotonic()
-                    hits = idx.search(eq.query, top_k=max_k, mode=mode, embed_model=embed_model, rerank_mode=rerank_mode)
-                    dt_ms = (time.monotonic() - t0) * 1000.0
-                    # Verify every returned citation URL maps to a real indexed cookbook anchor.
-                    for h in hits:
-                        if not idx.verify_citation_url(h.url):
-                            all_anchors_valid = False
-                    per_query_hits.append((eq, hits, dt_ms))
+                for mode in active_modes:
+                    results.append(
+                        _evaluate_variant(
+                            idx,
+                            variant=f"{chunk_mode}_{mode}",
+                            is_system_baseline=False,
+                            chunk_mode=chunk_mode,
+                            mode=mode,
+                            rerank_mode=rerank_mode,
+                            ks=ks,
+                            suite=eff_suite,
+                            stats_pages=stats.page_count,
+                            stats_chunks=stats.chunk_count,
+                            sync_ms=sync_ms,
+                            embed_ms=embed_ms,
+                            embed_model=embed_model,
+                            apply_production_postfilter=False,
+                            production_top_k=prod_top_k,
+                        )
+                    )
 
-                # Probe out-of-scope queries to measure the worst-case false-positive similarity score.
-                oos_max_scores: list[float] = []
-                for oos_q in eff_suite.out_of_scope_queries:
-                    oos_hits = idx.search(oos_q, top_k=1, mode=mode, embed_model=embed_model)
-                    oos_max_scores.append(oos_hits[0].score if oos_hits else 0.0)
-
-                # Collect per-query latencies and evaluate ranking quality at each requested cutoff K.
-                latencies = [dt for _, _, dt in per_query_hits]
-                k_metrics: dict[str, dict[str, float]] = {}
-                for k in ks:
-                    # Initialize per-cutoff metric accumulators across all benchmark queries.
-                    recalls: list[float] = []
-                    mrrs: list[float] = []
-                    ndcgs: list[float] = []
-                    exact_anchor_hits: list[float] = []
-                    # Score each query against the top-K prefix of its cached hit list.
-                    for eq, hits, _ in per_query_hits:
-                        # Slice cached hits to cutoff K and grade each hit on the 0-2 relevance scale.
-                        top = hits[:k]
-                        rels = [_hit_relevance(h, eq) for h in top]
-                        # Compute binary page recall (Hit@K) and strict exact-anchor Hit@K.
-                        recalls.append(1.0 if any(r >= 1 for r in rels) else 0.0)
-                        exact_anchor_hits.append(1.0 if any(r == 2 for r in rels) else 0.0)
-                        # Compute Reciprocal Rank from the first relevant page hit within top K.
-                        rr = 0.0
-                        for rank, r in enumerate(rels, 1):
-                            # Stop at the highest-ranked relevant page so MRR reflects top-hit precision.
-                            if r >= 1:
-                                rr = 1.0 / rank
-                                break
-                        # Store per-query reciprocal rank and graded nDCG@K.
-                        mrrs.append(rr)
-                        ndcgs.append(_ndcg_at_k(rels, k))
-                    # Average all retrieval metrics across queries for the current cutoff K.
-                    k_metrics[f"k={k}"] = {
-                        "recall": round(statistics.mean(recalls), 4),
-                        "exact_anchor_recall": round(statistics.mean(exact_anchor_hits), 4),
-                        # Record rank-sensitive MRR and graded nDCG alongside binary recall.
-                        "mrr": round(statistics.mean(mrrs), 4),
-                        "ndcg": round(statistics.mean(ndcgs), 4),
-                    }
-
-                # Append the structured benchmark record for CLI rendering and MLflow logging.
-                results.append(
-                    {
-                        "chunk_mode": chunk_mode,
-                        "mode": mode,
-                        "pages": stats.page_count,
-                        # Include corpus size and ingestion timings alongside query performance.
-                        "chunks": stats.chunk_count,
-                        "sync_ms": sync_ms,
-                        "embed_ms": embed_ms,
-                        "p50_latency_ms": round(statistics.median(latencies), 2),
-                        # Record citation integrity, OOS ceiling, and cutoff metric dictionary.
-                        "all_anchors_valid": all_anchors_valid,
-                        "oos_max_score": round(max(oos_max_scores) if oos_max_scores else 0.0, 4),
-                        "metrics": k_metrics,
-                    }
-                )
-    # Return total query count together with all evaluated (chunk_mode, mode) runs.
-    return {"query_count": len(BENCHMARK_QUERIES), "runs": results}
+    payload: dict[str, object] = {
+        "query_count": len(eff_suite.retrieval_queries),
+        "system_baseline_config": {
+            "mode": prod_mode,
+            "rerank_mode": prod_rerank,
+            "top_k": prod_top_k,
+            "production_postfilter": True,
+        },
+        "runs": results,
+    }
+    if baseline_row is not None and candidate_row is not None:
+        payload["plugin_comparison"] = {
+            "baseline_variant": baseline_row["variant"],
+            "plugin_variant": candidate_row["variant"],
+            "deltas": _compute_baseline_deltas(baseline_row, candidate_row),
+        }
+    return payload
 
 
 def _build_eval_duckdb(db_path: Path) -> Path:
-    """Create a realistic ephemeral Gold and Semantic DuckDB fixture for Text-to-SQL eval.
-
-    Allows `--live-llm` benchmarks to execute valid SQL against canonical
-    higher-ed marts (`sem_enrollment_kpis`, `mart_ipeds_retention`, and
-    `mart_course_bottlenecks`) even when a full local dbt build has not run.
-
-    Args:
-        db_path: Filesystem path where the temporary DuckDB database is created.
-
-    Returns:
-        Path to the populated DuckDB fixture file.
-    """
-    # Open a disposable DuckDB connection and create the semantic and gold schemas.
+    """Create a realistic L1/L2 DuckDB fixture when local BI DuckDB isn't built yet."""
     con = duckdb.connect(str(db_path))
     try:
         con.execute("CREATE SCHEMA main_semantic")
@@ -446,21 +658,7 @@ def run_decider_ab_eval(
     decider_recipe_id: str | None = None,
     suite: RagEvalSuiteSpec | None = None,
 ) -> dict[str, object]:
-    """Evaluate a System-1 `noul` decider prompt recipe across YAML-defined probes.
-
-    Measures intent-routing accuracy (`policy_qa`, `data_sql`, or `block`) and
-    median decision latency under the `provost_user` RBAC table allowlist.
-
-    Args:
-        decider_recipe_id: Optional prompt recipe identifier from the decider
-            catalog. Uses the catalog default when omitted.
-        suite: Optional preloaded `RagEvalSuiteSpec`. Defaults to the repo suite.
-
-    Returns:
-        Dictionary with recipe metadata (`recipe_id`, `prompt_sha256`), overall
-        accuracy, pass/total counts, median latency in ms, and per-probe results.
-    """
-    # Resolve the active suite, versioned decider recipe, and provost RBAC table allowlist.
+    """Evaluate a System-1 `noul` decider recipe across YAML-defined probes."""
     eff_suite = suite or _DEFAULT_SUITE
     recipe = get_prompt_catalog().get_recipe("decider", decider_recipe_id)
     allowed_tables = sorted(eduai_engine.get_allowed_tables_for_role("provost_user").keys())
@@ -513,28 +711,7 @@ def run_live_llm_eval(
     sql_recipe_id: str | None = None,
     suite: RagEvalSuiteSpec | None = None,
 ) -> dict[str, object]:
-    """Run live local Ollama Policy Q&A A/B and Text-to-SQL differential evaluation.
-
-    Tests each candidate Policy Q&A prompt recipe for grounding accuracy,
-    abstention behavior, and citation anchor integrity, then compares baseline
-    Text-to-SQL against Cookbook RAG-grounded SQL execution against DuckDB.
-
-    Args:
-        model: Optional Ollama LLM model name override.
-        rag_mode: Retrieval mode used for live RAG context lookup.
-        rerank_mode: Post-retrieval reranking strategy.
-        embed_model: Optional Ollama embedding model override.
-        policy_recipe_ids: Tuple of Policy Q&A recipe IDs to compare. Defaults
-            to the suite's `default_ab_matrix.policy_recipes`.
-        decider_recipe_id: Optional System-1 decider recipe ID for `ask_eduai`.
-        sql_recipe_id: Optional Text-to-SQL recipe ID for the `with_rag` arm.
-        suite: Optional preloaded `RagEvalSuiteSpec`. Defaults to the repo suite.
-
-    Returns:
-        Dictionary containing `model`, `rag_mode`, `policy_ab` recipe summaries,
-        and paired `text_to_sql` baseline vs. `with_rag` execution results.
-    """
-    # Resolve active suite, Ollama model, and candidate Policy Q&A prompt recipes.
+    """Run real-world YAML-driven A/B Cited Policy Q&A + RAG vs. Baseline Text-to-SQL against live local Ollama."""
     eff_suite = suite or _DEFAULT_SUITE
     eff_model = model or eduai_engine.OLLAMA_MODEL
     eff_policy_recipes = policy_recipe_ids or eff_suite.default_ab_matrix.policy_recipes
@@ -674,38 +851,30 @@ def log_report_to_mlflow(
     report: dict[str, object],
     *,
     tracking_uri: str | None = None,
-    experiment_name: str = "eduai_prompt_and_rag_ab",
+    experiment_name: str = "eduoss-eduai-prompt-and-rag-ab",
 ) -> list[str]:
-    """Log retrieval, System-1 decider, Policy Q&A A/B, and Text-to-SQL runs into MLflow.
-
-    Emits one MLflow run per benchmark arm with prompt SHA-256 provenance,
-    standardized comparison metrics, and JSON case artifacts so experiments are
-    reproducible in either an HTTP MLflow server or a local SQLite/file store.
-
-    Args:
-        report: Combined benchmark dictionary returned by `run_benchmark` plus
-            optional `decider_ab` and `live_llm` sections.
-        tracking_uri: Optional MLflow tracking URI override. Defaults to
-            `$MLFLOW_TRACKING_URI` or the repo-local SQLite database.
-        experiment_name: MLflow experiment name grouping all A/B runs.
-
-    Returns:
-        List of created MLflow run IDs in logging order.
-    """
-    # Resolve the MLflow tracking URI from CLI argument or environment variable.
+    """Log retrieval, System-1 decider, Policy Q&A recipe A/B, and Text-to-SQL runs into MLflow."""
     default_db = (REPO_ROOT / "data" / "mlflow" / "mlflow.db").resolve()
-    uri = (tracking_uri or os.getenv("MLFLOW_TRACKING_URI") or "").strip()
-    # Provision a repo-local SQLite tracking store when no remote MLflow URI is supplied.
+    uri = resolve_mlflow_tracking_uri(tracking_uri)
     if not uri:
         default_db.parent.mkdir(parents=True, exist_ok=True)
         uri = f"sqlite:///{default_db}"
     # Enable MLflow file-store support explicitly when a file:// URI is configured.
     if uri.startswith("file://"):
         os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
-    # Bind the tracking URI and create or select the target experiment.
-    mlflow.set_tracking_uri(uri)
     try:
-        mlflow.set_experiment(experiment_name)
+        rag_sens, rag_ferpa = resolve_classification_tags(default_sensitivity_rank=1, default_privacy_rank=1)
+        ensure_mlflow_experiment(
+            MlflowExperimentSpec(
+                name=experiment_name,
+                description="Cookbook RAG stage/plugin & prompt benchmark comparisons against production system_baseline.",
+                sensitivity_level=rag_sens,
+                ferpa_tier=rag_ferpa,
+                ml_family="rag_eval",
+                domain_owner=resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER"),
+            ),
+            tracking_uri=uri,
+        )
     except (ImportError, OSError):
         # Fallback for local dev venvs with leftover MLflow 2.x Alembic scripts when no HTTP server is running.
         fallback_dir = (
@@ -716,9 +885,7 @@ def log_report_to_mlflow(
         # Provision the fallback file-store directory and rebind the active MLflow experiment.
         fallback_dir.mkdir(parents=True, exist_ok=True)
         os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
-        mlflow.set_tracking_uri(fallback_dir.as_uri())
-        mlflow.set_experiment(experiment_name)
-    # Accumulate created MLflow run IDs across retrieval, decider, and live LLM stages.
+        ensure_mlflow_experiment(experiment_name, tracking_uri=fallback_dir.as_uri())
     run_ids: list[str] = []
 
     # Log each retrieval (chunk_mode, mode) arm as an individual MLflow run.
@@ -728,8 +895,8 @@ def log_report_to_mlflow(
             # Skip non-dict entries defensively when logging partial reports.
             if not isinstance(row, dict):
                 continue
-            # Extract per-cutoff metric sub-dictionaries safely for flat MLflow logging.
-            run_name = f"retrieval_{row.get('chunk_mode')}_{row.get('mode')}"
+            variant_label = str(row.get("variant") or f"{row.get('chunk_mode')}_{row.get('mode')}")
+            run_name = f"retrieval_{variant_label}"
             metrics_raw = row.get("metrics")
             metrics_map: dict[str, Any] = metrics_raw if isinstance(metrics_raw, dict) else {}
             k2_raw = metrics_map.get("k=2")
@@ -746,9 +913,13 @@ def log_report_to_mlflow(
                     {
                         # Tag stage, chunking strategy, and retrieval mode for MLflow filtering.
                         "eval_stage": "retrieval",
+                        "variant": variant_label,
+                        "is_system_baseline": str(bool(row.get("is_system_baseline", False))).lower(),
+                        "plugin_stage": str(row.get("plugin_stage", "none")),
+                        "plugin_name": str(row.get("plugin_name", "built_in")),
                         "chunk_mode": str(row.get("chunk_mode", "")),
                         "rag_mode": str(row.get("mode", "")),
-                        # Record corpus cardinality to detect index drift across runs.
+                        "rerank_mode": str(row.get("rerank_mode", "off")),
                         "chunks": int(row.get("chunks", 0)),
                         "pages": int(row.get("pages", 0)),
                     }
@@ -764,6 +935,10 @@ def log_report_to_mlflow(
                         # Include graded ranking quality and anchor integrity checks at k=3.
                         "ndcg_at_3": float(k3.get("ndcg", 0.0)),
                         "exact_anchor_at_3": float(k3.get("exact_anchor_recall", 0.0)),
+                        "cite_precision": float(row.get("cite_precision", 0.0)),
+                        "cite_recall": float(row.get("cite_recall", 0.0)),
+                        "oos_abstention_rate": float(row.get("oos_abstention_rate", 0.0)),
+                        "packed_chars_p50": float(row.get("packed_chars_p50", 0.0)),
                         "p50_latency_ms": float(row.get("p50_latency_ms", 0.0)),
                         "all_anchors_valid": 1.0 if row.get("all_anchors_valid") else 0.0,
                     }
@@ -871,10 +1046,12 @@ def log_report_to_mlflow(
 
 
 def main() -> None:
-    """Parse CLI arguments, execute the selected RAG/prompt benchmarks, and render reports."""
-    # Define CLI flags for suite overrides, retrieval matrices, live evals, and MLflow logging.
-    parser = argparse.ArgumentParser(description="Run Cookbook RAG & Prompt A/B benchmark with optional MLflow logging (#268).")
-    parser.add_argument("--suite-file", default=None, help="Optional custom rag_eval_suite.yaml path")
+    parser = argparse.ArgumentParser(description="Run Cookbook RAG, Algorithm Playground & Prompt A/B benchmark with optional MLflow logging.")
+    parser.add_argument("--suite", "--suite-file", dest="suite_file", default=None, help="Optional custom rag_eval_suite.yaml path")
+    parser.add_argument("--recipes", default=None, help="Optional draft prompt_recipes.yaml overlay evaluated offline against system_baseline")
+    parser.add_argument("--stage", default=None, choices=["chunk", "fuse", "rerank", "pack"], help="Stage seam for --plugin evaluation")
+    parser.add_argument("--plugin", default=None, help="Path to plain-Python stage plugin under workspace/algorithms/")
+    parser.add_argument("--plugin-params", default=None, help="Optional JSON object passed as params to the plugin")
     parser.add_argument("--modes", nargs="+", default=None, choices=["fts5", "dense", "hybrid_rrf", "hybrid"])
     parser.add_argument("--chunks", nargs="+", default=None, choices=["section", "sliding"])
     # Configure reranking, embedding model, and optional live Ollama/decider benchmark toggles.
@@ -901,6 +1078,12 @@ def main() -> None:
     # Resolve Policy Q&A recipe overrides and the target MLflow experiment name.
     eff_policy_recipes = tuple(args.policy_recipes) if args.policy_recipes else suite.default_ab_matrix.policy_recipes
     eff_experiment = args.experiment or suite.experiment_name
+    plugin_params: dict[str, Any] | None = None
+    if args.plugin_params:
+        parsed_params = json.loads(args.plugin_params)
+        if not isinstance(parsed_params, dict):
+            raise ValueError("--plugin-params must decode to a JSON object.")
+        plugin_params = parsed_params
 
     # Execute the core comparative retrieval benchmark across all selected chunk and search modes.
     report = run_benchmark(
@@ -911,6 +1094,11 @@ def main() -> None:
         rerank_mode=args.rerank,
         # Pass the resolved suite so custom blueprint queries are evaluated end to end.
         suite=suite,
+        plugin_stage=args.stage,
+        plugin_path=Path(args.plugin) if args.plugin else None,
+        plugin_params=plugin_params,
+        recipes_override_path=Path(args.recipes) if args.recipes else None,
+        include_system_baseline=suite.default_ab_matrix.include_system_baseline,
     )
     # Optionally append System-1 decider routing accuracy results to the benchmark report.
     if args.decider_eval:
@@ -943,8 +1131,11 @@ def main() -> None:
 
     # Render the tabular retrieval summary comparing Recall@K, MRR@3, nDCG@3, exact anchors, and OOS scores.
     print(f"Cookbook RAG Comparative Benchmark ({report['query_count']} annotated campus queries)")
-    print(f"{'Chunk':<8} {'Mode':<10} {'Chunks':>6} {'p50ms':>7} {'R@2':>6} {'R@3':>6} {'R@5':>6} {'MRR@3':>6} {'nDCG@3':>7} {'Exact@3':>8} {'OOSmax':>7}")
-    print("-" * 92)
+    print(
+        f"{'Variant':<34} {'Mode':<10} {'Chunks':>6} {'p50ms':>7} {'R@3':>6} {'MRR@3':>6} "
+        f"{'nDCG@3':>7} {'CiteP':>6} {'CiteR':>6} {'OOSAbs':>7}"
+    )
+    print("-" * 105)
     runs = report["runs"]
     # Format one row per (chunk_mode, mode) run for quick visual A/B inspection.
     assert isinstance(runs, list)
@@ -952,11 +1143,13 @@ def main() -> None:
         m = row["metrics"]
         # Print corpus count, median latency, multi-K recall, ranking metrics, and OOS ceiling.
         print(
-            f"{row['chunk_mode']:<8} {row['mode']:<10} {row['chunks']:>6} {row['p50_latency_ms']:>7.2f} "
-            f"{m['k=2']['recall']:>6.3f} {m['k=3']['recall']:>6.3f} {m['k=5']['recall']:>6.3f} "
-            f"{m['k=3']['mrr']:>6.3f} {m['k=3']['ndcg']:>7.3f} {m['k=3']['exact_anchor_recall']:>8.3f} "
-            f"{row['oos_max_score']:>7.3f}"
+            f"{str(row['variant'])[:34]:<34} {row['mode']:<10} {row['chunks']:>6} {row['p50_latency_ms']:>7.2f} "
+            f"{m['k=3']['recall']:>6.3f} {m['k=3']['mrr']:>6.3f} {m['k=3']['ndcg']:>7.3f} "
+            f"{row['cite_precision']:>6.3f} {row['cite_recall']:>6.3f} {row['oos_abstention_rate']:>7.3f}"
         )
+    comp = report.get("plugin_comparison")
+    if isinstance(comp, dict):
+        print("\nPlugin Delta vs. Certified system_baseline:", json.dumps(comp["deltas"]))
 
     # Display System-1 decider routing accuracy and enumerate any misclassified probes.
     dec_raw = report.get("decider_ab")

@@ -96,19 +96,7 @@ def _cookbook_lock_status(
     include_actor: bool = True,
     source_file: Path | None = None,
 ) -> dict[str, object]:
-    """Return active per-page Cookbook edit lock state, revision, and subtle timestamps.
-
-    Args:
-        rel_path: Relative Markdown path inside ``COOKBOOK_SOURCE_DIR``.
-        actor: Caller email or role identifier for ``is_mine`` comparison.
-        now: Optional epoch seconds override for deterministic unit tests.
-        include_actor: Whether to expose active lock holder email (editors only).
-        source_file: Optional source Markdown file for baseline ``mtime`` fallback.
-
-    Returns:
-        Lock, revision, page/section metadata, and recent cycle-run payload.
-    """
-    # Delegate directly to the persistent SQLite WAL `DocumentAuditStore`.
+    """Return active per-page Cookbook edit lock state, revision, and subtle timestamps."""
     return COOKBOOK_STORE.get_lock_status(
         rel_path,
         actor,
@@ -120,15 +108,7 @@ def _cookbook_lock_status(
 
 
 def _cookbook_desk_groups_for_path(rel_path: str) -> set[str]:
-    """Resolve optional office-desk OIDC groups from ``_custom_tabs.json`` + ``EDUOSS_OFFICES_JSON`` for ``rel_path``.
-
-    Args:
-        rel_path: Relative Markdown path inside ``COOKBOOK_SOURCE_DIR``.
-
-    Returns:
-        Set of lowercase OIDC group slugs authorized for the owning office desk.
-    """
-    # Delegate office-desk group resolution to `cookbook_api.desk_groups_for_path`.
+    """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON` for `rel_path`."""
     return _cookbook_api.desk_groups_for_path(
         COOKBOOK_SOURCE_DIR,
         rel_path,
@@ -204,12 +184,7 @@ OIDC_GROUP_ROLE_MAP: dict[str, str] = {
 
 
 def _load_oidc_group_role_map() -> dict[str, str]:
-    """Build dynamic OIDC group -> EduAI role lookup honoring OIDC_ROLE_MAPPING_JSON and offices.
-
-    Returns:
-        Mapping of lowercased OIDC group names to canonical EduAI role identifiers.
-    """
-    # Seed lookup with built-in default OIDC group-to-role bindings.
+    """Build dynamic OIDC group -> EduAI role lookup honoring OIDC_ROLE_MAPPING_JSON and offices."""
     merged = dict(OIDC_GROUP_ROLE_MAP)
     # Translate compact campus config role keys to internal EduAI persona names.
     role_key_to_eduai = {
@@ -283,15 +258,7 @@ DEFAULT_STARTERS = [
 
 
 def is_eduai_enabled_for_role(role: str) -> tuple[bool, str]:
-    """Enforce global and per-role EduAI incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04).
-
-    Args:
-        role: Verified RBAC role identifier attempting to run an EduAI query.
-
-    Returns:
-        Tuple of ``(enabled, reason_message)`` where ``reason_message`` is empty when enabled.
-    """
-    # Check global incident kill switch before evaluating per-role restrictions.
+    """Enforce global and per-role EduAI incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)."""
     raw_enabled = os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip().lower()
     if raw_enabled in {"0", "false", "no", "off"}:
         return False, "EduAI is temporarily disabled by campus administrator (EDUOSS_EDUAI_ENABLED=false)."
@@ -308,41 +275,14 @@ def is_eduai_enabled_for_role(role: str) -> tuple[bool, str]:
 
 
 def _canonical_entry_hash(entry_without_sig: dict[str, object]) -> str:
-    """Delegate SHA-256 canonical digest computation to ``audit_ledger``.
-
-    Args:
-        entry_without_sig: Ledger payload excluding signature fields.
-
-    Returns:
-        Hex-encoded SHA-256 hash string for tamper-evident chaining.
-    """
-    # Thin compatibility wrapper preserving unit-test imports from `web_app`.
     return _audit_ledger.canonical_entry_hash(entry_without_sig)
 
 
 def _last_audit_hash(audit_path: Path) -> str:
-    """Return the trailing ``entry_hash`` from an existing audit JSONL log.
-
-    Args:
-        audit_path: Active SHA-256 chained audit log path.
-
-    Returns:
-        Last recorded hex digest, or genesis zero hash if the file is empty/absent.
-    """
     return _audit_ledger.last_audit_hash(audit_path)
 
 
 def _rotate_audit_if_needed(audit_path: Path, max_bytes: int | None = None) -> str:
-    """Rotate ``audit_path`` when its byte size reaches ``max_bytes`` and return prev hash.
-
-    Args:
-        audit_path: Active audit log file path.
-        max_bytes: Optional rotation threshold override (defaults to ``AUDIT_MAX_BYTES``).
-
-    Returns:
-        Chain-continuation hash linking the new segment to the rotated archive.
-    """
-    # Respect explicit test overrides before falling back to module env constant.
     limit = AUDIT_MAX_BYTES if max_bytes is None else max_bytes
     return _audit_ledger.rotate_audit_if_needed(
         # Pass audit path, resolved byte cap, retention window, and archive count limit.
@@ -354,24 +294,12 @@ def _rotate_audit_if_needed(audit_path: Path, max_bytes: int | None = None) -> s
 
 
 def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
-    """Verify SHA-256 hash chaining across rotated archives and the active audit log.
-
-    Args:
-        audit_path: Path to the active audit JSONL file.
-
-    Returns:
-        Tuple of ``(chain_is_valid, verified_entry_count)``.
-    """
+    """Verify SHA-256 hash chaining across rotated archives and the active audit log."""
     return _audit_ledger.verify_audit_chain(audit_path)
 
 
 def resolve_prompt_retention_mode() -> _audit_ledger.PromptRetentionMode:
-    """Resolve active ``EDUOSS_AI_PROMPT_RETENTION`` mode honoring standup/production fail-closed defaults.
-
-    Returns:
-        Validated ``PromptRetentionMode`` literal (``"redact_blocked"``, ``"hash_only"``, or ``"full"``).
-    """
-    # Delegate prompt retention resolution to `audit_ledger` with module environment defaults.
+    """Resolve active `EDUOSS_AI_PROMPT_RETENTION` mode honoring standup/production fail-closed defaults."""
     return _audit_ledger.resolve_prompt_retention_mode(
         default_env=EDUOSS_ENV,
         default_security_profile=EDUOSS_SECURITY_PROFILE,
@@ -384,18 +312,6 @@ def _read_ledger(
     user_email: str | None = None,
     ledger_path: Path | None = None,
 ) -> list[dict[str, object]]:
-    """Read recent UI ledger entries scoped by optional role and user email.
-
-    Args:
-        limit: Maximum number of newest matching entries to return.
-        role: Optional RBAC role key filter.
-        user_email: Optional case-insensitive principal email filter.
-        ledger_path: Optional override path for the UI JSONL ledger file.
-
-    Returns:
-        List of matching ledger entry dictionaries ordered newest-first (empty under ``hash_only``).
-    """
-    # Return empty list without touching disk when `hash_only` prompt retention is active.
     if resolve_prompt_retention_mode() == "hash_only":
         return []
     # Delegate reading and role/principal filtering to `audit_ledger` with module defaults.
@@ -415,15 +331,6 @@ def _append_ledger(
     audit_path: Path | None = None,
     max_bytes: int | None = None,
 ) -> None:
-    """Append an audited EduAI entry to the hash-chained audit file and bounded UI ledger.
-
-    Args:
-        entry: Query audit record dictionary to sign and store.
-        ledger_path: Optional override path for the bounded UI ledger JSONL file.
-        audit_path: Optional override path for the SHA-256 chained compliance audit log.
-        max_bytes: Optional byte threshold override triggering audit log rotation.
-    """
-    # Delegate locked rotation, hash chaining, and bounded UI ledger persistence.
     _audit_ledger.append_ledger(
         entry,
         ledger_path=ledger_path or LEDGER_PATH,
@@ -440,15 +347,6 @@ def _append_ledger(
 
 
 def _top_starters(role: str | None = None) -> list[str]:
-    """Select up to four dynamic starter questions for the EduAI welcome grid.
-
-    Args:
-        role: Active caller role used to filter historical successful questions.
-
-    Returns:
-        Four unique starter prompts combining popular recent ``ok`` queries with
-        curated ``DEFAULT_STARTERS`` fallbacks.
-    """
     entries = _read_ledger(limit=20, role=role)
     # Count only successful (`status == "ok"`) questions so blocked/adversarial
     # probes never surface as recommended starter buttons in the UI.
@@ -1295,21 +1193,7 @@ HTML_PAGE = """<!doctype html>
 
 
 def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | None:
-    """Create a Sandbox Saved Query in Superset SQL Lab for steward review.
-
-    Loads ``bootstrap_superset.py`` via ``runpy.run_path`` (avoiding circular
-    package imports), authenticates against Superset's REST API, ensures the
-    DuckDB BI database connection exists, and upserts a ``[Sandbox]`` saved query.
-
-    Args:
-        role: Authenticated RBAC role submitting the draft for verification.
-        question: Natural-language prompt that generated the SQL.
-        sql: Sensitivity-validated DuckDB SQL statement.
-
-    Returns:
-        Deep-link URL to Superset SQL Lab (``?savedQueryId=<id>``), or ``None``
-        if Superset is unreachable or returns a payload error.
-    """
+    r"""Create a Sandbox Saved Query in Superset SQL Lab so IR can visualize and adjust the SQL."""
     try:
         # Import SupersetClient directly to reuse CSRF + JWT cookie auth.
         from superset.client import SupersetClient
@@ -1350,16 +1234,7 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
 
 
 def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
-    """Route generated SQL to its owning Domain Steward and Frappe Helpdesk queue.
-
-    Args:
-        sql: Generated DuckDB SQL query text.
-
-    Returns:
-        Tuple of ``(steward_name, frappe_agent_group)`` aligned with OpenMetadata
-        domain ownership.
-    """
-    # Normalize SQL text once so table-name routing is case-insensitive.
+    r"""Map generated SQL to the owning Domain Steward & Frappe queue per OpenMetadata governance."""
     s = sql.lower()
     # Route curriculum/DFW bottleneck queries to Provost Academic Affairs.
     if "mart_course_bottlenecks" in s:
@@ -1383,21 +1258,6 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 
 
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
-    """Create a Frappe Helpdesk ``HD Ticket`` for Domain Steward certification.
-
-    Args:
-        role: Authenticated EduAI role raising the verification request.
-        question: Original natural-language question.
-        sql: Validated SQL draft to attach to the ticket description.
-        superset_url: Optional deep link to the saved Superset SQL Lab draft.
-
-    Returns:
-        Tuple of ``(ticket_id, steward_name)``.
-
-    Raises:
-        requests.RequestException: If Frappe login or ticket creation fails.
-    """
-    # Route SQL to its owning Domain Steward and resolve the declarative display title.
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
     from scripts.service_urls import resolve_service_url
@@ -1464,22 +1324,7 @@ def _submit_cookbook_cycle_to_frappe(
     priority: str | None = None,
     sop_id: str | None = None,
 ) -> tuple[str, str]:
-    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist.
-
-    Args:
-        page_path: Relative Markdown path of the Cookbook SOP template.
-        page_title: Human-readable H1 title of the template page.
-        cycle_label: Institutional planning cycle identifier.
-        items: Extracted checklist step dictionaries.
-        template_sha256: Exact SHA-256 digest of the SOP template Markdown.
-        template_revision: Monotonic SQLite page revision number.
-        actor_email: Verified OIDC staff email starting the cycle run.
-        role: Verified caller RBAC role.
-
-    Returns:
-        Tuple of ``(frappe_ticket_id, public_ticket_url)``.
-    """
-    # Delegate SOP cycle ticket creation to `cookbook_api.submit_cookbook_cycle_to_frappe`.
+    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
     return _cookbook_api.submit_cookbook_cycle_to_frappe(
         # Identify target SOP template path, display title, planning cycle, and checklist steps.
         page_path,
@@ -1504,16 +1349,7 @@ def _submit_cookbook_cycle_to_frappe(
 
 
 def _projects_rbac_level(email: str, role: str) -> str:
-    """Resolve effective ``/projects/`` console access level from live ``RbacPolicyStore``.
-
-    Args:
-        email: Verified caller email address from OIDC headers.
-        role: Resolved EduOSS role identifier.
-
-    Returns:
-        Effective access level (``none``, ``read``, ``write_trigger``, or ``admin``).
-    """
-    # Query the live RBAC policy store first so `/settings/` overrides apply immediately.
+    """Resolve effective `/projects/` console access level from live `RbacPolicyStore`."""
     try:
         store = _get_rbac_store()
         eff = store.resolve_effective_access(email=email or role, groups=[role] if role else [])
@@ -1535,12 +1371,7 @@ def _projects_rbac_level(email: str, role: str) -> str:
 
 
 def _projects_ctx() -> _projects_api.ProjectsContext:
-    """Build explicit ``ProjectsContext`` reflecting current runtime paths and providers.
-
-    Returns:
-        Populated ``ProjectsContext`` dependency container for ``/projects/`` routes.
-    """
-    # Bind live module-level paths, locks, and renderers so test monkeypatches flow cleanly.
+    """Build explicit `ProjectsContext` reflecting current runtime paths and providers."""
     return _projects_api.ProjectsContext(
         store=_projects_store.ProjectsStore(),
         cookbook_store=COOKBOOK_STORE,
@@ -1561,12 +1392,7 @@ def _projects_ctx() -> _projects_api.ProjectsContext:
 
 
 def _cookbook_ctx() -> _cookbook_api.CookbookContext:
-    """Build explicit ``CookbookContext`` reflecting current module bindings (including test monkeypatches).
-
-    Returns:
-        Populated ``CookbookContext`` dependency container for Cookbook CMS routes.
-    """
-    # Bind current module-level globals so unit test monkeypatches flow transparently.
+    """Build explicit `CookbookContext` reflecting current module bindings (including test monkeypatches)."""
     return _cookbook_api.CookbookContext(
         source_dir=COOKBOOK_SOURCE_DIR,
         store=COOKBOOK_STORE,
@@ -1594,16 +1420,6 @@ EDUAI_TRACE_PATH = Path(
 
 
 def _default_ai_runner(question: str, role: str) -> dict[str, object]:
-    """Dispatch a queued EduAI prompt through `ask_eduai` (honoring active `force_mode` ContextVar).
-
-    Args:
-        question: Natural-language analytics or Cookbook policy question.
-        role: Verified RBAC role identifier of the requester.
-
-    Returns:
-        Result dictionary containing mode, citations, and either policy answer or SQL preview.
-    """
-    # Load cached EduAI engine module and check for unified `ask_eduai` dispatcher.
     mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
     ask_fn = mod.get("ask_eduai")
     if callable(ask_fn):
@@ -1633,7 +1449,6 @@ class _DRRQueueMetricsAdapter:
         self._pending_fn = pending_fn
 
     def qsize(self) -> int:
-        """Return current pending EduAI job count via the injected backlog callback."""
         return self._pending_fn()
 
 
@@ -1655,23 +1470,6 @@ class EduAIJobQueue:
         cooldown_seconds: float | None = None,
         decider_batch_runner: Callable[[str, str], dict[str, object]] | None = None,
     ) -> None:
-        """Initialize the fair-share DRR worker queue and spawn background worker threads.
-
-        Args:
-            max_queue: Maximum total pending jobs before rejecting with HTTP 429.
-            max_workers: Number of daemon worker threads draining the DRR queue.
-            ttl_seconds: Monotonic retention window for completed/failed job records.
-            runner: Optional query execution callable ``(question, role) -> result``.
-            ledger_path: Optional override path for the UI history ledger file.
-            audit_path: Optional override path for the hash-chained audit file.
-            max_concurrent_per_user: Optional cap on concurrent queued/running jobs per owner.
-            rpm_per_user: Optional sliding 60-second request rate cap per owner.
-            daily_budget_per_user: Optional UTC daily query cap per owner.
-            queue_wait_max_seconds: Optional max queued wait before failing with HTTP 503.
-            cooldown_seconds: Optional inter-job sleep throttle for thermal/GPU pacing.
-            decider_batch_runner: Optional Decider pre-check callable for single-residency batching.
-        """
-        # Clamp core queue capacity, worker count, and TTL bounds to positive integers.
         self.max_queue = max(1, max_queue)
         self.max_workers = max(1, max_workers)
         self.ttl_seconds = max(1, ttl_seconds)
@@ -1726,7 +1524,6 @@ class EduAIJobQueue:
             self._workers.append(t)
 
     def pending_depth(self) -> int:
-        """Return thread-safe count of queued EduAI requests awaiting worker dispatch."""
         with self._lock:
             return len(self._pending_ids)
 
@@ -1740,13 +1537,6 @@ class EduAIJobQueue:
         return re.sub(r"\s+", " ", question.strip().lower())
 
     def _evict_expired_locked(self, now_ts: float) -> None:
-        """Delete finished job records older than ``ttl_seconds`` (caller holds ``_lock``).
-
-        Args:
-            now_ts: Current monotonic timestamp from ``time.monotonic()``.
-        """
-        # Collect expired keys first because Python forbids mutating a dict while
-        # iterating over `.items()`.
         expired: list[str] = []
         for jid, rec in self._jobs.items():
             finished_at = rec.get("finished_at_mono")
@@ -1757,12 +1547,6 @@ class EduAIJobQueue:
             self._jobs.pop(jid, None)
 
     def _pop_next_drr_job_locked(self) -> str | None:
-        """Pop the next job ID in Deficit Round-Robin order across owner buckets (caller holds ``_lock``).
-
-        Returns:
-            Next queued job ID, or ``None`` if all owner buckets are empty.
-        """
-        # Cycle through active owner buckets so no single user can monopolize worker slots.
         while self._bucket_order:
             owner = self._bucket_order[0]
             q = self._buckets.get(owner)
@@ -1793,19 +1577,6 @@ class EduAIJobQueue:
         *,
         force_mode: str = "auto",
     ) -> tuple[bool, dict[str, object]]:
-        """Validate quotas/dedup and enqueue an EduAI query for async DRR execution.
-
-        Args:
-            role: Verified RBAC role identifier of the requester.
-            question: Natural-language analytics question to evaluate.
-            user_email: Optional verified principal email used for per-user isolation and fairness.
-            force_mode: Optional explicit mode override (``auto``, ``data_sql``, or ``policy_qa``).
-
-        Returns:
-            Tuple of ``(accepted, payload)`` containing job metadata on acceptance or
-            error/``retry_after`` details on rejection.
-        """
-        # Capture monotonic clock and normalize owner/question keys outside the queue lock.
         now_mono = time.monotonic()
         norm_email = user_email.strip().lower()
         owner = self._owner_key(role, norm_email)
@@ -1932,17 +1703,6 @@ class EduAIJobQueue:
             return True, {"job_id": job_id, "status": "queued", "position": pos}
 
     def get_job(self, job_id: str, caller_role: str, caller_email: str = "") -> tuple[int, dict[str, object]]:
-        """Fetch status and results for an EduAI job if owned by ``(caller_role, caller_email)``.
-
-        Args:
-            job_id: Opaque hexadecimal job identifier returned by ``enqueue``.
-            caller_role: Verified RBAC role of the polling caller.
-            caller_email: Optional verified principal email of the polling caller.
-
-        Returns:
-            Tuple of ``(http_status, response_payload)`` enforcing strict role/user isolation.
-        """
-        # Capture monotonic timestamp for TTL eviction and normalize caller email.
         now_mono = time.monotonic()
         norm_caller = caller_email.strip().lower()
         with self._lock:
@@ -1989,17 +1749,6 @@ class EduAIJobQueue:
             }
 
     def cancel_job(self, job_id: str, caller_role: str, caller_email: str = "") -> tuple[int, dict[str, object]]:
-        """Cancel a queued or running EduAI job owned by ``(caller_role, caller_email)``.
-
-        Args:
-            job_id: Opaque hexadecimal job identifier to cancel.
-            caller_role: Verified RBAC role of the caller requesting cancellation.
-            caller_email: Optional verified principal email of the caller.
-
-        Returns:
-            Tuple of ``(http_status, response_payload)`` with the resulting job status.
-        """
-        # Capture monotonic timestamp and normalize caller identity before locking.
         now_mono = time.monotonic()
         norm_caller = caller_email.strip().lower()
         with self._cond:
@@ -2104,7 +1853,6 @@ class EduAIJobQueue:
                         self._jobs[jid]["finished_at_mono"] = time.monotonic()
 
     def _worker_loop(self) -> None:
-        """Continuously drain DRR-scheduled EduAI jobs until shutdown is signaled."""
         while True:
             # Batch queued Decider checks while guard model is warm under single-residency.
             self._run_swap_aware_decider_batch()
@@ -2173,7 +1921,9 @@ class EduAIJobQueue:
                 query_id = (req_id or job_id).strip().lower()
                 if isinstance(res, dict):
                     res = {**res, "query_id": query_id}
-                # Persist completed query SQL and row count to hash-chained audit + UI ledger.
+                    trace_id_val = str(res.get("mlflow_trace_id") or "").strip()
+                    if query_id and trace_id_val:
+                        _record_query_trace_id(query_id, trace_id_val)
                 _append_ledger(
                     {
                         "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -2252,12 +2002,6 @@ class EduAIJobQueue:
                 time.sleep(self.cooldown_seconds)
 
     def shutdown(self, timeout: float = 10.0) -> None:
-        """Signal all worker threads to stop and join them up to ``timeout`` seconds.
-
-        Args:
-            timeout: Total wall-clock budget in seconds across all worker joins.
-        """
-        # Broadcast shutdown event and wake all workers blocked on the condition variable.
         self._stop_event.set()
         with self._cond:
             self._cond.notify_all()
@@ -2273,11 +2017,6 @@ _JOB_QUEUE_LOCK = threading.Lock()
 
 
 def get_job_queue() -> EduAIJobQueue:
-    """Lazily initialize and return the process-wide ``EduAIJobQueue`` singleton.
-
-    Returns:
-        Initialized ``EduAIJobQueue`` instance shared by all HTTP handler threads.
-    """
     global _JOB_QUEUE
     # Double-checked lock pattern avoids creating duplicate worker thread pools under
     # concurrent startup requests.
@@ -2292,24 +2031,7 @@ def get_institutional_calendar_context(
     quarter_label: str | None = None,
     duckdb_path: Path | None = None,
 ) -> dict[str, object]:
-    """Return 'Where Are We Now?' planning calendar state and overlapping events.
-
-    Queries the Lakehouse ``sem_institutional_calendar``,
-    ``fct_institutional_planning_events``, ``fct_survey_calendar_conflicts``, and
-    ``sem_data_refresh_calendar`` tables in read-only DuckDB when available, and
-    gracefully falls back to ``survey_calendar_guard.py`` deterministic holiday
-    and survey-cooldown rules before the first dbt run.
-
-    Args:
-        target_date: Optional ISO date string (``YYYY-MM-DD``) to inspect.
-        quarter_label: Optional calendar quarter string (``YYYY-QN``) when
-            ``target_date`` is omitted.
-        duckdb_path: Optional DuckDB file override (defaults to ``BI_DUCKDB_PATH``).
-
-    Returns:
-        Dictionary containing term/fiscal/calendar coordinates, active events,
-        quarter events, upcoming events, survey cooldowns, and downtime alerts.
-    """
+    r"""Return 'Where Are We Now?' planning calendar state and overlapping events for a date or quarter."""
     from datetime import date as _date
     from zoneinfo import ZoneInfo
 
@@ -2649,11 +2371,6 @@ _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
 
 def _is_mlflow_enabled() -> bool:
-    """Check cached MLflow availability via ``portal_ui`` and synchronize module cache.
-
-    Returns:
-        ``True`` if MLflow tracking is reachable, else ``False``.
-    """
     global _MLFLOW_HEALTH_CACHE
     # Synchronize module-level cache so tests patching `web_app._MLFLOW_HEALTH_CACHE`
     # see the same TTL state inside `portal_ui._is_mlflow_enabled()`.
@@ -2664,12 +2381,7 @@ def _is_mlflow_enabled() -> bool:
 
 
 def _get_platform_status() -> dict[str, object]:
-    """Return cached `platform_status.json` or derive a live freshness summary from DuckDB.
-
-    Returns:
-        Dictionary containing structured freshness fields plus ``status_line`` and ``compact_line``.
-    """
-    # Prefer the precomputed Dagster `platform_status.json` sidecar when present on disk.
+    """Return cached `platform_status.json` or derive a live freshness summary from DuckDB."""
     status_path = Path(os.getenv("EDUOSS_PLATFORM_STATUS_PATH", str(DEFAULT_PLATFORM_STATUS_PATH)))
     tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     payload = load_platform_status(status_path)
@@ -2703,19 +2415,7 @@ def render_portal_html(
     *,
     console_levels: dict[str, str] | None = None,
 ) -> str:
-    """Render the lightweight EduOSS Platform Landing Portal (``/`` behind Caddy).
-
-    Args:
-        role: Active RBAC role slug gating visible consoles and badges.
-        eduoss_env: Optional runtime environment override (``demo``, ``sandbox``, ``production``).
-        domain: Optional base platform domain used when subdomain routing is active.
-        subdomain_mode: When ``True``, emit ``https://<sub>.<domain>/`` links instead of paths.
-        console_levels: Optional composable RBAC map of console keys to access levels.
-
-    Returns:
-        Rendered HTML5 document string for the Platform Portal.
-    """
-    # Delegate HTML rendering to `portal_ui` with live calendar and MLflow state callbacks.
+    """Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     return _portal_ui.render_portal_html(
         role=role,
         eduoss_env=eduoss_env,
@@ -2733,14 +2433,6 @@ def render_portal_html(
 
 
 def _decode_jwt_claims_unverified(token: str) -> dict[str, object]:
-    """Decode JWT payload claims without signature verification (delegates to ``sso_auth``).
-
-    Args:
-        token: Base64url-encoded JWT string injected by trusted edge proxy.
-
-    Returns:
-        Decoded JSON claims dictionary (empty dict on malformed input).
-    """
     return _sso_auth.decode_jwt_claims_unverified(token)
 
 
@@ -2751,18 +2443,7 @@ def verify_mfa_claims(
     allowed_acr: set[str] | frozenset[str] | None = None,
     allowed_amr: set[str] | frozenset[str] | None = None,
 ) -> tuple[bool, str]:
-    """Enforce explicit ``acr``/``amr`` MFA claim checks on verified proxy headers/JWTs.
-
-    Args:
-        headers: HTTP request headers mapping containing edge-verified OIDC assertions.
-        require_mfa: Optional boolean override for MFA enforcement.
-        allowed_acr: Optional whitelist of accepted Authentication Context Class Refs.
-        allowed_amr: Optional whitelist of accepted Authentication Methods Refs.
-
-    Returns:
-        Tuple ``(allowed, reason_if_denied)``.
-    """
-    # Delegate OIDC `acr`/`amr` claim inspection to `sso_auth` using active env defaults.
+    """Enforce explicit `acr`/`amr` MFA claim checks on verified proxy headers/JWTs when MFA is required."""
     return _sso_auth.verify_mfa_claims(
         headers,
         default_env=EDUOSS_ENV,
@@ -2775,14 +2456,7 @@ def verify_mfa_claims(
 
 
 def render_prometheus_metrics() -> str:
-    """Render read-only Prometheus gauges for queue depth, BI readiness, and audit health.
-
-    Emits standard Prometheus text exposition format (``# HELP``, ``# TYPE``,
-    gauge sample lines) without requiring external ``prometheus_client`` runtime state.
-
-    Returns:
-        Newline-terminated Prometheus exposition payload string.
-    """
+    r"""Render lightweight read-only Prometheus gauges for queue depth, BI readiness & audit health (#141)."""
     q = get_job_queue()
     bi_ready = 1 if BI_DUCKDB_PATH.is_file() else 0
     # Hold `LEDGER_LOCK` while verifying the SHA-256 chain so concurrent writes
@@ -2831,12 +2505,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
     r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
 
     def _bind_request_id(self) -> str:
-        """Sanitize and bind the incoming ``X-Request-ID`` header to thread-local context.
-
-        Returns:
-            Sanitized or freshly generated request correlation identifier.
-        """
-        # Propagate proxy request IDs while sanitizing untrusted header characters.
         req_id = sanitize_request_id(self.headers.get("X-Request-ID"))
         set_request_id(req_id)
         return req_id
@@ -2848,15 +2516,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         status: int = HTTPStatus.OK,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
-        """Write an HTTP response with sanitized headers and request-ID propagation.
-
-        Args:
-            body: Raw encoded response payload bytes.
-            content_type: MIME type header value.
-            status: HTTP status code to send.
-            extra_headers: Optional additional response headers to sanitize and emit.
-        """
-        # Emit status line and core framing headers with CRLF injection protection.
         self.send_response(status)
         self.send_header("Content-Type", sanitize_header_value(content_type))
         self.send_header("Content-Length", str(len(body)))
@@ -2876,12 +2535,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _resolve_role(self) -> str:
-        """Resolve the verified server-side RBAC role from PDP and OIDC proxy headers.
-
-        Returns:
-            Canonical role slug for the caller, or ``""`` when paused/revoked or unauthenticated
-            in standup/production mode.
-        """
         # Role is enforced server-side from verified IdP/proxy/PDP assertions, never user-selectable.
         pdp_status = self.headers.get("X-Eduoss-Status", "").strip().lower()
         if pdp_status in {"paused", "revoked"}:
@@ -2912,18 +2565,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return DEFAULT_ROLE
 
     def _is_standup_mode(self) -> bool:
-        """Return ``True`` when running in ``production`` or ``standup`` security profile."""
         active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "demo"
         sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
         return active_env == "production" or sec_prof == "standup"
 
     def _resolve_user_email(self) -> str:
-        """Extract the verified caller email/username from OAuth2 proxy headers.
-
-        Returns:
-            Lowercased principal identifier, or ``""`` when no identity header is present.
-        """
-        # Prefer verified email, falling back to preferred username or subject user header.
         for hdr_name in ("X-Auth-Request-Email", "X-Auth-Request-Preferred-Username", "X-Auth-Request-User"):
             ident = self.headers.get(hdr_name, "").strip().lower()
             if ident:
@@ -2932,8 +2578,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return ""
 
     def do_GET(self) -> None:
-        """Dispatch HTTP GET requests for health, metrics, portal, SSO bridges, APIs, and EduAI UI."""
-        # Bind request correlation ID and strip query string for route matching.
         self._bind_request_id()
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/healthz":
@@ -3112,12 +2756,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
     def _parse_json_post_payload(self) -> dict[str, object] | None:
-        """Read, bound-check, and parse a JSON object POST request body.
-
-        Returns:
-            Parsed JSON object dict, or ``None`` after sending a ``400 Bad Request`` response.
-        """
-        # Parse and validate Content-Length header against 2 MiB payload cap.
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -3144,14 +2782,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return _cookbook_api.resolve_cookbook_target(COOKBOOK_SOURCE_DIR, rel_path)
 
     def _handle_api_escalate(self, role: str, payload: dict[str, object], question: str) -> None:
-        """Validate draft SQL, open a Superset SQL Lab saved query, and file a Frappe ticket.
-
-        Args:
-            role: Verified caller RBAC role.
-            payload: Parsed JSON POST body containing ``sql``.
-            question: Original natural-language question accompanying the draft SQL.
-        """
-        # Validate SQL against role/FERPA perimeter before escalating to Superset and Frappe.
         sql = str(payload.get("sql", ""))
         mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
         try:
@@ -3184,14 +2814,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
 
     def _handle_eduai_query(self, role: str, question: str, *, force_mode: str = "auto") -> None:
-        """Run kill-switch, prompt-length, and Decider pre-flight checks before queueing an EduAI job.
-
-        Args:
-            role: Verified caller RBAC role.
-            question: Trimmed natural-language analytics question from the request body.
-            force_mode: Optional explicit mode override (``auto``, ``data_sql``, or ``policy_qa``).
-        """
-        # Resolve principal email and check global/per-role incident kill switch.
         user_email = self._resolve_user_email()
         ai_enabled, disabled_msg = is_eduai_enabled_for_role(role)
         if not ai_enabled:
@@ -3295,8 +2917,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         )
 
     def do_DELETE(self) -> None:
-        """Handle authenticated ``DELETE /api/jobs/<job_id>`` cancellation requests."""
-        # Bind request ID and enforce MFA claims before authorizing cancellation.
         self._bind_request_id()
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
         # Reject un-MFA'd cancellation requests with 403 Forbidden.
@@ -3327,12 +2947,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(b'{"error":"Not found."}', "application/json", HTTPStatus.NOT_FOUND)
 
     def _handle_put_or_patch(self, method: str) -> None:
-        """Handle authenticated PUT and PATCH mutations for ``/projects-api/*`` endpoints.
-
-        Args:
-            method: HTTP verb (``PUT`` or ``PATCH``).
-        """
-        # Bind request ID and enforce MFA claims before parsing mutation payloads.
         self._bind_request_id()
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
         if not mfa_ok:
@@ -3369,7 +2983,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._handle_put_or_patch("PATCH")
 
     def do_POST(self) -> None:
-        """Handle Cookbook CMS mutations, Frappe/Superset escalation, and async EduAI queries."""
         self._bind_request_id()
         # Enforce acr/amr MFA claims on all interactive endpoints when EDUOSS_REQUIRE_MFA=true.
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
@@ -3426,51 +3039,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
             try:
                 req_obj = DualControlRestatementRequest.model_validate(payload)
             except ValidationError as exc:
-                # Return a single-line HTTP 400 contract violation message.
-                self._send_bytes(
-                    json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
-                    "application/json",
-                    # Mark malformed restatement payloads as Bad Request.
-                    HTTPStatus.BAD_REQUEST,
-                )
-                return
-            # Verify both principals in live `RbacPolicyStore` and append SHA-256 chained audit record.
-            try:
-                ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
-                # Delegate RBAC principal verification and atomic JSONL append to `statutory_vault`.
-                entry = validate_and_record_restatement(
-                    req_obj,
-                    # Resolve live SQLite RBAC policy store for both approver emails.
-                    rbac_store=_get_rbac_store(),
-                    ledger_path=ledger_path,
-                )
-            except PermissionError as exc:
-                # Surface missing dual-approval RBAC permissions as HTTP 403.
-                self._send_bytes(
-                    json.dumps({"error": str(exc)}).encode("utf-8"),
-                    "application/json",
-                    # Deny when either principal lacks `restatement_dual_approve`.
-                    HTTPStatus.FORBIDDEN,
-                )
-                return
-            except ValueError as exc:
-                # Surface monotonic version or principal invariant violations as HTTP 400.
-                self._send_bytes(
-                    json.dumps({"error": str(exc)}).encode("utf-8"),
-                    "application/json",
-                    # Reject non-monotonic version transitions or duplicate principals.
-                    HTTPStatus.BAD_REQUEST,
-                )
-                return
-            # Return the newly sealed ledger entry (including `entry_sha256` and `prev_sha256`).
-            self._send_bytes(json.dumps(entry, default=str).encode("utf-8"), "application/json", HTTPStatus.OK)
-            return
-        # POST Route 6b: Record strictly zero-PII thumbs feedback for MLflow prompt A/B analysis.
-        if api_post_path == "/api/feedback":
-            try:
-                fb = EduAiFeedbackRequest.model_validate(payload)
-            except ValidationError as exc:
-                # Reject malformed or PII-bearing extra fields with HTTP 400.
                 self._send_bytes(
                     json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
                     "application/json",
@@ -3478,7 +3046,39 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 )
                 # Abort feedback persistence after emitting HTTP 400.
                 return
-            # Append compact recipe/model feedback event to `eduai_traces.jsonl`.
+            try:
+                ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
+                entry = validate_and_record_restatement(
+                    req_obj,
+                    rbac_store=_get_rbac_store(),
+                    ledger_path=ledger_path,
+                )
+            except PermissionError as exc:
+                self._send_bytes(
+                    json.dumps({"error": str(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.FORBIDDEN,
+                )
+                return
+            except ValueError as exc:
+                self._send_bytes(
+                    json.dumps({"error": str(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            self._send_bytes(json.dumps(entry, default=str).encode("utf-8"), "application/json", HTTPStatus.OK)
+            return
+        if api_post_path == "/api/feedback":
+            try:
+                fb = EduAiFeedbackRequest.model_validate(payload)
+            except ValidationError as exc:
+                self._send_bytes(
+                    json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
             try:
                 append_compact_trace(
                     EDUAI_TRACE_PATH,
@@ -3499,7 +3099,20 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 )
             except OSError as exc:
                 LOGGER.warning("Skipping eduai user_feedback trace append: %s", exc)
-            # Acknowledge feedback persistence with HTTP 200 JSON.
+            mapped_trace_id = _lookup_query_trace_id(fb.query_id)
+            if mapped_trace_id:
+                try:
+                    from mlflow_genai import log_trace_user_feedback
+
+                    log_trace_user_feedback(
+                        trace_id=mapped_trace_id,
+                        helpful=fb.helpful,
+                        mode=fb.mode,
+                        recipe_id=fb.recipe_id,
+                        model=fb.model,
+                    )
+                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    LOGGER.debug("Skipping MLflow trace feedback sync: %s", exc)
             self._send_bytes(b'{"recorded":true}', "application/json", HTTPStatus.OK)
             return
         # POST Route 7: Submit a validated EduAI draft to Superset SQL Lab + Frappe Helpdesk.
@@ -3535,23 +3148,63 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._handle_eduai_query(role, q_req.question, force_mode=q_req.force_mode)
 
 
+_QUERY_TRACE_LOCK = threading.Lock()
+_QUERY_ID_TO_TRACE_ID: dict[str, str] = {}
+_QUERY_ID_RING: deque[str] = deque()
+_MAX_QUERY_TRACE_IDS = 500
+
+
+def _record_query_trace_id(query_id: str, trace_id: str) -> None:
+    key = query_id.strip().lower()
+    val = trace_id.strip()
+    if not key or not val:
+        return
+    with _QUERY_TRACE_LOCK:
+        if key not in _QUERY_ID_TO_TRACE_ID:
+            _QUERY_ID_RING.append(key)
+        _QUERY_ID_TO_TRACE_ID[key] = val
+        while len(_QUERY_ID_RING) > _MAX_QUERY_TRACE_IDS:
+            oldest = _QUERY_ID_RING.popleft()
+            _QUERY_ID_TO_TRACE_ID.pop(oldest, None)
+
+
+def _lookup_query_trace_id(query_id: str) -> str:
+    key = query_id.strip().lower()
+    if not key:
+        return ""
+    with _QUERY_TRACE_LOCK:
+        return _QUERY_ID_TO_TRACE_ID.get(key, "")
+
+
+def _bootstrap_mlflow_genai_background() -> None:
+    """Non-blocking startup sync connecting EduAI to MLflow 3.x GenAI surfaces when `--profile ml` is active."""
+    try:
+        from mlflow_genai import bootstrap_eduai_mlflow_genai
+        from prompt_registry import get_prompt_catalog
+
+        res = bootstrap_eduai_mlflow_genai(get_prompt_catalog())
+        if res.get("available"):
+            raw_prompts = res.get("prompts")
+            log_event(
+                LOGGER,
+                logging.INFO,
+                "Bootstrapped EduAI MLflow 3.x GenAI surfaces",
+                agent_model_id=res.get("agent_model_id"),
+                prompt_count=len(raw_prompts) if isinstance(raw_prompts, dict) else 0,
+            )
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        log_event(LOGGER, logging.DEBUG, "Skipping EduAI MLflow GenAI startup bootstrap", error=str(exc))
+
+
 def main() -> None:
-    """Start the multi-threaded EduAI HTTP server and drain workers cleanly on SIGINT/SIGTERM."""
     host = os.getenv("IR_AI_HOST", "127.0.0.1")
     port = int(os.getenv("IR_AI_PORT", "8502"))
     job_queue = get_job_queue()
-    # `ThreadingHTTPServer` spawns a handler thread per request so static UI/health/job
-    # polls never block while the single FIFO AI worker queries Ollama.
+    threading.Thread(target=_bootstrap_mlflow_genai_background, name="eduai-mlflow-bootstrap", daemon=True).start()
     server = ThreadingHTTPServer((host, port), AssistantHandler)
     stop_event = threading.Event()
 
     def _request_shutdown(_signum: int, _frame: object) -> None:
-        """Signal the main thread to stop serving on SIGINT/SIGTERM.
-
-        Args:
-            _signum: POSIX signal number received by the handler.
-            _frame: Interrupted stack frame object (unused).
-        """
         stop_event.set()
 
     signal.signal(signal.SIGINT, _request_shutdown)

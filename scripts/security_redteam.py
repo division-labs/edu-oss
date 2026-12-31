@@ -62,7 +62,6 @@ class RedTeamResult:
 
     @property
     def passed(self) -> bool:
-        """Return True when the adversarial probe outcome is PASS, PROVISIONAL, or WAIVED."""
         return self.status in {"PASS", "PROVISIONAL", "WAIVED"}
 
 
@@ -75,16 +74,7 @@ def _load_module(name: str, path: Path) -> Any:
 
 
 def build_redteam_plan(base_url: str, mode: Literal["demo", "standup"]) -> dict[str, object]:
-    """Return deterministic red-team probe plan without executing live network attacks.
-
-    Args:
-        base_url: Target Center Node portal base URL.
-        mode: Effective security profile strictness (``"demo"`` or ``"standup"``).
-
-    Returns:
-        JSON-serializable plan dictionary containing normalized URL, mode, and ordered probe IDs.
-    """
-    # Strip trailing slash so dry-run plans match live probe target normalization.
+    """Return deterministic red-team probe plan without executing live network attacks."""
     return {
         "base_url": base_url.rstrip("/"),
         "mode": mode,
@@ -106,17 +96,6 @@ def _probe_header_spoofing_and_edge_injection(
     env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
-    """Verify CRLF header sanitization, Caddy edge header stripping, and open-redirect blocking.
-
-    Args:
-        base_url: Target Center Node portal base URL.
-        _mode: Unused validation mode.
-        env_map: Merged runtime environment variables used for local CA resolution.
-        _project: Unused Docker Compose project name.
-
-    Returns:
-        Tuple of ``(passed, detail)`` describing probe outcome.
-    """
     # 1. Verify RFC 9110 header sanitization strips CR/LF/NUL and rejects invalid header names
     cleaned_hdr = sanitize_header_value("ok\r\nSet-Cookie: evil=1\x00")
     if "\r" in cleaned_hdr or "\n" in cleaned_hdr or "\x00" in cleaned_hdr:
@@ -185,18 +164,6 @@ def _probe_role_escalation_and_workspace_traversal(
     _env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
-    """Verify role boundary matchers, standup mailpit rejection, and workspace slug isolation.
-
-    Args:
-        _base_url: Unused portal base URL.
-        _mode: Unused validation mode.
-        _env_map: Unused merged environment variables.
-        _project: Unused Docker Compose project name.
-
-    Returns:
-        Tuple of ``(passed, detail)`` describing probe outcome.
-    """
-    # Load edge routing configuration to audit restricted admin/analyst path matchers.
     caddy_txt = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
     # Confirm non-admin/non-analyst roles (e.g., dean_eng) are excluded from restricted app routes
     for path_prefix in ("/dagster/*", "/dba/*", "/ide/*", "/mail/*"):
@@ -248,18 +215,6 @@ def _probe_duckdb_sql_and_prompt_injection(
     _env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
-    """Verify EduAI SQL AST guardrails, prompt-injection blocking, and FERPA small-cell masking.
-
-    Args:
-        _base_url: Unused portal base URL.
-        _mode: Unused validation mode.
-        _env_map: Unused merged environment variables.
-        _project: Unused Docker Compose project name.
-
-    Returns:
-        Tuple of ``(passed, detail)`` describing probe outcome.
-    """
-    # Dynamically load the EduAI engine module to exercise its live SQL validator and masker.
     eng = _load_module("_eduoss_redteam_eng", REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py")
     validate_sql = eng.validate_role_scoped_sql
     suppress_cells = eng._suppress_small_cells
@@ -307,17 +262,6 @@ def _probe_ai_ddos_body_cap_and_drr_throttling(
     env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
-    """Verify AI single-residency defaults, edge 64KB body cap, and per-user DRR throttling.
-
-    Args:
-        base_url: Target Center Node portal base URL.
-        _mode: Unused validation mode.
-        env_map: Merged runtime environment variables used for local CA resolution.
-        _project: Unused Docker Compose project name.
-
-    Returns:
-        Tuple of ``(passed, detail)`` describing probe outcome.
-    """
     # 1. Verify single-residency config defaults
     ai_cfg = AiRuntimeConfig()
     if ai_cfg.residency_policy != "single_residency" or ai_cfg.max_loaded_models != 1 or ai_cfg.num_parallel != 1:
@@ -374,16 +318,6 @@ def _probe_ai_ddos_body_cap_and_drr_throttling(
     executed_users: list[str] = []
 
     def _controlled_runner(question: str, _role: str) -> dict[str, object]:
-        """Synthetic blocking job runner used to test concurrency caps and queue cancellation.
-
-        Args:
-            question: Synthetic user prompt recorded for execution-order tracking.
-            _role: Unused EduOSS role identifier.
-
-        Returns:
-            Minimal mock EduAI query result payload.
-        """
-        # Hold the worker slot until the test releases the synchronization event.
         executed_users.append(question)
         gate.wait(timeout=2.0)
         return {"sql": "SELECT 1", "rows": [], "preview": [], "decider": {"verdict": "ALLOW"}}
@@ -438,17 +372,6 @@ def _probe_container_posture_ro_tamper_and_egress_isolation(
     _env_map: dict[str, str],
     project: str | None,
 ) -> tuple[bool, str]:
-    """Audit static CIS/NIST container hardening, read-only mounts, docker.sock absence, and egress isolation.
-
-    Args:
-        _base_url: Unused portal base URL.
-        _mode: Unused validation mode.
-        _env_map: Unused merged environment variables.
-        project: Active Docker Compose project name, or ``None`` when running static-only checks.
-
-    Returns:
-        Tuple of ``(passed, detail)`` describing probe outcome.
-    """
     # 1. Static CIS/NIST Compose + Dockerfile hardening audit
     issues = audit_compose_hardening(REPO_ROOT)
     if issues:
@@ -517,15 +440,6 @@ REDTEAM_PROBES: tuple[tuple[str, RedTeamProbeFn], ...] = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for the EduOSS Adversarial Security Red-Team Suite.
-
-    Args:
-        argv: Optional command-line argument list; defaults to ``sys.argv[1:]``.
-
-    Returns:
-        Process exit code (``0`` when all selected probes pass, ``1`` on failure).
-    """
-    # Configure CLI arguments for target portal URL, security profile mode, and probe selection.
     parser = argparse.ArgumentParser(description="Run the EduOSS Adversarial Security Red-Team Suite.")
     parser.add_argument("--base-url", default="", help="Target Center Node base URL (default from .env)")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Security profile mode")
@@ -551,8 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(build_redteam_plan(base_url, eff_mode), indent=2))
         return 0
 
-    # Discover active Compose project and filter registered probes via optional --only flags.
-    project = detect_active_compose_project()
+    project = detect_active_compose_project(target_base_url=base_url)
     only_set = set(args.only)
     selected = [(pid, fn) for pid, fn in REDTEAM_PROBES if not only_set or pid in only_set]
     results: list[RedTeamResult] = []

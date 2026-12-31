@@ -1,0 +1,9 @@
+metric_code,metric_label,college_code,dept_code,program_code,accreditation_ref,institution_floor_pct,aspirational_goal_pct,effective_academic_year,governance_body
+INST_RETENTION_FTFT,First-Time Full-Time Fall-to-Fall Retention,ALL,ALL,ALL,HLC_4C / SACSCOC_8_1,74.0,82.0,2026,Academic_Senate
+INST_GRAD_6YR,IPEDS Six-Year Bachelor Graduation Rate,ALL,ALL,ALL,HLC_4C / SACSCOC_8_1,54.0,64.0,2026,Academic_Senate
+NCLEX_RN,NCLEX-RN First-Time Licensure Pass Rate,HLTH,NUR,BSN-HLTH,HLC_4C / SACSCOC_8_1 / CCNE,85.0,93.0,2026,Nursing_Faculty_Council
+PRAXIS_II,Praxis II Subject Assessment Pass Rate,EDU,TED,BS-EDU,HLC_4C / SACSCOC_8_1 / CAEP,82.0,92.0,2026,Teacher_Ed_Council
+CPA_EXAM,Uniform CPA Examination Pass Rate,BUS,ACC,BS-BUS,HLC_4C / SACSCOC_8_1 / AACSB,55.0,70.0,2026,Business_Curriculum_Committee
+FE_EXAM,NCEES Fundamentals of Engineering Pass Rate,ENG,EE,BS-ENG,HLC_4C / SACSCOC_8_1 / ABET,68.0,80.0,2026,Engineering_Dean_Council
+FE_EXAM_ME,NCEES Fundamentals of Engineering Pass Rate (ME),ENG,ME,BS-ENG,HLC_4C / SACSCOC_8_1 / ABET,70.0,82.0,2026,Engineering_Dean_Council
+BAR_EXAM,State Bar First-Time Examination Pass Rate,ALL,LAW,JD-LAW,HLC_4C / SACSCOC_8_1 / ABA,75.0,85.0,2026,Provost_Office

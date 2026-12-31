@@ -729,20 +729,23 @@ def test_prompt_registry_overlay_noul_editing_and_zero_pii_feedback(tmp_path: Pa
     suite = eval_cookbook_rag.load_eval_suite()
     assert len(suite.retrieval_queries) >= 20 and len(suite.decider_probes) >= 10
     fts_report = eval_cookbook_rag.run_benchmark(modes=("fts5",), chunk_modes=("section",), suite=suite)
+    fts_runs = fts_report["runs"]
+    assert isinstance(fts_runs, list)
+    assert any(isinstance(r, dict) and r.get("is_system_baseline") is True for r in fts_runs)
     mlflow_db = tmp_path / "mlflow_test.db"
     run_ids = eval_cookbook_rag.log_report_to_mlflow(
         fts_report,
         tracking_uri=f"sqlite:///{mlflow_db}",
         experiment_name="test_cookbook_rag_ab",
     )
-    assert len(run_ids) == 1
+    assert len(run_ids) == len(fts_runs)
     df_smoke = mlflow.search_runs(experiment_names=["test_cookbook_rag_ab"])
-    assert len(df_smoke) == 1
+    assert len(df_smoke) == len(fts_runs)
 
-    # Verify VSCodium + EduAI share live YAML mounts in docker-compose.prod.yml for analyst editing.
+    # Verify VSCodium mounts certified prompt YAML read-only (never hot-mutating live EduAI).
     compose_txt = (REPO_ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
-    assert "/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:rw" in compose_txt
-    assert "/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:rw" in compose_txt
+    assert "/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:ro" in compose_txt
+    assert "/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:ro" in compose_txt
     assert "/app/04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:ro" in compose_txt
 
 
@@ -848,11 +851,14 @@ def test_online_live_ollama_rag_decider_gemma4_injection_sync_and_mlflow(tmp_pat
     # 5. Live MLflow A/B run verification.
     mlflow_db = tmp_path / "live_mlflow.db"
     uri = f"sqlite:///{mlflow_db}"
+    ret_runs = ret_report["runs"]
+    assert isinstance(ret_runs, list)
     run_ids = eval_cookbook_rag.log_report_to_mlflow(
         {**ret_report, "decider_ab": dec_report},
         tracking_uri=uri,
         experiment_name="live_online_rag_stress",
     )
-    assert len(run_ids) == 3
+    expected_total = len(ret_runs) + 1
+    assert len(run_ids) == expected_total
     df_runs = mlflow.search_runs(experiment_names=["live_online_rag_stress"])
-    assert len(df_runs) == 3
+    assert len(df_runs) == expected_total

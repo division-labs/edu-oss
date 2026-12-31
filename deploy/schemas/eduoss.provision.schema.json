@@ -1516,6 +1516,11 @@
           "title": "Ml Promote",
           "type": "boolean"
         },
+        "ai_algorithms_sandbox_author": {
+          "default": false,
+          "title": "Ai Algorithms Sandbox Author",
+          "type": "boolean"
+        },
         "dbt_deploy": {
           "default": false,
           "title": "Dbt Deploy",

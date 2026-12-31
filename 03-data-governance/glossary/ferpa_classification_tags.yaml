@@ -26,7 +26,7 @@ taxonomy:
       bi_self_service_allowed: true
       opt_out_escalation: L3_Confidential
       description: "Level 1 (Public): Approved public institutional aggregates, reference schedules, and calendars (census totals, CDS, calendar, reference crosswalks). Open internally & externally; AI receives metadata-only schema (snapshot_type = 'census')."
-  # Axis 2: Orthogonal Statutory FERPA Privacy Classification (34 CFR Part 99, ordered T1 -> T4)
+  # Axis 2: Independent Statutory FERPA Privacy Classification (34 CFR Part 99, ordered T1 -> T4)
   # Maps strictly to 34 CFR Part 99 privacy categories independently from operational Sensitivity (L1-L4).
   tiers:
     - tag: T4_FERPA_Record

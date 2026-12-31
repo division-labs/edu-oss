@@ -7,12 +7,27 @@
 --   (also mounted at /app/data/exports/ml/student_retention_lifecycle.parquet)
 
 COPY (
-    WITH entry AS (
+    WITH fall_terms AS (
+        SELECT DISTINCT
+            term_code,
+            academic_year
+        FROM main_snapshots.dim_academic_calendar
+        WHERE term_season_code = 'FALL'
+    ),
+
+    latest_fall AS (
+        SELECT MAX(ft.academic_year) AS max_fall_year
+        FROM main_silver.int_student_term_cohort AS stc
+        INNER JOIN fall_terms AS ft ON stc.term_code = ft.term_code
+        WHERE stc.counts_in_census = TRUE
+    ),
+
+    entry AS (
         SELECT
             e.person_id,
             e.career_id,
             e.cohort_term_code,
-            CAST(LEFT(e.cohort_term_code, 4) AS INTEGER) AS cohort_year,
+            ft.academic_year AS cohort_year,
             e.cohort_admit_type_code,
             e.entry_campus_code,
             e.entry_college_code,
@@ -28,24 +43,26 @@ COPY (
             t.cum_gpa,
             CAST(t.is_sap_early_warning AS INTEGER) AS is_sap_early_warning
         FROM main_silver.int_cohort_entry AS e
+        INNER JOIN fall_terms AS ft
+            ON e.cohort_term_code = ft.term_code
+        CROSS JOIN latest_fall AS lf
         INNER JOIN main_silver.int_student_term_cohort AS t
             ON e.person_id = t.person_id
             AND e.career_id = t.career_id
             AND e.cohort_term_code = t.term_code
         WHERE e.career_code = 'UG'
-          AND RIGHT(e.cohort_term_code, 1) = '3'
           AND e.cohort_admit_type_code IN ('FTFT', 'TRNS')
-          AND CAST(LEFT(e.cohort_term_code, 4) AS INTEGER) <= (
-              SELECT MAX(CAST(LEFT(stc.term_code, 4) AS INTEGER)) - 1
-              FROM main_silver.int_student_term_cohort AS stc
-              WHERE RIGHT(stc.term_code, 1) = '3'
-          )
+          AND ft.academic_year <= lf.max_fall_year - 1
     ),
 
     next_fall AS (
-        SELECT DISTINCT person_id, career_id, term_code
-        FROM main_silver.int_student_term_cohort
-        WHERE counts_in_census = TRUE
+        SELECT DISTINCT
+            stc.person_id,
+            stc.career_id,
+            ft.academic_year
+        FROM main_silver.int_student_term_cohort AS stc
+        INNER JOIN fall_terms AS ft ON stc.term_code = ft.term_code
+        WHERE stc.counts_in_census = TRUE
     ),
 
     prior_ed AS (
@@ -150,7 +167,7 @@ COPY (
     LEFT JOIN next_fall AS nf
         ON e.person_id = nf.person_id
         AND e.career_id = nf.career_id
-        AND nf.term_code = CAST(e.cohort_year + 1 AS VARCHAR) || '3'
+        AND nf.academic_year = e.cohort_year + 1
     LEFT JOIN prior_ed AS p ON e.person_id = p.person_id
     LEFT JOIN tests AS ts ON e.person_id = ts.person_id
     LEFT JOIN housing AS h

@@ -29,7 +29,6 @@ class _AnsibleYamlDumper(yaml.SafeDumper):
     """YAML dumper emitting explicit document start and ansible-lint-compliant indented sequences."""
 
     def increase_indent(self, flow: bool = False, indentless: bool = False) -> Any:
-        """Force indented YAML list items inside generated Ansible playbooks for ansible-lint parity."""
         return super().increase_indent(flow=flow, indentless=False)
 
 
@@ -38,16 +37,7 @@ def _dump_ansible_yaml(data: object) -> str:
 
 
 def _build_node_pools(cfg: EduossProvisionConfig) -> dict[str, dict[str, Any]]:
-    """Return the 4 trust-tier infrastructure pools (or single-node collapse).
-
-    Args:
-        cfg: Validated EduOSS provisioning configuration containing topology,
-            runtime sizing, user quotas, and AI residency policy.
-
-    Returns:
-        Mapping of node-pool name to scheduling, sizing, taint, and label metadata.
-    """
-    # Derive GPU availability and AI residency settings before sizing node pools.
+    """Return the 4 trust-tier infrastructure pools (or single-node collapse)."""
     gpu_enabled = "gpu" in cfg.runtime.profiles
     ai = cfg.runtime.ai
     if cfg.iac.topology_mode == "single_node":
@@ -129,16 +119,6 @@ def _build_node_pools(cfg: EduossProvisionConfig) -> dict[str, dict[str, Any]]:
 
 
 def _render_opentofu_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """Render OpenTofu configuration and variable files for the cluster topology.
-
-    Args:
-        cfg: Validated EduOSS provisioning configuration.
-        pools: Resolved trust-tier node pool definitions from ``_build_node_pools``.
-
-    Returns:
-        Mapping of relative OpenTofu file paths to rendered HCL or JSON text.
-    """
-    # Pin OpenTofu version and hashicorp/local provider used for topology handoff.
     versions_tf = """terraform {
   required_version = ">= 1.6.0"
 
@@ -292,16 +272,6 @@ output "topology_manifest_path" {
 
 
 def _render_ansible_cis_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """Render Ansible CIS Level 1 inventory, playbook, role tasks, and templates.
-
-    Args:
-        cfg: Validated EduOSS provisioning configuration.
-        pools: Resolved trust-tier node pool definitions with active counts.
-
-    Returns:
-        Mapping of relative Ansible artifact paths to rendered INI, YAML, or Jinja2 text.
-    """
-    # Register every active node pool as a child group under eduoss_all.
     inv_lines = ["[eduoss_all:children]"]
     for pool_name, pdata in pools.items():
         if pdata["count"] > 0:
@@ -510,15 +480,6 @@ table inet eduoss_filter {
 
 
 def _render_cloud_init_cis(cfg: EduossProvisionConfig) -> str:
-    """Render a CIS-hardened cloud-init user-data manifest for fresh Linux hosts.
-
-    Args:
-        cfg: Validated EduOSS provisioning configuration.
-
-    Returns:
-        Cloud-config YAML string prefixed with the required ``#cloud-config`` header.
-    """
-    # Configure first-boot package upgrades and baseline security/container tooling.
     cloud_cfg = {
         "package_update": True,
         "package_upgrade": True,
@@ -608,16 +569,6 @@ def _render_cloud_init_cis(cfg: EduossProvisionConfig) -> str:
 
 
 def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """Render the EduOSS Helm chart metadata, values, and Kubernetes templates.
-
-    Args:
-        cfg: Validated EduOSS provisioning configuration.
-        pools: Resolved trust-tier node pool definitions.
-
-    Returns:
-        Mapping of relative Helm chart file paths to rendered YAML or template text.
-    """
-    # Resolve derived AI environment overrides before populating Helm values.
     env_overrides = provision_to_env_overrides(cfg)
     ai = cfg.runtime.ai
     chart_yaml = {
@@ -626,9 +577,8 @@ def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, An
         "name": "eduoss",
         "description": "EduOSS Higher-Education Lakehouse, Governance, BI & Multi-Office Workspace Platform",
         "type": "application",
-        # Keep chart and appVersion synchronized for deterministic release upgrades.
-        "version": "0.6.0-rc.2",
-        "appVersion": "0.6.0-rc.2",
+        "version": "0.6.0",
+        "appVersion": "0.6.0",
     }
 
     # Populate top-level namespace, domain, topology, and container image settings.
@@ -640,7 +590,7 @@ def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, An
         "image": {
             # Pull release images from GHCR only when absent on the cluster node.
             "registry": "ghcr.io/division-labs",
-            "tag": "0.6.0-rc.2",
+            "tag": "0.6.0",
             "pullPolicy": "IfNotPresent",
         },
         "storage": {
@@ -1218,15 +1168,7 @@ spec:
 
 
 def render_all_iac(cfg: EduossProvisionConfig) -> dict[str, str]:
-    """Generate every OpenTofu, Ansible CIS, cloud-init-cis, and Helm artifact in memory.
-
-    Args:
-        cfg: Validated EduOSS provisioning configuration.
-
-    Returns:
-        Combined mapping of repository-relative artifact paths to rendered text.
-    """
-    # Compute shared trust-tier node pools once so all IaC layers stay consistent.
+    """Generate every OpenTofu, Ansible CIS, cloud-init-cis, and Helm artifact in memory."""
     pools = _build_node_pools(cfg)
     rendered: dict[str, str] = {}
     rendered.update(_render_opentofu_files(cfg, pools))
@@ -1238,15 +1180,7 @@ def render_all_iac(cfg: EduossProvisionConfig) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for rendering or verifying EduOSS enterprise IaC artifacts.
-
-    Args:
-        argv: Optional command-line argument list; defaults to ``sys.argv[1:]``.
-
-    Returns:
-        Process exit code (``0`` on success, ``1`` when ``--check`` detects drift).
-    """
-    # Parse config path, output root, and drift-checking CLI flags.
+    """CLI entry point for rendering or verifying EduOSS enterprise IaC artifacts."""
     parser = argparse.ArgumentParser(description="Render OpenTofu, Ansible CIS, cloud-init-cis, and Helm IaC from eduoss.provision.json.")
     parser.add_argument("--config", type=Path, default=DEFAULT_PROVISION_PATH, help="Path to eduoss.provision.json")
     parser.add_argument("--output-root", type=Path, default=REPO_ROOT, help="Repository root where artifacts are written")

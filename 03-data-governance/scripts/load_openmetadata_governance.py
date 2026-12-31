@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -84,16 +85,7 @@ def load_glossary_tag_map() -> dict[str, tuple[str, str]]:
 
 
 def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[str, str]:
-    """Return ``(ISO-8601 retentionPeriod, human-readable AACRAO/FERPA schedule)``.
-
-    Args:
-        table_name: Unqualified table or dbt model name.
-        schema_name: Optional schema name used to identify staging/quarantine tiers.
-
-    Returns:
-        Tuple of ``(iso_duration, schedule_description)`` (``P99Y``, ``P3Y``, or ``P7Y``).
-    """
-    # Official census locks, calendars, degree conferrals, and ref tables are retained permanently (P99Y).
+    """Return (ISO-8601 retentionPeriod, human-readable AACRAO/FERPA schedule)."""
     if table_name in {"dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar", "fct_data_refresh_schedule", "dim_data_refresh_calendar", "sem_data_refresh_calendar", "mart_census_control_totals", "sem_enrollment_kpis", "sis_degree_completions", "sis_degree_completions_vw"} or table_name.startswith(("ref_", "xw_")):
         return "P99Y", "Permanent Institutional Census, Calendar & Conferral Archive (AACRAO)"
     # Ephemeral staging, quarantine, and append-only CDC event tables follow 3-year operational retention.
@@ -103,12 +95,7 @@ def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[st
 
 
 def ensure_table_custom_properties(headers: dict[str, str]) -> None:
-    """Register institutional custom properties on OpenMetadata's ``table`` metadata type.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-    """
-    # Look up OpenMetadata internal UUIDs for both the `table` entity type and `string` property type.
+    """Register institutional custom properties on OpenMetadata's `table` metadata type."""
     tt = requests.get(f"{OM_BASE}/metadata/types/name/table?fields=customProperties", headers=headers, timeout=15)
     tt.raise_for_status()
     table_type_id = tt.json()["id"]
@@ -150,23 +137,7 @@ def enrich_column(
     table_sensitivity: str | None = None,
     glossary_tag_map: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, object]:
-    """Attach description, mutually-exclusive classification tags, glossary terms, and constraints.
-
-    Args:
-        col_obj: OpenMetadata column payload dictionary to enrich in place.
-        col_catalog: Canonical column metadata from ``load_column_catalog()``.
-        is_directory_table: When ``True``, attach ``FERPA.T3_Directory_Info`` to
-            directory-eligible columns if no FERPA tag is already present.
-        not_null_cols: Optional lowercase set of ``NOT NULL`` column names.
-        pk_cols: Optional lowercase set of ``PRIMARY KEY`` column names.
-        table_ferpa_tier: Optional parent table FERPA tier enforcing consistency.
-        table_sensitivity: Optional parent table sensitivity enforcing consistency.
-        glossary_tag_map: Optional glossary-term tag map for tag alignment checks.
-
-    Returns:
-        Enriched OpenMetadata column dictionary with deduplicated ``tags`` and
-        ``constraint`` fields.
-    """
+    """Attach description, mutually-exclusive classification tags, glossary terms, and constraints."""
     cname = str(col_obj["name"]).lower()
     entry = col_catalog.get(cname, {})
     # Backfill column description from canonical catalog only when dbt left it empty.
@@ -247,70 +218,24 @@ def enrich_column(
 
 
 def om_login() -> dict[str, str]:
-    """Authenticate via OIDC/ingestion bot JWT or demo basic auth.
-
-    Returns:
-        HTTP headers dict containing ``Authorization: Bearer <jwt>`` and
-        ``Content-Type: application/json``.
-
-    Raises:
-        RuntimeError: If ``OM_AUTH_PROVIDER != 'basic'`` without a bot JWT, or
-            if all login attempts fail.
-        requests.HTTPError: If OpenMetadata ``/users/login`` rejects credentials.
-    """
+    """Authenticate via OIDC/ingestion bot JWT when configured, falling back to basic auth in demo/dev."""
     return _client_om_login(OM_BASE)
 
 
 def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
-    """Deactivate/remove default basic-auth ``admin`` user in OIDC standup mode.
-
-    Args:
-        headers: Authenticated OpenMetadata Bearer headers.
-
-    Returns:
-        ``True`` if the legacy basic-auth admin account was deleted; ``False`` in
-        demo/dev/basic-auth environments or when already removed.
-    """
+    """Deactivate/remove the default basic-auth admin@open-metadata.org user in OIDC standup mode."""
     return _client_harden_admin(headers, OM_BASE)
 
 
 def om_put(headers: dict[str, str], path: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Issue an idempotent OpenMetadata ``PUT`` upsert via pooled ``_OM_SESSION``.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        path: API path relative to ``OM_BASE`` (e.g., ``"/tables"``).
-        payload: JSON entity payload dictionary.
-
-    Returns:
-        Parsed JSON response dict (or empty dict for 204/empty bodies).
-
-    Raises:
-        requests.HTTPError: With truncated response text when OpenMetadata rejects the PUT.
-    """
     return _client_om_put(headers, path, payload, OM_BASE)
 
 
 def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[str, Any]) -> None:
-    """Publish a Data Quality test result, ignoring benign 409 duplicate-timestamp conflicts.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        tc_fqn: Fully-qualified OpenMetadata TestCase name.
-        payload: TestCaseResult JSON payload (``timestamp``, ``testCaseStatus``, ``result``).
-
-    Raises:
-        requests.HTTPError: On non-409 API errors.
-    """
     _client_put_test_case_result(headers, tc_fqn, payload, OM_BASE)
 
 
 def load_ferpa_tags(headers: dict[str, str]) -> None:
-    """Create ``FERPA`` (T1-T4) and ``Sensitivity`` (L1-L4) OpenMetadata classifications.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-    """
     ferpa = yaml.safe_load(
         resolve_blueprint_path("03-data-governance/glossary/ferpa_classification_tags.yaml", REPO_ROOT).read_text(
             encoding="utf-8"
@@ -388,16 +313,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
 
 
 def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
-    """Assign ``Tier.Tier1..3`` based on Medallion layer and sensitivity level.
-
-    Args:
-        schema_name: Target database/dbt schema name.
-        sensitivity_level: Operational sensitivity level (`L1_Public`..`L4_Restricted`).
-
-    Returns:
-        OpenMetadata Tier tag FQN (``"Tier.Tier1"``, ``"Tier.Tier2"``, or ``"Tier.Tier3"``).
-    """
-    # Certified Semantic views and L1/L2 Gold marts earn Tier 1 (executive SLA).
+    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and certification."""
     if schema_name == "main_semantic" or (
         schema_name == "main_gold" and sensitivity_level in {"L1_Public", "L2_Internal"}
     ):
@@ -409,15 +325,7 @@ def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
 
 
 def load_steward_teams(headers: dict[str, str]) -> dict[str, dict[str, str]]:
-    """Create Domain Steward teams in OpenMetadata for governance ownership.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-
-    Returns:
-        Dictionary mapping steward role key to ``{"id": uuid, "type": "team"}``.
-    """
-    # Seed canonical campus Domain Steward groups (Registrar, FinAid, IR, Provost, CFO, CISO).
+    """Create Domain Steward teams in OpenMetadata for governance ownership."""
     stewards = [
         ("University_Registrar", "Office of the University Registrar", "Data Steward for student identity, careers, enrollments, census locks, and degree completions."),
         ("Financial_Aid_Director", "Office of Financial Aid & Scholarships", "Data Steward for Title IV eligibility, SAI, aid fund hierarchy, and R2T4/SAP compliance."),
@@ -450,17 +358,6 @@ def load_steward_teams(headers: dict[str, str]) -> dict[str, dict[str, str]]:
 def load_domains_and_data_products(
     headers: dict[str, str], owners: dict[str, dict[str, str]]
 ) -> dict[str, str]:
-    """Create Higher-Ed OpenMetadata Domains and Data Products with steward owners.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Mapping of steward team names to OpenMetadata entity references.
-
-    Returns:
-        Dictionary mapping domain short name to fully-qualified domain FQN.
-    """
-    # Define the 4 primary higher-ed governance domains (`Student_Records`, `Financial_Aid`,
-    # `Curriculum_and_Classes`, `Institutional_Reporting`).
     domains = [
         ("Student_Records", "Student Records & Enrollment", "Registrar-owned student identity, career, term, stack, and registration records.", "University_Registrar"),
         ("Financial_Aid", "Financial Aid & Tuition", "Financial Aid & Bursar-owned awards, SAI, fund hierarchy, and tuition rates.", "Financial_Aid_Director"),
@@ -536,15 +433,6 @@ OWNER_TO_DOMAIN: dict[str, str] = {
 
 
 def resolve_owner_key(raw_owner: str | None, fallback: str = "IR_Director") -> str:
-    """Normalize shorthand steward owner labels to canonical OpenMetadata team keys.
-
-    Args:
-        raw_owner: Optional owner string from YAML or dbt ``meta``.
-        fallback: Default team key returned when ``raw_owner`` is blank or ``None``.
-
-    Returns:
-        Canonical OpenMetadata team key.
-    """
     if not raw_owner:
         return fallback
     return OWNER_ALIASES.get(raw_owner, raw_owner)
@@ -555,17 +443,6 @@ def load_glossary(
     owners: dict[str, dict[str, str]],
     reviewers: list[dict[str, str]],
 ) -> dict[str, list[str]]:
-    """Sync the institutional Business Glossary and terms into OpenMetadata.
-
-    Args:
-        headers: Authenticated OpenMetadata API request headers.
-        owners: Mapping of steward owner keys to OpenMetadata team references.
-        reviewers: Default list of OpenMetadata reviewer references for glossary terms.
-
-    Returns:
-        Mapping from dbt model names to lists of linked OpenMetadata glossary term FQNs.
-    """
-    # Load unified governance glossary definitions and resolve root glossary slug.
     gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
     g_name = gov.glossary_name
     # Upsert the root glossary container before publishing individual terms.
@@ -636,15 +513,6 @@ def load_glossary(
 
 
 def map_pg_type(dt: str) -> str:
-    """Map PostgreSQL/DuckDB SQL type strings onto OpenMetadata ``ColumnDataType`` enums.
-
-    Args:
-        dt: Raw SQL data type name (e.g., ``"integer"``, ``"numeric(10,2)"``).
-
-    Returns:
-        OpenMetadata-compatible column type string (``INT``, ``DECIMAL``,
-        ``BOOLEAN``, ``TIMESTAMP``, ``DATE``, or ``VARCHAR``).
-    """
     u = dt.upper()
     # Map integer and fixed-point decimal SQL types first.
     if "INT" in u:
@@ -739,54 +607,12 @@ RAW_EXTERNAL_METADATA: dict[str, tuple[str, str, str, str, str, list[tuple[str, 
     ),
 }
 
-DBT_MODEL_DESCRIPTIONS: dict[str, tuple[str, str, str, str, str]] = {
-    "dim_academic_calendar": ("Institutional_Reporting", "University_Registrar", "T1_Non_FERPA", "L1_Public", "Gap-free (calendar_date, career_code) academic & fiscal calendar spine for census/EOT milestones."),
-    "dim_institutional_calendar": ("Institutional_Reporting", "University_Registrar", "T1_Non_FERPA", "L1_Public", "Integrated institutional planning calendar joining academic, break, budget/Board, strategic/accreditation, statutory, and survey/cooldown windows."),
-    "fct_data_refresh_schedule": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Declarative Data Refresh & Planned Downtime schedule covering upstream feeds, ELT, BI snapshots, ML scoring, statutory locks, and backup/upgrade quiesce windows."),
-    "dim_data_refresh_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Distinct daily Data Refresh & Planned Downtime calendar joinable with dim_institutional_calendar and fct_survey_calendar_conflicts."),
-    "sem_data_refresh_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Certified semantic view exposing the Data Refresh & Planned Downtime Calendar for analyst SQL, EduAI, and SLA checks."),
-    "fct_institutional_planning_events": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Rule-driven institutional planning event ledger supporting fixed, annual, nth-weekday, and term-relative milestones."),
-    "fct_survey_calendar_conflicts": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Survey administration and 30-day cooldown conflict matrix joined with survey frame and response counts."),
-    "sem_institutional_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Certified semantic view exposing the integrated institutional planning calendar with 'Where Are We Now?' current-date/quarter flags."),
-    "mart_ipeds_finance_quarterly": ("Institutional_Reporting", "CFO_Budget", "T1_Non_FERPA", "L1_Public", "Fiscal-quarter and term-phase pacing of IPEDS Finance GL revenues and expenses joined to dim_institutional_calendar."),
-    "mart_census_control_totals": ("Institutional_Reporting", "University_Registrar", "T2_Deidentified_Suppressed", "L1_Public", "Official 10th-day census control totals (unduplicated headcount, attempted credits, Pell records) with snapshot_version."),
-    "mart_ipeds_retention": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L2_Internal", "Fall-to-Fall FTFT retention by entry college and Pell eligibility with FERPA n < 10 complementary suppression."),
-    "mart_ipeds_fall_enrollment_gr": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L2_Internal", "IPEDS Fall Enrollment (EF) & 150% Graduation Rate (GR) disaggregated by race/ethnicity, sex, FT/PT, and Pell."),
-    "mart_ipeds_ef_key_value_upload": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "NCES IPEDS Data Collection System (DCS) key-value upload format (UNITID|SURVSECT=EF1|PART=A|LINE|VAR|VAL)."),
-    "mart_acts_cohort_extract": ("Institutional_Reporting", "IR_Director", "T4_FERPA_Record", "L4_Restricted", "6-year student-level admissions-to-completion cohort formatted for the NCES ACTS Aggregator Tool (blocked from BI/AI)."),
-    "mart_cds_enrollment_admissions": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Automated Common Data Set (CDS) Sections B & C enrollment, admit rate, and yield metrics."),
-    "mart_course_bottlenecks": ("Institutional_Reporting", "Provost_Academic_Affairs", "T2_Deidentified_Suppressed", "L2_Internal", "Primary-component course enrollment, class-campus SCH, and DFW rates for gateway & developmental courses."),
-    "mart_net_tuition_aid": ("Institutional_Reporting", "CFO_Budget", "T1_Non_FERPA", "L2_Internal", "Gross tuition/fees minus UNRESTRICTED_OP discounts, separating RESTRICTED_ENDOW gift-funded aid."),
-    "fct_survey_frame": ("Institutional_Reporting", "IR_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level IRB human-subjects survey sampling frame enforcing FERPA opt-outs and 30-day cooldowns (blocked from BI/AI)."),
-    "fct_survey_responses": ("Institutional_Reporting", "IR_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level IRB multi-wave survey response tracking with AAPOR disposition codes and weights (blocked from BI/AI)."),
-    "sem_enrollment_kpis": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Certified semantic view separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census')."),
-    "quarantine_unmapped_programs": ("Student_Records", "University_Registrar", "T4_FERPA_Record", "L3_Confidential", "Student-level Silver quarantine table capturing unmapped (program_code, plan_code, subplan_code) stacks for Frappe Helpdesk triage."),
-    "quarantine_orphan_aid": ("Financial_Aid", "Financial_Aid_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level GLBA/Title IV quarantine table capturing disbursed aid records with zero matching enrolled term records."),
-}
-
 
 def load_postgres_and_dbt(
     headers: dict[str, str],
     model_to_terms: dict[str, list[str]],
     owners: dict[str, dict[str, str]],
 ) -> tuple[dict[str, str], list[dict[str, object]], dict[str, str]]:
-    """Register Server 1 PostgreSQL SIS, Bronze ``raw_external``, dbt models, lineage, and queries.
-
-    Introspects live PostgreSQL 16 ``information_schema`` (excluding child
-    partition tables ``*_p_*``) and dbt ``manifest.json`` / ``catalog.json``,
-    attaches FERPA (T1-T4) + Sensitivity (L1-L4) + Tier tags, column glossary
-    links, AACRAO retention schedules, and table/column-level lineage edges.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        model_to_terms: Mapping ``{dbt_model_name: [glossary_term_fqn, ...]}``.
-        owners: Steward team entity references keyed by steward name.
-
-    Returns:
-        Tuple ``(model_ids_by_name, table_registry, ext_fqns)`` consumed by
-        downstream profiler, Superset, storage, and API lineage loaders.
-    """
-    # Load canonical column metadata, glossary tag compatibility map, and register custom props.
     col_catalog = load_column_catalog()
     glossary_tag_map = load_glossary_tag_map()
     ensure_table_custom_properties(headers)
@@ -1161,7 +987,7 @@ def load_postgres_and_dbt(
 
         # Read dbt `meta` block and curated `DBT_MODEL_DESCRIPTIONS` overrides.
         meta = node.get("meta") or node.get("config", {}).get("meta", {})
-        curated = DBT_MODEL_DESCRIPTIONS.get(node["name"])
+        curated = load_governance_manifest().get_openmetadata_model_meta(node["name"])
         ferpa_tier = meta.get("ferpa_tier") or (curated[2] if curated else None)
         sensitivity_level = meta.get("sensitivity_level") or (curated[3] if curated else None)
         # Infer conservative layer-based sensitivity when dbt `meta` omits it.
@@ -1467,6 +1293,41 @@ def load_postgres_and_dbt(
             "CFO_Budget",
         ),
         (
+            "federal_fvt_ge_readiness_screening",
+            "Federal FVT/GE Program Readiness (34 CFR Part 668)",
+            ("Program-level Debt-to-Earnings (<= 8% annual or <= 20% discretionary) and Earnings Premium vs state HS-grad median. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT program_code, plan_code, cip_code_6, median_earnings_4yr, median_debt,\n"
+            "       annual_de_ratio_pct, discretionary_de_ratio_pct, earnings_premium_usd, fvt_ge_status\n"
+            "FROM main_gold.mart_fvt_ge_readiness\nORDER BY fvt_ge_status, annual_de_ratio_pct DESC;"),
+            ["mart_fvt_ge_readiness"],
+            "IR_Director",
+        ),
+        (
+            "audited_financial_health_cfi_and_ed_score",
+            "Audited Financial Health (NACUBO CFI & ED Composite Score)",
+            ("Annual NACUBO Composite Financial Index and 34 CFR 668.172 Federal Financial Responsibility Composite Score. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT fiscal_year, campus_code, balance_sheet_status, primary_reserve_ratio, viability_ratio,\n"
+            "       rona_ratio, net_operating_revenues_ratio, nacubo_cfi_score, ed_composite_score, ed_financial_responsibility_band\n"
+            "FROM main_gold.mart_financial_health_ratios\nORDER BY fiscal_year DESC, campus_code;"),
+            ["mart_financial_health_ratios"],
+            "CFO_Budget",
+        ),
+        (
+            "scnc_near_completer_microgrant_opportunity",
+            "SCNC Near-Completer Re-Enrollment & Micro-Grant Opportunity",
+            ("FERPA-suppressed summary of stopped-out near-completers eligible for outreach and small-balance micro-grant clearance. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT college_code, dept_code, program_code, bursar_blocker_band, is_contact_eligible,\n"
+            "       near_completer_n_suppressed, avg_earned_credits, small_balance_microgrant_cost_usd\n"
+            "FROM main_gold.mart_scnc_near_completers\n"
+            "WHERE is_contact_eligible = TRUE\n"
+            "ORDER BY near_completer_n_suppressed DESC NULLS LAST;"),
+            ["mart_scnc_near_completers"],
+            "Provost_Academic_Affairs",
+        ),
+        (
             "cds_section_c_admissions_yield",
             # Query 6: Common Data Set Section C admissions funnel and yield trend.
             "Common Data Set Section C Admissions Funnel & Yield",
@@ -1531,14 +1392,7 @@ def load_superset_dashboards(
     model_ids_by_name: dict[str, str],
     owners: dict[str, dict[str, str]],
 ) -> None:
-    """Register Apache Superset service, charts, dashboard, and table->dashboard lineage.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        model_ids_by_name: Mapping of dbt model name -> OpenMetadata table UUID.
-        owners: Steward team reference mapping.
-    """
-    # Upsert the Superset dashboardService entity pointing at public origin URL.
+    """Register Apache Superset service, charts, dashboard, and table->dashboard lineage."""
     om_put(
         headers,
         "/services/dashboardServices",
@@ -1673,20 +1527,11 @@ def load_superset_dashboards(
     dash_id = str(dash["id"])
 
     dash_edges = 0
-    # Wire `table -> dashboard` lineage edges from all certified Gold/Semantic marts.
-    for src_model in (
-        # Executive enrollment, census control totals, and FTFT retention marts.
-        "sem_enrollment_kpis",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        # Include curriculum bottlenecks, NTR, CDS admissions, and IPEDS EF/GR marts.
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-        # Include CDS admissions funnel and IPEDS EF/GR marts.
-        "mart_cds_enrollment_admissions",
-        "mart_ipeds_fall_enrollment_gr",
-    ):
-        # Resolve OpenMetadata table UUID for each materialized mart.
+    bi_model_names = {
+        fq.split(".", maxsplit=1)[-1]
+        for fq in load_governance_manifest().get_bi_eligible_models()
+    }
+    for src_model in sorted(bi_model_names & set(model_ids_by_name)):
         src_id = model_ids_by_name.get(src_model)
         # Emit lineage edge only for models materialized in the active tier/manifest.
         if src_id:
@@ -1714,14 +1559,7 @@ def load_superset_dashboards(
 
 
 def load_dbt_test_results(headers: dict[str, str]) -> None:
-    """Push dbt test pass/fail results & Data Audit checks into OpenMetadata Data Quality.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-
-    Returns:
-        None. Publishes test cases and latest execution outcomes directly via API.
-    """
+    """Push dbt test pass/fail results & Data Audit checks into OpenMetadata Data Quality."""
     _impl_load_dbt_test_results(headers, put_fn=om_put, result_fn=_put_test_case_result)
 
 
@@ -1730,13 +1568,7 @@ def load_storage_containers(
     owners: dict[str, dict[str, str]],
     model_ids_by_name: dict[str, str],
 ) -> None:
-    """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49).
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-        model_ids_by_name: Mapping of dbt Gold mart names to OpenMetadata table UUIDs.
-    """
+    """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49)."""
     _impl_load_storage_containers(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
@@ -1744,12 +1576,7 @@ def load_dagster_pipelines(
     headers: dict[str, str],
     owners: dict[str, dict[str, str]],
 ) -> None:
-    """Register Dagster OSS pipeline service and scheduled ELT/compliance jobs (#50).
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-    """
+    """Register Dagster OSS pipeline service and scheduled ELT/compliance jobs (#50)."""
     dag_public = os.getenv("DAGSTER_PUBLIC_URL", "https://localhost/dagster").rstrip("/")
     # Register `eduoss_dagster` pipelineService before upserting scheduled jobs.
     om_put(
@@ -1835,12 +1662,7 @@ def load_governance_kpis_and_alerts(
     headers: dict[str, str],
     owners: dict[str, dict[str, str]],
 ) -> None:
-    """Seed OpenMetadata 1.5.10 Data Insights KPIs (#53) and Data Quality failure alert subscription.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-    """
+    """Seed OpenMetadata 1.5.10 Data Insights KPIs (#53) and Data Quality failure alert subscription."""
     _impl_load_governance_kpis_and_alerts(headers, owners, put_fn=om_put)
 
 
@@ -1849,14 +1671,7 @@ def load_api_services(
     owners: dict[str, dict[str, str]],
     ext_fqns: dict[str, str],
 ) -> None:
-    """Register external higher-ed API services, collections, and endpoints in OpenMetadata.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-        ext_fqns: Mapping of ``raw_external`` table names to OpenMetadata table UUIDs.
-    """
-    # Map API endpoint names to the downstream `raw_external.*` Bronze tables they feed.
+    """Register external higher-ed API services, collections, and endpoints in OpenMetadata."""
     lineage_targets = {
         "list_enrollments": [
             "canvas_enrollments",
@@ -2025,16 +1840,7 @@ def load_ml_models(
     owners: dict[str, dict[str, str]],
     model_ids_by_name: dict[str, str],
 ) -> str:
-    """Register MLflow service, L2-isolated XGBoost DFW model entity, and table<->mlModel lineage (#123).
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-        model_ids_by_name: Mapping of dbt Gold mart names to OpenMetadata table UUIDs.
-
-    Returns:
-        OpenMetadata entity UUID string for ``gateway_dfw_risk_xgboost``.
-    """
+    """Register MLflow service, L2-isolated XGBoost DFW model entity, and table<->mlModel lineage (#123)."""
     return _impl_load_ml_models(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
@@ -2042,15 +1848,7 @@ def load_ml_models(
 
 
 def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
-    """Provision dev-only campus persona accounts in OpenMetadata (skipped in production).
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-
-    Returns:
-        Dictionary mapping demo username to ``{"id": uuid, "type": "user"}``.
-    """
+    """Provision dev-only campus persona accounts in OpenMetadata (skipped in production)."""
     if is_production_env():
         print("Skipping OpenMetadata demo persona users (EDUOSS_ENV=production).")
         return {}
@@ -2088,11 +1886,6 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
 
 
 def reindex_search(headers: dict[str, str]) -> None:
-    """Trigger OpenMetadata Elasticsearch/OpenSearch index rebuild after bulk metadata load.
-
-    Args:
-        headers: Authenticated OpenMetadata API headers.
-    """
     patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
     # Enable `recreateIndex=True` on OpenMetadata's SearchIndexingApplication first.
     requests.patch(
@@ -2116,20 +1909,7 @@ def sync_profiles_sample_data_and_usage(
     headers: dict[str, str],
     table_registry: list[dict[str, object]],
 ) -> None:
-    """Populate OpenMetadata table/column profiles, L1/L2 sample rows, and usage.
-
-    INVARIANT: Sample rows (``PUT /tables/{id}/sampleData``) are uploaded
-    exclusively when ``is_sample_data_allowed(sensitivity)`` is ``True``
-    (``L1_Public`` / ``L2_Internal`` only), reading Gold/Semantic rows from
-    ``university_lakehouse_bi.duckdb`` when present so ``L3``/``L4`` student
-    records never appear in OpenMetadata UI previews.
-
-    Args:
-        headers: Authenticated OpenMetadata Bearer headers.
-        table_registry: List of registered table descriptors emitted by
-            ``load_postgres_and_dbt``.
-    """
-    # Delegate profile, sample-data, and query-usage sync to the shared profiler module.
+    """Populate table/column profiles, L1/L2-only sample rows, and query usage telemetry."""
     _impl_sync_profiles_sample_data_and_usage(
         headers,
         table_registry,
@@ -2140,12 +1920,45 @@ def sync_profiles_sample_data_and_usage(
     )
 
 
-def main() -> None:
-    """Orchestrate full OpenMetadata governance, lineage, DQ, storage, ML, and seed sync."""
-    # Step 1: Authenticate and upsert teams, personas, FERPA/Sensitivity tags, domains & glossary.
+def _fetch_existing_table_ids(headers: dict[str, str]) -> dict[str, str]:
+    """Fetch existing OpenMetadata table `{name: id}` map with cursor pagination for incremental `/mlmodels` sync."""
+    table_ids: dict[str, str] = {}
+    after: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": 200}
+        if after:
+            params["after"] = after
+        resp = _OM_SESSION.get(f"{OM_BASE}/tables", headers=headers, params=params, timeout=15)
+        if not resp.ok:
+            break
+        body = resp.json()
+        for entry in body.get("data") or []:
+            if isinstance(entry, dict) and entry.get("name") and entry.get("id"):
+                table_ids[str(entry["name"])] = str(entry["id"])
+        after = (body.get("paging") or {}).get("after")
+        if not after:
+            break
+    return table_ids
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Load governance tags, glossary, dbt lineage, and ML models into OpenMetadata.")
+    parser.add_argument(
+        "--mlmodels-only",
+        action="store_true",
+        help="Sync only MLflow @champion models and lineage edges against existing OpenMetadata tables.",
+    )
+    args = parser.parse_args(argv)
+
     hdrs = om_login()
     owners = load_steward_teams(hdrs)
-    # Create demo personas (dev only), FERPA/Sensitivity classifications, and institutional domains.
+    if args.mlmodels_only:
+        existing_models = _fetch_existing_table_ids(hdrs)
+        load_ml_models(hdrs, owners, existing_models)
+        reindex_search(hdrs)
+        harden_openmetadata_standup_admin(hdrs)
+        return
+
     user_refs = load_persona_users(hdrs, owners)
     load_ferpa_tags(hdrs)
     load_domains_and_data_products(hdrs, owners)

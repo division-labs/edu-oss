@@ -128,7 +128,7 @@ cd 02-elt-and-orchestration/university_analytics
 
 ### Step 3: Triage & Resolve Variances
 
-Track every unexplained delta as an `HD Ticket` on **`EduOSS Kanban`** (`/kanban/`, `Open → In Progress → QA → Closed`):
+Track every unexplained delta as an `HD Ticket` on **`Frappe Kanban`** (`/kanban/`, `Open → In Progress → QA → Closed`):
 
 | Variance Pattern | Common Root Cause | Resolution Action |
 | :--- | :--- | :--- |
@@ -147,11 +147,11 @@ Every certified institutional metric requires formal sign-off from its canonical
 
 1. **Review Lineage, Tags & Quality Tests in OpenMetadata:**
    - Verify end-to-end column lineage from `raw_<erp>` → `models/adapters/<erp>/` → `main_silver*` → `main_gold` / `main_semantic` → Superset charts.
-   - Confirm dual-axis classification tags (`L1_Public`–`L4_Restricted` Sensitivity × `T1_Non_FERPA`–`T4_FERPA_Record` FERPA) and verify `L3`/`L4` assets are absent from `university_lakehouse_bi.duckdb` and EduAI (`make doctor`).
+   - Confirm independent classification tags (`L1_Public`–`L4_Restricted` Sensitivity and `T1_Non_FERPA`–`T4_FERPA_Record` FERPA) and verify `L3`/`L4` assets are absent from `university_lakehouse_bi.duckdb` and EduAI (`make doctor`).
    - Confirm `higher_ed_business_glossary.yaml` variants, formulas, and snapshot rules (`census`, `midterm`, `eot`) reflect campus policy.
 2. **Record Formal Sign-Off in Frappe Helpdesk:**
    - Create a **Steward Sign-Off** `HD Ticket` (attaching `make reconcile` output and OpenMetadata glossary links) routed to the owning Domain Steward team (`University_Registrar`, `Financial_Aid_Director`, `IR_Director`, `Provost_Academic_Affairs`, `CFO_Budget`, or `CISO_Security`) with `ir_analyst` as operational reviewer.
-   - Advance the ticket through **`Open → In Progress → QA → Closed`** on `EduOSS Kanban` (`/kanban/`) so sign-off provenance is auditable.
+   - Advance the ticket through **`Open → In Progress → QA → Closed`** on `Frappe Kanban` (`/kanban/`) so sign-off provenance is auditable.
 
 ---
 
@@ -201,7 +201,7 @@ Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards
 
 ## 7. Rollback & Atomic Upgrade Procedure
 
-Because `edu-oss` operates strictly as a read-only downstream analytical platform (Server 2) during the shadow run, campus ERP/ODS operations remain untouched. If a variance surfaces during parallel testing, pause legacy report retirement and log the delta on `EduOSS Kanban` (`/kanban/`) without impacting transactional registration or billing.
+Because `edu-oss` operates strictly as a read-only downstream analytical platform (Server 2) during the shadow run, campus ERP/ODS operations remain untouched. If a variance surfaces during parallel testing, pause legacy report retirement and log the delta on `Frappe Kanban` (`/kanban/`) without impacting transactional registration or billing.
 
 For container image or configuration upgrades on an active host, use the atomic checkpoint & auto-rollback CLI ([`scripts/backup_rollback.py`](../scripts/backup_rollback.py)):
 

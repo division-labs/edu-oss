@@ -23,6 +23,24 @@ vars:
   calendar_system: SEMESTER
   fiscal_year_start_month: 7
   planning_horizon_years: 3
+  fvt_ge_interest_rate: 0.065
+  scnc_min_credits_earned: 90
+  scnc_min_gpa: 2.0
+  scnc_microgrant_cap_usd: 1500.0
+  scnc_contact_cooldown_days: 30
+  scnc_nsc_active_lookback_days: 180
+  scnc_eligible_career_codes: ["UG"]
+  space_standard_weekly_hours: 40.0
+  space_prime_time_weekly_hours: 20.0
+  space_off_peak_weekly_hours: 20.0
+  space_prime_congested_pct: 75.0
+  space_off_peak_idle_pct: 35.0
+  space_high_util_pct: 65.0
+  space_underutilized_pct: 35.0
+  space_fci_poor_threshold: 0.10
+  accred_min_in_discipline_grad_credits: 18
+  accred_terminal_degree_codes: ["PHD", "EDD", "MD", "JD", "DNP", "MFA", "DMA", "DBA", "PHARMD"]
+  accred_masters_degree_codes: ["MS", "MA", "MBA", "MPH", "MSN", "MED", "MPA", "MSW"]
   ferpa_suppression_enabled: true
   ferpa_suppression_threshold: 10
 

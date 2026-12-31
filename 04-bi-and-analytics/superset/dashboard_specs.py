@@ -72,17 +72,6 @@ def load_dashboard_spec(spec_path: Path = DASHBOARD_SPEC_PATH) -> dict[str, obje
 
 
 def _simple_metric(col: str, agg: str = "SUM", label: str | None = None) -> dict[str, object]:
-    """Build a Superset SIMPLE ad-hoc metric dictionary for a dataset column.
-
-    Args:
-        col: Physical column name on the backing Superset dataset.
-        agg: SQL aggregation operator such as ``SUM``, ``AVG``, ``COUNT``, or ``MAX``.
-        label: Optional display label shown on chart axes and tooltips.
-
-    Returns:
-        Superset ad-hoc metric configuration dictionary.
-    """
-    # Assemble standard Superset SIMPLE metric payload with fallback aggregate label.
     return {
         "expressionType": "SIMPLE",
         "column": {"column_name": col},
@@ -93,12 +82,6 @@ def _simple_metric(col: str, agg: str = "SUM", label: str | None = None) -> dict
 
 
 def _pell_status_expr() -> dict[str, object]:
-    """Return a SQL ad-hoc dimension formatting ``is_entry_pell_eligible`` for legends.
-
-    Returns:
-        Superset SQL expression dictionary labeling Pell vs. Non-Pell cohorts.
-    """
-    # Convert entering Pell boolean into readable equity-gap legend series labels.
     return {
         "expressionType": "SQL",
         "sqlExpression": "CASE WHEN is_entry_pell_eligible THEN 'Pell Eligible' ELSE 'Non-Pell' END",
@@ -107,12 +90,6 @@ def _pell_status_expr() -> dict[str, object]:
 
 
 def _census_filter() -> list[dict[str, object]]:
-    """Return a Superset ad-hoc WHERE filter pinning charts to ``snapshot_type = 'census'``.
-
-    Returns:
-        Single-element ad-hoc filter list matching official 10th-day census snapshots.
-    """
-    # Pin enrollment KPIs and tables to frozen census snapshots so operational updates never drift.
     return [
         {
             "clause": "WHERE",
@@ -136,22 +113,7 @@ def _make_native_filter(
     tabs_in_scope: list[str],
     excluded: list[int] | None = None,
 ) -> dict[str, object]:
-    """Construct an Apache Superset 4.x tab-scoped native select filter.
-
-    Args:
-        filter_id: Stable native filter identifier (for example ``NATIVE_FILTER-TERM``).
-        name: Display label shown in the Superset dashboard filter bar.
-        dataset_id: Superset numeric dataset ID providing filter values.
-        column_name: Target column name on ``dataset_id`` to filter on.
-        root_path: Dashboard layout container IDs defining filter tab scope.
-        charts_in_scope: Chart IDs actively filtered by this control.
-        tabs_in_scope: Tab IDs on which the filter is displayed.
-        excluded: Optional chart IDs explicitly exempted from this filter.
-
-    Returns:
-        Superset native filter configuration dictionary.
-    """
-    # Build Superset 4.x multi-select native filter bound strictly to compatible tabs/charts.
+    """Construct an Apache Superset 4.x tab-scoped native select filter."""
     return {
         "id": filter_id,
         "name": name,
@@ -175,22 +137,7 @@ def build_dashboard_native_filters(
     has_ftft_ret: bool = True,
     has_ipeds_gr: bool = True,
 ) -> list[dict[str, object]]:
-    """Build grain-accurate, tab-scoped Superset native filters for Higher Ed schemas.
-
-    Keeps role-playing dimensions separated across tabs (for example
-    ``student_campus_code`` vs. ``class_campus_code`` and ``cohort_term_code`` vs.
-    ``reporting_term_code``) so filters never cross-contaminate incompatible grains.
-
-    Args:
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-        chart_groups: Per-tab chart ID lists produced during dashboard provisioning.
-        has_ftft_ret: Whether ``mart_ipeds_retention`` has non-null FTFT rates.
-        has_ipeds_gr: Whether ``mart_ipeds_fall_enrollment_gr`` has non-null 150% rates.
-
-    Returns:
-        Ordered list of Superset native filter specification dictionaries.
-    """
-    # Unpack Tab 1 through Tab 4 chart ID lists for explicit filter scoping.
+    """Build grain-accurate, tab-scoped Superset native filters preserving Higher Ed role-playing columns."""
     t1_kpis = chart_groups["tab1_kpis"]
     t1_term_charts = chart_groups["tab1_term_charts"]
     t1_all = [*t1_kpis, *t1_term_charts]
@@ -410,17 +357,7 @@ def build_dashboard_native_filters(
 def build_dashboard_chart_configuration(
     tab_chart_groups: dict[str, list[int]],
 ) -> tuple[dict[str, object], dict[str, object]]:
-    """Build per-tab Superset cross-filter configuration keeping grains compatible.
-
-    Args:
-        tab_chart_groups: Mapping of Superset tab IDs (``TAB-1`` .. ``TAB-6``) to
-            lists of chart IDs rendered on each tab.
-
-    Returns:
-        Tuple of ``(chart_configuration, global_chart_configuration)`` dictionaries
-        for dashboard ``json_metadata``.
-    """
-    # Restrict each chart's interactive cross-filter emission to peer charts on the same tab.
+    """Build per-tab Superset cross-filter configuration so interactive clicks stay within compatible grains."""
     all_ids: list[int] = []
     chart_config: dict[str, object] = {}
     for tab_id, cids in tab_chart_groups.items():
@@ -445,17 +382,6 @@ def build_dashboard_chart_configuration(
 
 
 def _bi_has_non_null(schema_table: str, column: str, *, bi_duckdb: Path = BI_DUCKDB) -> bool:
-    """Check whether ``schema_table.column`` has at least one non-null value in BI DuckDB.
-
-    Args:
-        schema_table: Schema-qualified table name inside ``bi_duckdb``.
-        column: Column name whose non-null count is probed.
-        bi_duckdb: Path to the read-only BI DuckDB snapshot file.
-
-    Returns:
-        ``True`` if non-null rows exist or the snapshot cannot be probed offline.
-    """
-    # Default to True when running unit tests without a local BI DuckDB file on disk.
     if not bi_duckdb.is_file():
         return True
     try:
@@ -472,18 +398,6 @@ def _bi_has_non_null(schema_table: str, column: str, *, bi_duckdb: Path = BI_DUC
 
 
 def _chart_node(cid: int, width: int, height: int, parents: list[str]) -> dict[str, object]:
-    """Build a Superset v2 dashboard grid ``CHART`` layout node.
-
-    Args:
-        cid: Numeric Superset chart ID to embed.
-        width: Superset 12-column grid width.
-        height: Superset grid row height units.
-        parents: Ancestor layout component IDs from ``ROOT_ID`` down to the parent row.
-
-    Returns:
-        Superset v2 ``position_json`` chart component dictionary.
-    """
-    # Return normalized Superset v2 chart leaf node referencing numeric chartId.
     return {
         "type": "CHART",
         "id": f"CHART-{cid}",
@@ -502,20 +416,7 @@ def register_certified_datasets(
     analyst_db_id: int | None = None,
     exported_analyst_tables: set[str] | None = None,
 ) -> tuple[dict[str, int], list[int]]:
-    """Register Certified BI and optional IR Analyst datasets and sync column tooltips.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        bi_db_id: Numeric Superset database ID for ``eduoss_duckdb_bi``.
-        exported_bi_tables: Set of ``schema.table`` names exported into BI DuckDB.
-        analyst_db_id: Optional numeric Superset database ID for ``eduoss_duckdb_analyst``.
-        exported_analyst_tables: Optional set of ``schema.table`` names exported into
-            Analyst DuckDB.
-
-    Returns:
-        Tuple of ``(bi_dataset_id_map, analyst_dataset_ids)``.
-    """
-    # Optionally register read-only IR Analyst unit-record tables when Analyst DB is enabled.
+    """Register Certified BI datasets and optional IR Analyst datasets and sync column tooltips."""
     analyst_dataset_ids: list[int] = []
     if analyst_db_id is not None and exported_analyst_tables:
         # Register canonical frozen snapshots and operational Silver tables exported by policy.
@@ -558,9 +459,13 @@ def register_certified_datasets(
         "dim_data_refresh_calendar": client.ensure_dataset(bi_db_id, "main_gold", "dim_data_refresh_calendar"),
         "sem_data_refresh_calendar": client.ensure_dataset(bi_db_id, "main_semantic", "sem_data_refresh_calendar"),
     }
-    # Register the ML gateway DFW risk mart conditionally when Phase 4 ML scoring has run.
-    if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:
-        datasets["mart_ml_gateway_dfw_risk"] = client.ensure_dataset(bi_db_id, "main_gold", "mart_ml_gateway_dfw_risk")
+    # Dynamically register every remaining Certified BI Gold/Semantic table exported into university_lakehouse_bi.duckdb.
+    for fq_tbl in sorted(exported_bi_tables):
+        if "." not in fq_tbl:
+            continue
+        sch, tbl = fq_tbl.split(".", maxsplit=1)
+        if sch in ("main_gold", "main_semantic") and tbl not in datasets:
+            datasets[tbl] = client.ensure_dataset(bi_db_id, sch, tbl)
 
     # Sync governed column descriptions onto every registered BI and Analyst Superset dataset.
     col_descriptions = load_column_governance_descriptions()
@@ -570,16 +475,7 @@ def register_certified_datasets(
 
 
 def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
-    """Provision Tab 1 (Enrollment & Census) KPI cards, bar charts, and census table.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-
-    Returns:
-        Mapping of Tab 1 chart keys to provisioned Superset numeric chart IDs.
-    """
-    # Pin Tab 1 headline KPIs to the official Fall 2025 (term 20253) census snapshot.
+    """Provision Tab 1 (Enrollment & Census) KPI cards, bar charts, and census table."""
     census_eq = _census_filter()
     latest_term_filter = [
         *census_eq,
@@ -804,16 +700,7 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
 
 
 def build_tab2_retention_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
-    """Provision Tab 2 (Retention & Equity Gaps) FTFT retention and persistence charts.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-
-    Returns:
-        Mapping of Tab 2 primary FTFT retention and fallback persistence chart IDs.
-    """
-    # Configure FTFT retention metric and Pell eligibility legend expression.
+    """Provision Tab 2 (Retention & Equity Gaps) FTFT retention and persistence fallback charts."""
     m_ret = _simple_metric("retention_rate_pct", "AVG", "Avg Retention Rate (%)")
     # Build human-readable Pell vs. Non-Pell legend dimension for retention series.
     pell_expr = {
@@ -969,16 +856,7 @@ def build_tab2_retention_charts(client: SupersetClient, datasets: dict[str, int]
 
 
 def build_tab3_bottlenecks_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
-    """Provision Tab 3 (Course Bottlenecks & DFW) subject, modality, and course charts.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-
-    Returns:
-        Mapping of Tab 3 chart keys to provisioned Superset numeric chart IDs.
-    """
-    # Define shared average DFW rate metric across Tab 3 bottleneck visualizations.
+    """Provision Tab 3 (Course Bottlenecks & DFW) subject, modality, and course-level charts."""
     m_dfw = _simple_metric("dfw_rate_pct", "AVG", "Avg DFW Rate (%)")
     # Provision horizontal bar chart ranking gateway and developmental subjects by DFW rate.
     bar_dfw = client.ensure_chart(
@@ -1101,16 +979,7 @@ def build_tab3_bottlenecks_charts(client: SupersetClient, datasets: dict[str, in
 
 
 def build_tab4_net_tuition_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
-    """Provision Tab 4 (Net Tuition & Aid) revenue, campus share, and discount charts.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-
-    Returns:
-        Mapping of Tab 4 chart keys to provisioned Superset numeric chart IDs.
-    """
-    # Define NACUBO-aligned gross tuition, unfunded discount, and net tuition metrics.
+    """Provision Tab 4 (Net Tuition & Aid) revenue, campus share, and discount-rate charts."""
     m_net = _simple_metric("net_tuition_revenue", "SUM", "Net Tuition Revenue")
     m_gross = _simple_metric("gross_tuition_fees", "SUM", "Gross Tuition & Fees")
     m_disc = _simple_metric("unfunded_institutional_discount", "SUM", "Unfunded Institutional Discount")
@@ -1243,16 +1112,7 @@ def build_tab4_net_tuition_charts(client: SupersetClient, datasets: dict[str, in
 
 
 def build_tab5_admissions_grad_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
-    """Provision Tab 5 (Admissions Funnel & IPEDS 6-Yr Graduation) charts.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-
-    Returns:
-        Mapping of Tab 5 CDS admissions and IPEDS graduation chart keys to IDs.
-    """
-    # Prepare shared Pell status expression and Common Data Set Section C metrics.
+    """Provision Tab 5 (Admissions Funnel & IPEDS 6-Yr Graduation) charts."""
     pell_expr = _pell_status_expr()
     m_apps = _simple_metric("cds_c1_applicants", "SUM", "Applicants")
     m_admit = _simple_metric("cds_c1_admitted", "SUM", "Admitted")
@@ -1464,16 +1324,7 @@ def build_tab5_admissions_grad_charts(client: SupersetClient, datasets: dict[str
 
 
 def build_tab6_planning_refresh_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
-    """Provision Tab 6 (Planning & Refresh) milestones, survey, SLA, and calendar charts.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-
-    Returns:
-        Mapping of Tab 6 chart keys to provisioned Superset numeric chart IDs.
-    """
-    # Provision stacked quarterly bar chart of institutional planning milestones by category.
+    """Provision Tab 6 (Planning & Refresh) milestones, survey cooldown, SLA, and Where-Now charts."""
     m_evt_cnt = _simple_metric("event_id", "COUNT", "Planning Milestones")
     # Build quarterly milestone stacked bar chart from fct_institutional_planning_events.
     bar_planning_milestones = client.ensure_chart(
@@ -1660,22 +1511,7 @@ def build_dashboard_position_json(
     t5_bot_charts: list[int],
     t6: dict[str, int],
 ) -> dict[str, object]:
-    """Assemble the 6-tab Apache Superset v2 dashboard grid layout.
-
-    Args:
-        t1: Tab 1 (Enrollment & Census) chart ID mapping.
-        t2_bar: Active Tab 2 bar chart ID (FTFT retention or persistence fallback).
-        t2_tbl: Active Tab 2 summary table chart ID.
-        t3: Tab 3 (Course Bottlenecks & DFW) chart ID mapping.
-        t4: Tab 4 (Net Tuition & Aid) chart ID mapping.
-        t5: Tab 5 (Admissions & 6-Yr Grad) chart ID mapping.
-        t5_bot_charts: Bottom-row Tab 5 graduation chart IDs (1 or 2 panels).
-        t6: Tab 6 (Planning & Refresh) chart ID mapping.
-
-    Returns:
-        Superset v2 ``position_json`` layout component dictionary.
-    """
-    # Unpack Tab 1 headline KPI cards and enrollment trajectory chart IDs.
+    """Assemble the 6-tab Apache Superset v2 dashboard grid layout."""
     kpi_headcount = t1["kpi_headcount"]
     kpi_sch = t1["kpi_sch"]
     kpi_net_tuition = t1["kpi_net_tuition"]
@@ -1968,20 +1804,7 @@ def seed_sql_lab_starter_queries(
     openmetadata_public_url: str,
     cookbook_public_url: str,
 ) -> int:
-    """Idempotently seed canonical SQL Lab starter queries with governance deep links.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        db_id: Numeric Superset database ID for ``eduoss_duckdb_bi``.
-        superset_public_origin: Public reverse-proxy origin for Superset dashboard links.
-        frappe_public_origin: Public reverse-proxy origin for Frappe Helpdesk KB links.
-        openmetadata_public_url: Public URL for OpenMetadata glossary and lineage links.
-        cookbook_public_url: Public URL for Zensical Cookbook SOP runbook links.
-
-    Returns:
-        Total number of canonical SQL Lab starter queries upserted.
-    """
-    # Define 6 governed SQL Lab starter queries covering census, retention, DFW, aid, and IPEDS.
+    """Idempotently seed canonical SQL Lab starter queries linked to Dashboard, Glossary, KB, and Cookbook."""
     saved_queries = [
         # Starter 1: Official Census Headcount and Instructional SCH from semantic KPI view.
         (
@@ -2112,22 +1935,7 @@ def provision_certified_dashboard(
     cookbook_public_url: str,
     bi_duckdb: Path = BI_DUCKDB,
 ) -> tuple[int, list[int], int]:
-    """Provision all 6 Certified dashboard tabs, native/cross-filters, and starter queries.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        db_id: Numeric Superset database ID for ``eduoss_duckdb_bi``.
-        datasets: Mapping of certified dataset short names to Superset numeric IDs.
-        superset_public_origin: Public reverse-proxy origin for Superset deep links.
-        frappe_public_origin: Public reverse-proxy origin for Frappe Helpdesk KB links.
-        openmetadata_public_url: Public URL for OpenMetadata glossary links.
-        cookbook_public_url: Public URL for Zensical Cookbook SOP runbook links.
-        bi_duckdb: Path to the local BI DuckDB file probed for sparse-cohort fallbacks.
-
-    Returns:
-        Tuple of ``(dashboard_id, active_chart_ids, seeded_saved_query_count)``.
-    """
-    # Provision charts for Tabs 1 through 4 via dedicated per-tab builder helpers.
+    """Provision all 6 Certified dashboard tabs, native/cross-filters, dashboard layout, and starter queries."""
     t1 = build_tab1_enrollment_charts(client, datasets)
     t2 = build_tab2_retention_charts(client, datasets)
     t3 = build_tab3_bottlenecks_charts(client, datasets)

@@ -63,6 +63,7 @@ jobs:
         run: |
           uv run python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
           uv run python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
+          uv run python 02-elt-and-orchestration/orchestration/assets_public_enrichment.py
 
       - name: Validate Docker Compose manifests
         run: |

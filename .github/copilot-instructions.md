@@ -12,6 +12,8 @@ Follow `abstract · modular · consistent · adaptable` across every change.
 ## Shared Single Sources of Truth
 - Secrets and PG/MinIO clients: `scripts/runtime_secrets.py` (`get_secret`, never raw `*_PASSWORD` env fallbacks).
 - Runtime paths and URLs: `scripts/runtime_env.py` (`origin_for_prefixed_url`, `resolve_duckdb_path`, `resolve_blueprint_path`).
+- SQLite WAL stores, online backup, and store registry: `scripts/sqlite_store.py` (`open_sqlite`, `register_sqlite_store`, `registered_sqlite_stores`, `checkpoint_sqlite`, `backup_sqlite_online`).
+- Pooled HTTP clients, PKI/egress session guard, and read-only DuckDB access: `scripts/service_clients.py` (`create_http_session`, `open_duckdb`, `resolve_analytics_duckdb_path`, `login_superset`, `login_openmetadata`).
 - API, manifest, export, and workspace contracts: `scripts/api_contracts.py` (Pydantic v2 models).
 - Composable RBAC and dual-mode custody: `scripts/rbac_store.py` + `scripts/authz_pdp.py` (`ui_managed` default + optional `gitops_locked`).
 - Governance, PII tiers, and model PKs: `scripts/governance_manifest.py` (`GovernanceManifest`, `BASELINE_DIRECT_PII_COLUMNS`).

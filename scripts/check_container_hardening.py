@@ -16,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 INGRESS_ALLOWED_SERVICES = frozenset({"caddy", "oauth2-proxy", "dex", "keycloak"})
 EGRESS_ALLOWED_SERVICES = frozenset({"dagster-webserver", "dagster-daemon"})
+PUBLIC_COLLECTOR_SERVICES = frozenset({"public-collector"})
 SOCKET_HOLDER_SERVICES = frozenset({"docker-socket-proxy"})
 OVERLAY_FILES = (
     "deploy/docker-compose.secrets.yml",
@@ -42,6 +43,7 @@ REQUIRED_BACKUP_VOLUME_MOUNTS = frozenset(
         "tabularis_data",
         "tabularis_analyst_data",
         "vscodium_scratch",
+        "vscodium_git_origin",
         "workspace_users",
         "workspace_offices",
         "dagster_home",
@@ -72,16 +74,7 @@ SERVICES_FORBIDDEN_MINIO_ROOT = frozenset(
 
 
 def _merge_compose_docs(base: dict[str, object], overlay: dict[str, object]) -> dict[str, object]:
-    """Merge a Compose overlay YAML mapping into a base Compose mapping.
-
-    Args:
-        base: Parsed base ``docker-compose.prod.yml`` mapping.
-        overlay: Parsed Compose overlay YAML mapping.
-
-    Returns:
-        Deep-copied merged Compose document reflecting effective runtime configuration.
-    """
-    # Deep-copy base document so overlays never mutate caller dictionaries.
+    """Merge a Compose overlay YAML mapping into a base Compose mapping."""
     merged = copy.deepcopy(base)
     base_svcs = merged.setdefault("services", {})
     if not isinstance(base_svcs, dict):
@@ -118,17 +111,7 @@ def _audit_compose_doc(
     label: str,
     allow_dagster_egress: bool = False,
 ) -> list[str]:
-    """Audit a single or overlay-merged Compose document against CIS/NIST & network rules.
-
-    Args:
-        doc: Parsed (or overlay-merged) Docker Compose YAML mapping.
-        label: Human-readable file label prefixed onto any violations.
-        allow_dagster_egress: Whether Dagster services are allowed on ``eduoss_egress`` (campus overlay).
-
-    Returns:
-        List of CIS/NIST security violation strings (empty when compliant).
-    """
-    # Verify internal data & socket-proxy networks declare `internal: true`.
+    """Audit a single or overlay-merged Compose document against CIS/NIST & network rules."""
     violations: list[str] = []
     networks = doc.get("networks") or {}
     if not isinstance(networks, dict):
@@ -148,6 +131,7 @@ def _audit_compose_doc(
     # Reject legacy `x-common-env` broadcast anchors and shared credentials in `x-service-urls`.
     if "x-common-env" in doc:
         violations.append(f"[{label}] legacy 'x-common-env' must remain removed to prevent root credential broadcast")
+
     svc_urls = doc.get("x-service-urls") or {}
     if isinstance(svc_urls, dict):
         # Scan `x-service-urls` keys for forbidden shared root/admin passwords.
@@ -188,8 +172,16 @@ def _audit_compose_doc(
                 violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_ingress (found {svc_nets})")
             if "eduoss_egress" in svc_nets and not (allow_dagster_egress and svc_name in EGRESS_ALLOWED_SERVICES):
                 violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_egress (found {svc_nets})")
-            # Socket-proxy holders attach to `eduoss_socket_proxy`; all others require `eduoss_data_internal`.
-            if svc_name in SOCKET_HOLDER_SERVICES:
+            if svc_name in PUBLIC_COLLECTOR_SERVICES:
+                if set(svc_nets) != {"eduoss_public_collector_egress"}:
+                    violations.append(
+                        f"[{label}] {svc_name}: must attach ONLY to eduoss_public_collector_egress (never eduoss_data_internal), found {svc_nets}"
+                    )
+            elif "eduoss_public_collector_egress" in svc_nets:
+                violations.append(
+                    f"[{label}] {svc_name}: must remain isolated from eduoss_public_collector_egress (found {svc_nets})"
+                )
+            elif svc_name in SOCKET_HOLDER_SERVICES:
                 if "eduoss_socket_proxy" not in svc_nets:
                     violations.append(f"[{label}] {svc_name}: missing eduoss_socket_proxy network")
             # Enforce `eduoss_data_internal` attachment on all non-socket backend services.
@@ -327,15 +319,7 @@ def _audit_compose_doc(
 
 
 def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Validate network segmentation, container runtime hardening, and secret scope in prod Compose.
-
-    Args:
-        repo_root: Repository root containing ``deploy/docker-compose.prod.yml`` and Dockerfiles.
-
-    Returns:
-        List of CIS/NIST security violation strings (empty when fully compliant).
-    """
-    # Load production Compose topology and verify internal network isolation flags.
+    """Validate network segmentation, container runtime hardening, and secret scope in prod Compose + overlays."""
     violations: list[str] = []
     compose_path = repo_root / "deploy" / "docker-compose.prod.yml"
     raw_prod = compose_path.read_text(encoding="utf-8")
@@ -378,12 +362,6 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
 
 
 def main() -> int:
-    """Run CIS/NIST container hardening audit and emit text or JSON report.
-
-    Returns:
-        Exit code ``0`` when compliant, or ``1`` if any violations are detected.
-    """
-    # Parse `--json` output flag and run Compose/Dockerfile hardening checks.
     parser = argparse.ArgumentParser(description="Audit CIS/NIST container hardening and network split.")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
     args = parser.parse_args()

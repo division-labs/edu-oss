@@ -179,7 +179,7 @@ def _render_business_glossary_markdown() -> str:
         # Render ownership, snapshot, and classification metadata bullet.
         lines.append(
             f"- **Owner:** `{term.domain_owner}` · **Snapshot Rule:** `{term.snapshot_rule}` · "
-            f"**Classification:** `{term.sensitivity_level}` × `{term.ferpa_tier}`"
+            f"**Classification:** `{term.sensitivity_level}` · `{term.ferpa_tier}`"
         )
         # Render prose definition plus optional SQL formula and certified backing dbt models.
         lines.append(f"- **Definition:** {term.definition}")
@@ -328,7 +328,7 @@ def _write_pages() -> int:
 
     # Prepend quick-reference sensitivity & complementary suppression callout onto Charter.
     charter_md = (
-        "## Quick Reference: Orthogonal `Sensitivity` × `FERPA` & `n < 10` Suppression\n\n"
+        "## Quick Reference: Independent `Sensitivity` & `FERPA` Tags and `n < 10` Suppression\n\n"
         '!!! info "Statute-Agnostic Sensitivity (`L1`–`L4`) + Statutory FERPA (`T1`–`T4`)"\n'
         "    `Sensitivity` controls **where data can live and who can query it** (`L1`/`L2` enter BI & EduAI; `L3`/`L4` are blocked), while `FERPA` captures **legal classification under 34 CFR Part 99** (`T3_Directory_Info` + `has_ferpa_directory_opt_out`, `T4_FERPA_Record`).\n\n"
         '??? example "Illustrative Example: Primary + Complementary `n < 10` Suppression (`mart_ipeds_retention`)"\n\n'
@@ -371,7 +371,7 @@ def _write_pages() -> int:
 
     ---
 
-    Orthogonal `Sensitivity` (`L1`–`L4`) × `FERPA` (`T1`–`T4`), canonical metric variants, `n < 10` masking, and IRB rules.
+    Independent `Sensitivity` (`L1`–`L4`) and `FERPA` (`T1`–`T4`) tags, canonical metric variants, `n < 10` masking, and IRB rules.
 
     [Business Glossary & Variants](governance/business-glossary-and-metrics.md) · [Dual-Axis Classification](governance/data-classification-and-ferpa.md)
 
@@ -428,7 +428,7 @@ flowchart LR
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`/eduai/`]({EDUAI_URL}/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`/dagster/`]({DAGSTER_URL}/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`/governance/`]({OPENMETADATA_URL}/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk/`]({FRAPPE_HELPDESK_URL}/) |
+| **Frappe Helpdesk & `Frappe Hub`** | 4-Tier SLA Service Desk, `Frappe Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk/`]({FRAPPE_HELPDESK_URL}/) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`/minio/`]({MINIO_CONSOLE_URL}/) |
 """
 

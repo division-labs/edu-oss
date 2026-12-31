@@ -418,9 +418,48 @@ def test_demo_stack_stage_overlap_and_parallel_bootstrap_barrier(
         mp.setitem(g, "_bootstrap_openmetadata", _ok_om)
         mp.setitem(g, "_bootstrap_frappe", _ok_fr)
         mp.setitem(g, "_bootstrap_tabularis", _fail_tab)
+        mp.setitem(g, "_bootstrap_ml", lambda *_a, **_kw: False)
         mp.setitem(g, "_docker_exec", lambda *_a, **_kw: subprocess.CompletedProcess([], 0))
         with pytest.raises(RuntimeError, match="tabularis-sync-boom"):
             boot_fn(tmp_path, {}, False, None)
+
+
+def test_remote_validation_skips_local_compose_and_works_without_psycopg2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remote verification targets must ignore client-local Compose stacks and import doctor without psycopg2."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "psycopg2", None)
+    import importlib
+    import scripts.doctor as doc_mod
+
+    doc_mod = importlib.reload(doc_mod)
+    assert doc_mod._psycopg2 is None
+    assert doc_mod.check_backup_readiness({"EDUOSS_ENV": "demo"})
+
+    import scripts.verify_diamond_e2e as vd
+    import scripts.security_redteam as sr
+    from scripts.runtime_env import detect_active_compose_project, is_remote_target
+
+    assert is_remote_target("https://center-node.local") is True
+    assert is_remote_target("https://localhost") is False
+    assert vd._is_remote_target("https://center-node.local") is True
+    assert (
+        detect_active_compose_project(
+            cmd_runner=lambda _c: subprocess.CompletedProcess([], 0, stdout="eduoss_demo-dagster-webserver-1\n"),
+            target_base_url="https://center-node.local",
+        )
+        is None
+    )
+    assert (
+        detect_active_compose_project(
+            cmd_runner=lambda _c: subprocess.CompletedProcess([], 0, stdout="eduoss_demo-dagster-webserver-1\n"),
+            target_base_url="https://localhost",
+        )
+        == "eduoss_demo"
+    )
+    assert callable(sr.main)
 
 
 def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path) -> None:

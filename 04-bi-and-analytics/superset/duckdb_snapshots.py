@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import duckdb
@@ -13,9 +15,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.governance_manifest import (
-    ANALYST_ALLOWED_SENSITIVITY,
-    BI_ALLOWED_SENSITIVITY,
     DEFAULT_COLUMN_CATALOG_REL,
+    load_classification_taxonomy,
     load_governance_manifest,
 )
 from scripts.runtime_env import resolve_blueprint_path
@@ -35,16 +36,6 @@ _SSN_HASH_COLS = frozenset({"ssn_hash"})
 
 
 def _env_flag(key: str, default: bool) -> bool:
-    """Parse a boolean environment variable with a caller-supplied default.
-
-    Args:
-        key: Environment variable name to inspect.
-        default: Boolean fallback used when the variable is unset or empty.
-
-    Returns:
-        ``True`` if the value matches a truthy token, otherwise ``False``.
-    """
-    # Normalize whitespace/case and return the default when the variable is blank.
     raw = os.getenv(key, "").strip().lower()
     if not raw:
         return default
@@ -52,16 +43,7 @@ def _env_flag(key: str, default: bool) -> bool:
 
 
 def resolve_analyst_access_policy(env_overrides: dict[str, bool] | None = None) -> dict[str, bool]:
-    """Resolve declarative IR Analyst unit-record data perimeter flags.
-
-    Args:
-        env_overrides: Optional dictionary of explicit policy flag overrides for
-            tests or caller-controlled runs.
-
-    Returns:
-        Dictionary mapping IR Analyst policy keys to effective boolean values.
-    """
-    # Read baseline Superset analyst DB, schema, PII column, and CSV export toggles.
+    """Resolve declarative IR Analyst unit-record data perimeter flags (Portal Settings UI ready)."""
     policy: dict[str, bool] = {
         # Control Superset Analyst database registration and eligible Medallion schemas.
         "enable_superset_analyst_db": _env_flag("EDUOSS_ANALYST_ENABLE_SUPERSET_DB", True),
@@ -84,16 +66,7 @@ def load_column_governance_descriptions(
     catalog_path: Path = COLUMN_GOVERNANCE_CATALOG_PATH,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
 ) -> dict[str, str]:
-    """Load canonical column descriptions for Superset dataset UI tooltips.
-
-    Args:
-        catalog_path: Path to ``column_governance_catalog.yml``.
-        analytics_dir: Path to the dbt ``university_analytics`` project directory.
-
-    Returns:
-        Mapping of lowercase column names to steward descriptions.
-    """
-    # Load unified governance manifest from dbt YAML contracts and column catalog.
+    """Load canonical column descriptions from the unified governance manifest for Superset UI tooltips."""
     gov = load_governance_manifest(
         repo_root=REPO_ROOT,
         analytics_dir=analytics_dir,
@@ -117,38 +90,25 @@ def get_bi_eligible_models(
     manifest_path: Path = DBT_MANIFEST,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
 ) -> set[tuple[str, str]]:
-    """Return ``(schema, table_name)`` pairs strictly in ``L1_Public`` or ``L2_Internal``.
-
-    Args:
-        manifest_path: Path to compiled dbt ``manifest.json``.
-        analytics_dir: Path to the dbt ``university_analytics`` project directory.
-
-    Returns:
-        Non-empty set of ``(schema, table_name)`` tuples eligible for BI export.
-
-    Raises:
-        RuntimeError: If no ``L1_Public`` or ``L2_Internal`` BI models are discovered.
-    """
-    # Load governance manifest preferring compiled dbt manifest metadata when present.
+    """Return `(schema, table_name)` pairs permitted for BI self-service per active ClassificationTaxonomy."""
     gov = load_governance_manifest(
         repo_root=REPO_ROOT,
         manifest_path=manifest_path,
         analytics_dir=analytics_dir,
     )
-    # Filter exclusively to certified BI schemas and L1_Public/L2_Internal models.
+    allowed = load_classification_taxonomy(repo_root=REPO_ROOT).bi_allowed_sensitivity_tags()
     eligible: set[tuple[str, str]] = {
         (spec.schema, spec.name)
         # Restrict export candidates strictly to certified Gold and Semantic models.
         for spec in gov.filter_models(
             schemas=BI_SCHEMAS,
-            sensitivities=BI_ALLOWED_SENSITIVITY,
-            # Exclude snapshots and sources so only certified BI tables enter Superset.
+            sensitivities=allowed,
             resource_types=frozenset({"model"}),
         ).values()
     }
     # Fail closed if misconfigured metadata produces an empty BI allowlist.
     if not eligible:
-        raise RuntimeError("No L1_Public/L2_Internal Gold or Semantic models found for BI export.")
+        raise RuntimeError("No BI-eligible Gold or Semantic models found for BI export.")
     return eligible
 
 
@@ -157,23 +117,7 @@ def build_bi_duckdb_snapshot(
     bi_duckdb: Path = BI_DUCKDB,
     manifest_path: Path = DBT_MANIFEST,
 ) -> list[str]:
-    """Export strictly ``L1_Public``/``L2_Internal`` Gold and Semantic models to DuckDB.
-
-    Writes to a temporary v1.4.0 storage file and atomically swaps it into place so
-    Superset and EduAI never observe a partially written database.
-
-    Args:
-        src_duckdb: Path to the source unified DuckDB warehouse file.
-        bi_duckdb: Destination path for the read-only BI DuckDB snapshot.
-        manifest_path: Path to compiled dbt ``manifest.json``.
-
-    Returns:
-        List of exported ``schema.table`` names written into ``bi_duckdb``.
-
-    Raises:
-        FileNotFoundError: If ``src_duckdb`` does not exist on disk.
-    """
-    # Abort early if the upstream unified warehouse has not been materialized yet.
+    """Export strictly `L1_Public`/`L2_Internal` Gold & Semantic models into a v1.4.0 DuckDB file."""
     if not src_duckdb.exists():
         raise FileNotFoundError(f"Source warehouse not found: {src_duckdb}")
 
@@ -226,24 +170,15 @@ def get_analyst_eligible_models(
     analytics_dir: Path = DBT_ANALYTICS_DIR,
     allow_l4: bool = False,
 ) -> dict[str, set[str]]:
-    """Resolve policy-eligible unit-record Silver and Snapshot models for IR Analysts.
-
-    Args:
-        manifest_path: Path to compiled dbt ``manifest.json``.
-        analytics_dir: Path to the dbt ``university_analytics`` project directory.
-        allow_l4: Whether ``L4_Restricted`` models and financial aid snapshots are included.
-
-    Returns:
-        Dictionary with ``main_snapshots`` and ``main_silver`` sets of eligible table names.
-    """
-    # Load unified governance manifest and compute effective sensitivity allowlist.
+    """Resolve policy-eligible unit-record Silver & Snapshot models for the IR Analyst DuckDB snapshot."""
     gov = load_governance_manifest(
         repo_root=REPO_ROOT,
         manifest_path=manifest_path,
         analytics_dir=analytics_dir,
     )
-    # Expand allowed sensitivities to include L4_Restricted only when opted in.
-    allowed_sens = ANALYST_ALLOWED_SENSITIVITY | {"L4_Restricted"} if allow_l4 else ANALYST_ALLOWED_SENSITIVITY
+    allowed_sens = load_classification_taxonomy(repo_root=REPO_ROOT).analyst_allowed_sensitivity_tags(
+        include_highest=allow_l4
+    )
     eligible: dict[str, set[str]] = {"main_snapshots": set(), "main_silver": set()}
 
     # Partition eligible unit-record tables into frozen snapshots vs. operational silver.
@@ -270,15 +205,7 @@ def get_analyst_eligible_models(
 
 
 def _analyst_excluded_columns(policy: dict[str, bool]) -> set[str]:
-    """Compute column names stripped from Analyst unit-record tables under policy.
-
-    Args:
-        policy: Effective IR Analyst access policy dictionary.
-
-    Returns:
-        Set of lowercase column names excluded during Analyst snapshot projection.
-    """
-    # Always strip plaintext SSN columns regardless of operator toggle settings.
+    """Compute column names excluded from Analyst unit-record tables under the active policy."""
     excluded = set(_FORBIDDEN_PLAINTEXT_SSN_COLS)
     if not policy.get("allow_student_names_and_contact", True):
         excluded.update(_NAME_CONTACT_COLS)
@@ -292,15 +219,7 @@ def _analyst_excluded_columns(policy: dict[str, bool]) -> set[str]:
 
 
 def _redaction_reason_for_column(col_name: str) -> tuple[str, str]:
-    """Return ``(policy_flag, human_reason)`` explaining why ``col_name`` was excluded.
-
-    Args:
-        col_name: Physical column name redacted during Analyst snapshot projection.
-
-    Returns:
-        Two-tuple of ``(policy_flag, human_reason)`` recorded in the redaction view.
-    """
-    # Normalize column identifier for case-insensitive matching against PII categories.
+    """Return `(policy_flag, human_reason)` explaining why `col_name` was excluded from Analyst snapshots."""
     low = col_name.strip().lower()
     if low in _FORBIDDEN_PLAINTEXT_SSN_COLS:
         # Unconditionally block plaintext SSN regardless of any operator policy toggle.
@@ -336,18 +255,7 @@ def build_analyst_duckdb_snapshot(
     manifest_path: Path = DBT_MANIFEST,
     policy: dict[str, bool] | None = None,
 ) -> list[str]:
-    """Export policy-scoped L1-L3 Silver and Snapshot unit-record tables to DuckDB.
-
-    Args:
-        src_duckdb: Path to the source unified DuckDB warehouse file.
-        analyst_duckdb: Destination path for the read-only IR Analyst DuckDB snapshot.
-        manifest_path: Path to compiled dbt ``manifest.json``.
-        policy: Optional policy overrides passed to ``resolve_analyst_access_policy``.
-
-    Returns:
-        List of exported ``schema.table`` and view identifiers in ``analyst_duckdb``.
-    """
-    # Return early when Analyst DB export is disabled or source warehouse is absent.
+    """Export policy-scoped Silver & Snapshot unit-record tables into a read-only v1.4.0 DuckDB file."""
     pol = resolve_analyst_access_policy(policy)
     if not pol.get("enable_superset_analyst_db", True) or not src_duckdb.exists():
         return []
@@ -374,14 +282,6 @@ def build_analyst_duckdb_snapshot(
         conn.execute(f"ATTACH '{tmp_duckdb}' AS anl (STORAGE_VERSION 'v1.4.0')")
 
         def _copy_filtered_table(src_schema: str, dst_schema: str, tbl: str) -> None:
-            """Project a single source table into the Analyst snapshot without excluded columns.
-
-            Args:
-                src_schema: Source schema name in the unified warehouse.
-                dst_schema: Destination schema name in the Analyst snapshot.
-                tbl: Physical table name to project and copy.
-            """
-            # Inspect source column catalog in ordinal order to enforce column-level masking.
             cols_rows = conn.execute(
                 "SELECT column_name FROM information_schema.columns "
                 # Filter column metadata to the current source schema and table.
@@ -525,3 +425,62 @@ def build_analyst_duckdb_snapshot(
     # Atomically replace live Analyst DuckDB snapshot once all tables are written.
     os.replace(tmp_duckdb, analyst_duckdb)
     return exported
+
+
+DEFAULT_ML_EXPORTS_DIR = REPO_ROOT / "data" / "exports" / "ml"
+DEFAULT_WORKSPACE_SQL_DIR = REPO_ROOT / "workspace" / "sql"
+_EXPORT_TARGET_RE = re.compile(r"TO\s+'/exports/ml/([^']+\.parquet)'", re.IGNORECASE)
+
+
+def discover_workspace_parquet_sql(
+    *,
+    sql_dir: Path = DEFAULT_WORKSPACE_SQL_DIR,
+    schema_prefix: str = "main_silver.",
+) -> tuple[Path, ...]:
+    """Discover `workspace/sql/*_to_parquet.sql` scripts targeting a given DuckDB schema layer."""
+    if not sql_dir.is_dir():
+        return ()
+    matched: list[Path] = []
+    for candidate in sorted(sql_dir.glob("*_to_parquet.sql")):
+        text = candidate.read_text(encoding="utf-8")
+        if _EXPORT_TARGET_RE.search(text) and schema_prefix.lower() in text.lower():
+            matched.append(candidate)
+    return tuple(matched)
+
+
+def materialize_workspace_sql_exports(
+    *,
+    sql_paths: Sequence[Path] | None = None,
+    source_duckdb: Path = ANALYST_DUCKDB,
+    exports_dir: Path = DEFAULT_ML_EXPORTS_DIR,
+    schema_prefix: str = "main_silver.",
+) -> list[Path]:
+    """Execute canonical `workspace/sql/*_to_parquet.sql` scripts against a read-only DuckDB snapshot."""
+    if not source_duckdb.is_file():
+        return []
+    scripts = (
+        tuple(sql_paths)
+        if sql_paths is not None
+        else discover_workspace_parquet_sql(schema_prefix=schema_prefix)
+    )
+    if not scripts:
+        return []
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    export_prefix = f"{exports_dir.resolve().as_posix()}/"
+    exported: list[Path] = []
+    con = duckdb.connect(str(source_duckdb), read_only=True)
+    try:
+        for script_path in scripts:
+            if not script_path.is_file():
+                continue
+            raw_sql = script_path.read_text(encoding="utf-8")
+            targets = _EXPORT_TARGET_RE.findall(raw_sql)
+            rewritten_sql = raw_sql.replace("/exports/ml/", export_prefix)
+            con.execute(rewritten_sql)
+            for rel_name in targets:
+                out_file = exports_dir / rel_name
+                if out_file.is_file() and out_file not in exported:
+                    exported.append(out_file)
+    finally:
+        con.close()
+    return sorted(exported)

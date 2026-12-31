@@ -3361,4 +3361,734 @@ columns:
     description: Resolved daily refresh status (PLANNED_SHUTDOWN, CENSUS_PRIORITY_LOCK, EOT_LOCK, BREAK_DEFERRED, SURVEY_WINDOW_ACTIVE, SCHEDULED, OFF_CYCLE).
     glossary_terms:
     - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  admits_n:
+    description: Count of admitted applicants resolved to the catchment geography via the HOME_ORIGIN address preset.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  adult_scnc_pop_25_plus:
+    description: Census ACS 5-year count of adults age 25+ with some college credit and no degree (B15003_019E + B15003_020E).
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  amortization_years:
+    description: Statutory 34 CFR Part 668 debt amortization schedule in years by credential level (10, 15, or 20 years).
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  annual_de_ratio_pct:
+    description: FVT/GE annual loan payment divided by median 4-year earnings expressed as a percentage (passing threshold <= 8.0%).
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  annual_loan_payment_usd:
+    description: Standard level-payment annual debt service on median program debt using the statutory amortization term and configured interest rate.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  audit_opinion_status:
+    description: External financial audit opinion classification for the fiscal year (e.g., UNMODIFIED, QUALIFIED, PENDING).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  avg_grade_points:
+    description: Enrollment-weighted mean numeric grade points for the delivery modality slice.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  balance_sheet_status:
+    description: Indicates whether audited balance-sheet inputs are loaded (AUDITED_LOADED) or awaiting CFO submission (PENDING_BALANCE_SHEET_SEED).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  benchmark_state_code:
+    description: Two-letter state postal code used for state high-school-graduate median earnings and demographic benchmarks.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  blocking_factor:
+    description: Heileman et al. (2018) Curricular Analytics Blocking Factor counting distinct downstream courses transitively dependent on a course.
+    glossary_terms:
+    - higher_ed_business_glossary.curricular_structural_complexity
+  bls_growth_10yr_pct:
+    description: Bureau of Labor Statistics projected 10-year occupational employment growth rate percentage for the mapped SOC code.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  bls_real_2025_median_wage:
+    description: Regional BLS OEWS median annual wage adjusted to constant 2025 dollars via CPI-U.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  bls_regional_employment:
+    description: Bureau of Labor Statistics OEWS regional employment headcount for the occupation mapped to the CIP code.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  bls_regional_median_wage:
+    description: Bureau of Labor Statistics OEWS nominal regional median annual wage for the mapped SOC occupation.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  campus_completions_n:
+    description: Count of institutional degree or certificate completions in the CIP program for the evaluated period.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  centroid_lat:
+    description: Geographic latitude of the ZCTA or county centroid from U.S. Census TIGERweb (WGS84 decimal degrees).
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  centroid_lon:
+    description: Geographic longitude of the ZCTA or county centroid from U.S. Census TIGERweb (WGS84 decimal degrees).
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  cfi_nor_strength:
+    description: NACUBO CFI Net Operating Revenues strength factor clamped to [-4.0, 10.0] (weight 0.10).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  cfi_primary_reserve_strength:
+    description: NACUBO CFI Primary Reserve strength factor clamped to [-4.0, 10.0] (weight 0.35).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  cfi_rona_strength:
+    description: NACUBO CFI Return on Net Assets strength factor clamped to [-4.0, 10.0] (weight 0.20).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  cfi_viability_strength:
+    description: NACUBO CFI Viability strength factor clamped to [-4.0, 10.0] (weight 0.35).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  completions_n:
+    description: Count of degree or certificate completions awarded in the academic program for the evaluated year.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  confirmed_n:
+    description: Count of admitted applicants who confirmed or deposited, resolved to the catchment geography via HOME_ORIGIN.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  county_fips:
+    description: Five-digit U.S. Census state+county FIPS identifier.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  county_name:
+    description: Official U.S. Census county or county-equivalent name.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  course_code:
+    description: Canonical subject-and-number course identifier (e.g., MATH 101) in the prerequisite DAG.
+    glossary_terms:
+    - higher_ed_business_glossary.curricular_structural_complexity
+  credential_desc:
+    description: Human-readable federal credential level label (e.g., Undergraduate Certificate, Bachelor's Degree, Master's Degree).
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  credential_level:
+    description: College Scorecard numeric credential level code (1=UG Certificate, 2=Associate, 3=Bachelor, 5=Master, 6=Doctorate, 7=First Professional, 8=Grad Certificate).
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  delay_factor:
+    description: Heileman et al. (2018) Curricular Analytics Delay Factor measuring the longest directed prerequisite path passing through a course.
+    glossary_terms:
+    - higher_ed_business_glossary.curricular_structural_complexity
+  delivery_mode:
+    description: Standardized instructional modality category (In-Person, Hybrid, Online) used for HLC/SACSCOC modality parity benchmarking.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  dept_avg_dfw_rate_pct:
+    description: Department-level average DFW rate percentage across credit-bearing courses associated with the program.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+  dept_sch_per_faculty_fte:
+    description: Student credit hours generated per instructional faculty FTE at the department level (Delaware Cost Study ratio).
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_workload_delaware
+  dfw_gap_vs_in_person_pp:
+    description: Percentage-point difference in DFW rate for a delivery modality relative to the same department and level taught In-Person.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  discretionary_de_ratio_pct:
+    description: FVT/GE annual loan payment divided by discretionary income expressed as a percentage (passing threshold <= 20.0%).
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  discretionary_income_usd:
+    description: Median 4-year earnings minus 150% of the HHS Federal Poverty Guideline for a single-person household.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  distinct_students_n:
+    description: Distinct student headcount enrolled in the modality slice before small-cell suppression.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  earnings_premium_usd:
+    description: Difference between program median 4-year earnings and state median earnings of high school graduates ages 25 to 34.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  ed_composite_score:
+    description: U.S. Department of Education 34 CFR 668.172 Financial Responsibility Composite Score on a [-1.0, 3.0] scale.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  ed_equity_score:
+    description: ED 34 CFR 668.172 Equity strength score clamped to [-1.0, 3.0] (weight 0.40).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  ed_financial_responsibility_band:
+    description: Statutory 34 CFR 668.172 band derived from ed_composite_score (Financially Responsible >= 1.5, Zone 1.0 to 1.49, Not Financially Responsible < 1.0).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  ed_net_income_score:
+    description: ED 34 CFR 668.172 Net Income strength score clamped to [-1.0, 3.0] (weight 0.20).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  ed_primary_reserve_score:
+    description: ED 34 CFR 668.172 Primary Reserve strength score clamped to [-1.0, 3.0] (weight 0.40).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  enrollment_n_suppressed:
+    description: FERPA-safe enrollment count suppressed to NULL when fewer than 10 students are represented in the cell.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  equity_ratio:
+    description: Modified equity divided by modified assets per 34 CFR 668.172.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  expendable_net_assets_usd:
+    description: Unrestricted plus temporarily restricted net assets less net property, plant, and equipment plus plant-related long-term debt.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  feeder_hs_count:
+    description: Count of NCES Common Core of Data public high schools located inside the catchment county or ZCTA.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  feeder_hs_enrollment_g9_g12:
+    description: Combined grades 9 through 12 public high school enrollment across feeder schools in the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  feeder_hs_graduating_seniors_est:
+    description: Estimated annual graduating senior cohort across feeder high schools in the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  fvt_discretionary_threshold_usd:
+    description: Annual income floor equal to 150% of the HHS Federal Poverty Guideline used in the FVT/GE discretionary D/E test.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  fvt_ge_status:
+    description: Statutory 34 CFR Part 668 outcome classification (Pass, Fail_DE, Fail_EP, Fail_Both, Insufficient_Data).
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  geojson_point:
+    description: RFC 7946 GeoJSON Point string representing the catchment centroid for Deck.gl / Superset geospatial layers.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  gpa_gap_vs_in_person:
+    description: Difference in mean grade points for a delivery modality relative to the In-Person baseline for the same department and level.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  headcount_n:
+    description: Distinct active student headcount enrolled in the academic program for the evaluated academic year.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  in_person_avg_grade_points:
+    description: Baseline In-Person mean grade points for the matching term, college, department, and course level.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  in_person_dfw_rate_pct:
+    description: Baseline In-Person DFW rate percentage for the matching term, college, department, and course level.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  is_broadband_desert:
+    description: Boolean indicator flagging catchment geographies where household broadband subscription falls below 80%.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  is_rural:
+    description: Boolean indicator flagging rural catchment geographies based on USDA RUCA codes >= 4.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  long_term_debt_usd:
+    description: Audited plant-related long-term debt balance from the institutional balance sheet input seed.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  median_debt:
+    description: College Scorecard median federal loan debt of program completers in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  median_earnings_4yr:
+    description: College Scorecard median earnings 4 years after program completion in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  median_household_income:
+    description: Census ACS 5-year median household income in USD for the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  melted_n:
+    description: Count of confirmed students who failed to matriculate (summer melt) resolved to the catchment geography via HOME_ORIGIN.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  miles_to_campus:
+    description: Great-circle haversine distance in statute miles between the catchment centroid and main campus coordinates.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  nacubo_cfi_score:
+    description: NACUBO Composite Financial Index weighted sum of Primary Reserve (0.35), Viability (0.35), Return on Net Assets (0.20), and Net Operating Revenues (0.10).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  net_operating_revenues_ratio:
+    description: Operating surplus (operating revenues minus operating expenses) divided by total unrestricted operating revenues.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  operating_expenses_usd:
+    description: Total institutional operating expenses for the fiscal year in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  operating_revenues_usd:
+    description: Total institutional operating revenues for the fiscal year in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  operating_surplus_usd:
+    description: Net operating surplus or deficit (operating revenues minus operating expenses) for the fiscal year in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  overall_dfw_rate_pct:
+    description: Historical DFW (D, F, or Withdrawal) rate percentage across all graded enrollments in the course.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+  pass_rate_pct:
+    description: Percentage of graded enrollments earning a passing grade (non-DFW) in the modality slice.
+    glossary_terms:
+    - higher_ed_business_glossary.modality_and_location_parity
+  passes_de_test:
+    description: Boolean indicating whether the program passes either the annual (<= 8%) or discretionary (<= 20%) FVT/GE Debt-to-Earnings test.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  passes_ep_test:
+    description: Boolean indicating whether program median 4-year earnings exceed the state high-school-graduate median earnings benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  pct_adult_scnc:
+    description: Share of adults age 25+ in the catchment geography with some college credit and no degree.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  pct_bachelors_plus:
+    description: Census ACS share of adults age 25+ holding a bachelor's degree or higher in the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  pct_broadband_access:
+    description: Census ACS share of households with broadband internet subscriptions in the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  pct_poverty:
+    description: Census ACS share of population below the federal poverty level in the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  primary_reserve_ratio:
+    description: Expendable net assets divided by total annual operating expenses (measures months of operating runway).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  prior_yr_headcount_n:
+    description: Prior academic year distinct student headcount in the program used to compute year-over-year enrollment growth.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  prospects_n:
+    description: Count of inquiries and prospective students resolved to the catchment geography via the HOME_ORIGIN address preset.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  rona_ratio:
+    description: Return on Net Assets ratio measuring annual change in net assets divided by beginning total net assets.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  ruca_code:
+    description: USDA Economic Research Service Rural-Urban Commuting Area primary code (1=Metropolitan core to 10=Rural).
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  sch_total:
+    description: Total student credit hours generated by the academic program or department during the evaluated year.
+    glossary_terms:
+    - higher_ed_business_glossary.student_credit_hours
+  scorecard_completions_n:
+    description: Program completer count reported in the U.S. Department of Education College Scorecard program file.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  scorecard_median_debt:
+    description: College Scorecard median federal student loan debt of program completers in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  scorecard_median_earnings_4yr:
+    description: College Scorecard median earnings 4 years post-completion in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  soc_code:
+    description: Standard Occupational Classification (SOC) 6-digit code mapped from the program's 6-digit CIP code.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  soc_title:
+    description: Official Bureau of Labor Statistics Standard Occupational Classification title for the mapped occupation.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  state_code:
+    description: Two-letter U.S. state or territory postal abbreviation for the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  state_hs_grad_median_earnings:
+    description: Census ACS B20004_003E state median earnings for high school graduates used as the FVT/GE Earnings Premium benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.fvt_ge_readiness
+  structural_complexity:
+    description: Heileman et al. (2018) Curricular Structural Complexity equal to blocking_factor + delay_factor for a course node.
+    glossary_terms:
+    - higher_ed_business_glossary.curricular_structural_complexity
+  student_dfw_blocked_impact:
+    description: Composite operational priority metric equal to total_dfw_n multiplied by (blocking_factor + 1) estimating downstream progression disruption.
+    glossary_terms:
+    - higher_ed_business_glossary.curricular_structural_complexity
+  svi_percentile:
+    description: CDC/ATSDR Social Vulnerability Index overall percentile ranking (0.0 to 1.0) for the catchment county.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  title_i_feeder_count:
+    description: Count of Title I eligible public feeder high schools located in the catchment geography.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  total_assets_usd:
+    description: Audited total institutional assets for the fiscal year in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  total_dfw_n:
+    description: Total count of D, F, and Withdrawal grades recorded in the course across evaluated terms.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+  total_enrollment_n:
+    description: Total graded course seat enrollments across evaluated terms in the bottleneck network mart.
+    glossary_terms:
+    - higher_ed_business_glossary.curricular_structural_complexity
+  total_net_assets_usd:
+    description: Audited total institutional net assets (unrestricted plus donor-restricted) for the fiscal year in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  total_sch:
+    description: Total student credit hours generated in the modality slice.
+    glossary_terms:
+    - higher_ed_business_glossary.student_credit_hours
+  unrestricted_net_assets_usd:
+    description: Audited unrestricted net assets (net assets without donor restrictions) for the fiscal year in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  viability_ratio:
+    description: Expendable net assets divided by plant-related long-term debt (measures debt coverage capacity).
+    glossary_terms:
+    - higher_ed_business_glossary.nacubo_cfi_and_ed_composite_score
+  wiche_hs_grads_pct_change_10yr:
+    description: WICHE Knocking at the College Door projected 10-year percentage change in state high school graduates.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  youth_cliff_pct_change_10yr:
+    description: Projected 10-year percentage change in the catchment youth pipeline derived from Census ACS age cohorts and WICHE projections.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  youth_pop_10_19:
+    description: Census ACS 5-year count of catchment residents ages 10 through 19 representing the 10-year prospective high-school pipeline.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  yoy_headcount_growth_pct:
+    description: Year-over-year percentage change in distinct student headcount for the academic program.
+    glossary_terms:
+    - higher_ed_business_glossary.program_portfolio_viability
+  zcta:
+    description: Five-digit U.S. Census ZIP Code Tabulation Area identifier.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  active_bursar_balance_usd:
+    description: Sum of currently active financial hold balances owed by the student in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  avg_credits_lost_per_student:
+    description: Mean transfer credits attempted but not applied toward degree completion per student in the feeder segment.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  avg_cum_gpa:
+    description: Mean cumulative GPA for stopped-out near-completers in the segment (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  avg_earned_credits:
+    description: Mean total earned credits (institutional plus degree-applied transfer) for stopped-out near-completers (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  avg_terms_stopped_out:
+    description: Mean number of major terms elapsed since last census enrollment for stopped-out near-completers (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  bursar_blocker_band:
+    description: Financial hold barrier band relative to the configurable micro-grant cap (NO_HOLD, SMALL_BALANCE_UNDER_CAP, LARGE_BALANCE_AT_OR_ABOVE_CAP, NON_FINANCIAL_HOLD).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  credits_lost_excess_elective:
+    description: Accepted transfer credits that did not apply toward degree requirements (excess elective leakage).
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  credits_lost_unaccepted:
+    description: Attempted external transfer credits rejected during institutional articulation evaluation.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  deferred_maintenance_per_asf_usd:
+    description: Building deferred maintenance backlog divided by room assignable square footage (USD per ASF).
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  deferred_maintenance_per_weekly_hour_usd:
+    description: Building deferred maintenance backlog divided by weekly scheduled room instructional hours.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  has_registration_block_hold:
+    description: Boolean TRUE when the student carries any active hold blocking course registration.
+    glossary_terms:
+    - higher_ed_business_glossary.bursar_hold_persistence
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  in_contact_cooldown_30d:
+    description: Boolean TRUE when the student was contacted within the configured institutional cooldown window.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  is_contact_eligible:
+    description: Boolean TRUE only when a stopped-out student has no FERPA directory opt-out and is outside the 30-day contact cooldown.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  is_small_balance_blocker:
+    description: Boolean TRUE when active_bursar_balance_usd is positive and below the configurable institutional micro-grant cap.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  last_enrolled_term_code:
+    description: Authoritative term code of the most recent major term in which a stopped-out student was census-enrolled.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  near_completer_n_suppressed:
+    description: FERPA n < 10 suppressed headcount of stopped-out near-completer students in the segment.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  net_degree_credit_yield_pct:
+    description: End-to-end percentage of attempted transfer credits accepted and applied toward degree requirements.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  off_peak_hours:
+    description: Cross-list deduplicated weekly room instructional hours scheduled outside prime-time blocks.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  off_peak_seat_fill_pct:
+    description: Mean enrolled-to-capacity seat fill percentage across off-peak scheduled section slots.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  off_peak_utilization_pct:
+    description: Off-peak weekly room hours expressed as a percentage of the configured off-peak scheduling window.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  outreach_exclusion_reason:
+    description: Contact eligibility disposition code (ELIGIBLE, FERPA_DIR_OPT_OUT, CONTACT_COOLDOWN_30D).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  person_research_hash:
+    description: Salted SHA-256 purpose-compartmentalized research pseudonym from int_person_pseudonym_crosswalk.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  prime_time_hours:
+    description: Cross-list deduplicated weekly room instructional hours scheduled during prime-time blocks.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  prime_time_seat_fill_pct:
+    description: Mean enrolled-to-capacity seat fill percentage across prime-time scheduled section slots.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  prime_time_utilization_pct:
+    description: Prime-time weekly room hours expressed as a percentage of the configured prime-time scheduling window.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  small_balance_microgrant_cost_usd:
+    description: Total USD required to clear small-balance bursar blockers below the institutional micro-grant cap for the segment (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  space_congestion_band:
+    description: Operational room utilization classification combining prime-time congestion, off-peak slack, and APPA Facility Condition Index.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  terms_stopped_out:
+    description: Count of major terms elapsed since the stopped-out student's last census-enrolled term.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  total_bursar_balance_usd:
+    description: Total active financial hold balance across stopped-out near-completers in the segment (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  total_credits_lost:
+    description: Total attempted transfer credits not applied toward degree requirements (unaccepted plus excess elective).
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  total_earned_credits:
+    description: Sum of cumulative institutional earned credits and degree-applied transfer credits for the student.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  transfer_applied_credits:
+    description: Sum of accepted transfer credits applied toward the student's degree requirements.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  transfer_next_term_persistence_pct:
+    description: FERPA-suppressed percentage of transfer students from the feeder institution persisting into the next major term.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  transfer_persisted_n_suppressed:
+    description: FERPA n < 10 suppressed headcount of transfer students persisting to the next major term.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  action_status:
+    description: Implementation status of an SLO loop-closing action (PLANNED, IN_PROGRESS, IMPLEMENTED, VERIFIED_IMPROVED).
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  aspirational_goal_pct:
+    description: Institution-set aspirational target percentage for student achievement or licensure pass rate benchmarking.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  assessed_students_n_suppressed:
+    description: FERPA n < 10 suppressed count of students assessed on a direct SLO rubric artifact.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  assessment_domain:
+    description: Accreditor assessment scope classification (GEN_ED, PROGRAM_SLO, CO_CURRICULAR).
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  assessment_method:
+    description: Direct rubric, exam, capstone jury, or clinical simulation instrument used to measure SLO attainment.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  attainment_pct:
+    description: Percentage of assessed students meeting or exceeding the direct SLO rubric benchmark (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  exam_code:
+    description: Standardized external licensure examination code (e.g., NCLEX_RN, PRAXIS_II, CPA_EXAM, FE_EXAM, BAR_EXAM).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  exam_name:
+    description: Official external professional licensure examination title.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  exception_signoff_by:
+    description: Academic officer or governance role approving a documented temporary faculty credential exception.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  exception_signoff_date:
+    description: Calendar date on which a faculty credential exception or tested-experience waiver was approved.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  first_time_pass_rate_pct:
+    description: Percentage of first-time licensure examinees passing the external professional exam (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  first_time_passers_n_suppressed:
+    description: FERPA n < 10 suppressed count of first-time examinees passing an external licensure examination.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  first_time_takers_n_suppressed:
+    description: FERPA n < 10 suppressed count of first-time examinees sitting for an external licensure examination.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  gap_vs_aspirational_goal_pp:
+    description: Percentage-point gap between observed licensure pass rate and the institution-set aspirational goal.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  gap_vs_institution_floor_pp:
+    description: Percentage-point gap between observed licensure pass rate and the institution-set minimum achievement floor.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  gap_vs_national_pp:
+    description: Percentage-point gap between institutional licensure pass rate and the national reporting agency benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  gap_vs_target_pp:
+    description: Percentage-point gap between observed SLO rubric attainment and the program target benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  governance_body:
+    description: Institutional faculty or executive governance committee responsible for ratifying achievement floors.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  highest_degree:
+    description: Standardized highest earned academic degree code held by the section instructor (e.g., PHD, MFA, MS, DNP).
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  in_discipline_grad_credits:
+    description: Completed graduate semester credit hours in the teaching discipline evaluated against the HLC 3.C / SACSCOC 6.2a 18-credit floor.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  institution_floor_pct:
+    description: Institution-set minimum acceptable student achievement or licensure pass-rate floor required by HLC 4.C and SACSCOC 8.1.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  instructor_research_hash:
+    description: Purpose-compartmentalized salted SHA-256 instructor pseudonym enabling section-level qualification audits without direct PII.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  is_cross_dept_assignment:
+    description: Boolean TRUE when an instructor teaches a section outside their primary and secondary appointed departments.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  loop_closed_flag:
+    description: Boolean TRUE when an SLO assessment cycle has a documented loop-closing action marked IMPLEMENTED or VERIFIED_IMPROVED.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  loop_closing_action:
+    description: Documented curricular, pedagogical, or assessment change enacted in response to direct SLO attainment findings.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  meets_accreditor_standard:
+    description: Boolean TRUE when a section instructor assignment satisfies HLC 3.C / SACSCOC 6.2a qualification criteria.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  meets_target:
+    description: Boolean TRUE when observed direct SLO rubric attainment equals or exceeds the program target percentage.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  national_benchmark_pct:
+    description: National first-time licensure exam pass rate published by the external credentialing agency.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  outcome_code:
+    description: Canonical identifier for a General Education, Program SLO, or Co-Curricular learning outcome.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  outcome_title:
+    description: Descriptive title of the assessed Student Learning Outcome.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  qualification_status:
+    description: Accreditor faculty qualification status (QUALIFIED_TERMINAL_DEGREE, QUALIFIED_MASTERS_18_CREDITS, QUALIFIED_TESTED_EXPERIENCE, EXCEPTION_APPROVED, REQUIRES_CREDENTIAL_REVIEW).
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  reporting_agency:
+    description: External professional licensing or testing body publishing official pass-rate benchmarks (e.g., NCSBN, ETS, NASBA, NCEES).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  resource_allocation_note:
+    description: Documented budget, staffing, equipment, or instructional support allocation tied to an SLO loop-closing action.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  reviewed_by_role:
+    description: Institutional academic governance or administrative role signing off on the SLO assessment review cycle.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  section_enrolled_n:
+    description: Census-enrolled primary-component student headcount registered in the course section.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  state_benchmark_pct:
+    description: State-level first-time licensure exam pass rate published by the external credentialing board.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  target_attainment_pct:
+    description: Faculty-defined target percentage of students expected to meet or exceed the direct SLO rubric benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  tested_experience_approved:
+    description: Boolean TRUE when an instructor holds documented institutional tested-experience qualification approval under HLC 3.C.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  threshold_status:
+    description: Achievement benchmark status comparing observed pass rate to institution floor and aspirational goal (EXCEEDS_ASPIRATIONAL_GOAL, MEETS_INSTITUTION_FLOOR, BELOW_INSTITUTION_FLOOR, FLOOR_NOT_CONFIGURED).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
 

@@ -34,6 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.provision_schema import EduossProvisionConfig
 from scripts.runtime_env import (
     detect_active_compose_project,
+    is_remote_target as _is_remote_target,
     load_merged_env,
     resolve_local_ca_verify,
     resolve_portal_base_url,
@@ -64,7 +65,6 @@ class DiamondCheckResult:
 
     @property
     def passed(self) -> bool:
-        """Return True when the contract outcome is PASS, PROVISIONAL, or explicitly WAIVED."""
         return self.status in {"PASS", "PROVISIONAL", "WAIVED"}
 
 
@@ -73,16 +73,7 @@ def _load_merged_env() -> dict[str, str]:
 
 
 def resolve_validation_mode(requested: ValidationMode, env_map: dict[str, str]) -> Literal["demo", "standup"]:
-    """Resolve effective demo vs. standup validation strictness.
-
-    Args:
-        requested: Explicit CLI mode (``"demo"`` or ``"standup"``) or ``"auto"``.
-        env_map: Merged environment variables from ``.env`` and ``.env.demo``.
-
-    Returns:
-        Effective validation mode (``"demo"`` or ``"standup"``).
-    """
-    # Honor explicit caller overrides before inspecting environment defaults.
+    """Resolve effective demo vs. standup validation strictness."""
     if requested in ("demo", "standup"):
         return requested
     sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or "").strip().lower()
@@ -94,15 +85,7 @@ def resolve_validation_mode(requested: ValidationMode, env_map: dict[str, str]) 
 
 
 def parse_docker_mem_to_gib(raw_mem: str) -> float:
-    """Parse Docker stats MemUsage left-hand token (e.g. '412.5MiB', '1.8GiB') into GiB.
-
-    Args:
-        raw_mem: Raw ``MemUsage`` field from ``docker stats`` (e.g. ``"412.5MiB / 16GiB"``).
-
-    Returns:
-        Current memory usage converted to binary gibibytes (``0.0`` if unparseable).
-    """
-    # Extract the usage value before the slash delimiter and validate unit syntax.
+    """Parse Docker stats MemUsage left-hand token (e.g. '412.5MiB', '1.8GiB') into GiB."""
     token = raw_mem.split("/", 1)[0].strip()
     m = MEM_SIZE_RE.match(token)
     if not m:
@@ -129,16 +112,7 @@ def parse_docker_mem_to_gib(raw_mem: str) -> float:
 
 
 def check_tcp_port_closed(host: str, port: int, timeout_s: float = 1.5) -> bool:
-    """Return True when TCP host:port refuses or times out (not publicly exposed).
-
-    Args:
-        host: Target hostname or IP address to probe.
-        port: TCP port expected to be firewalled from external access.
-        timeout_s: Socket connect timeout in seconds.
-
-    Returns:
-        ``True`` if connection is refused or times out; ``False`` if reachable.
-    """
+    """Return True when TCP host:port refuses or times out (not publicly exposed)."""
     try:
         with socket.create_connection((host, port), timeout=timeout_s):
             return False
@@ -153,18 +127,7 @@ def build_diamond_plan(
     max_memory_gib: float = 12.0,
     ollama_port: int = 11434,
 ) -> dict[str, object]:
-    """Build deterministic diamond validation contract matrix without running live probes.
-
-    Args:
-        base_url: Target Center Node portal base URL.
-        mode: Effective validation strictness (``"demo"`` or ``"standup"``).
-        max_memory_gib: Maximum allowed aggregate container RSS in GiB.
-        ollama_port: Ollama TCP port verified closed on remote hosts.
-
-    Returns:
-        JSON-serializable plan dictionary listing target metadata and ordered check IDs.
-    """
-    # Normalize base URL and distinguish loopback dev targets from remote deployments.
+    """Build deterministic diamond validation contract matrix without running live probes."""
     clean_base = base_url.rstrip("/")
     parsed = urlparse(clean_base)
     host = parsed.hostname or "localhost"
@@ -198,20 +161,6 @@ def _check_ingress_oidc_and_remote_ws(
     _max_memory_gib: float,
     ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
-    """Verify Caddy health, WebSocket upgrade routes, OIDC discovery/JWKS, and Ollama isolation.
-
-    Args:
-        base_url: Target Center Node base URL.
-        mode: Effective validation strictness (``"demo"`` or ``"standup"``).
-        env_map: Merged environment variables containing CA and OIDC settings.
-        _project: Unused active Compose project name.
-        _max_memory_gib: Unused memory budget parameter.
-        ollama_port: Ollama port checked for external firewall blocking on remote targets.
-
-    Returns:
-        Tuple of ``(status, tier, detail)`` attestation fields.
-    """
-    # Resolve local CA trust and determine whether this run qualifies as tier-3 cutover.
     verify = resolve_local_ca_verify(REPO_ROOT, env_map)
     clean_base = base_url.rstrip("/")
     parsed = urlparse(clean_base)
@@ -270,12 +219,6 @@ def _check_ingress_oidc_and_remote_ws(
     return "PASS", tier, f"Caddy 200, OIDC discovery/JWKS valid, WS routes={route_statuses}, {ollama_note}"
 
 
-def _is_remote_target(base_url: str) -> bool:
-    """Return True when `base_url` targets a non-loopback remote Center Node."""
-    host = (urlparse(base_url.rstrip("/")).hostname or "localhost").strip().lower()
-    return host not in {"localhost", "127.0.0.1", "::1"}
-
-
 def _check_superset_tabs_filters_and_dean_rls(
     base_url: str,
     _mode: Literal["demo", "standup"],
@@ -284,20 +227,6 @@ def _check_superset_tabs_filters_and_dean_rls(
     _max_memory_gib: float,
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
-    """Verify Superset 6-tab dashboard, native filter scopes, and Dean CSV export restriction.
-
-    Args:
-        _base_url: Unused portal base URL.
-        _mode: Unused validation mode.
-        env_map: Merged environment variables containing Superset admin credentials.
-        project: Active Docker Compose project name used to execute in-network probes.
-        _max_memory_gib: Unused memory budget parameter.
-        _ollama_port: Unused Ollama port parameter.
-
-    Returns:
-        Tuple of ``(status, tier, detail)`` attestation fields.
-    """
-    # Require an active local Docker Compose project to query the internal Superset API.
     if not project:
         if _is_remote_target(base_url):
             # Remote clients cannot reach the Center Node Docker daemon; mark PROVISIONAL.
@@ -413,20 +342,6 @@ def _check_live_seams_contract(
     _max_memory_gib: float,
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
-    """Execute the full cross-service live seams registry against the active Compose stack.
-
-    Args:
-        _base_url: Unused portal base URL.
-        _mode: Unused validation mode.
-        _env_map: Unused merged environment map.
-        project: Active Docker Compose project name.
-        _max_memory_gib: Unused memory budget parameter.
-        _ollama_port: Unused Ollama port parameter.
-
-    Returns:
-        Tuple of ``(status, tier, detail)`` attestation fields.
-    """
-    # Abort early if no active Docker Compose project is available for seam probes.
     if not project:
         if _is_remote_target(base_url):
             # Remote clients cannot execute host-local Docker seams; mark PROVISIONAL.
@@ -464,19 +379,6 @@ def _check_email_to_ticket_and_transition(
     _max_memory_gib: float,
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
-    """Validate standup email guardrails, transition dry-run, and optional Mailpit roundtrip.
-
-    Args:
-        _base_url: Unused portal base URL.
-        mode: Effective validation strictness (``"demo"`` or ``"standup"``).
-        env_map: Merged environment variables containing SMTP and alert settings.
-        project: Active Docker Compose project name (if running locally).
-        _max_memory_gib: Unused memory budget parameter.
-        _ollama_port: Unused Ollama port parameter.
-
-    Returns:
-        Tuple of ``(status, tier, detail)`` attestation fields.
-    """
     # 1. Verify standup schema strictly rejects mailpit_demo
     sample_standup = {
         "schema_version": "1.0",
@@ -576,20 +478,6 @@ def _check_backup_restore_and_memory_budget(
     max_memory_gib: float,
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
-    """Verify backup readiness, restore-drill dry-run, and aggregate container RSS budget.
-
-    Args:
-        base_url: Target portal base URL used to detect remote clients.
-        _mode: Unused validation mode.
-        env_map: Merged environment variables for backup readiness inspection.
-        project: Active Docker Compose project name.
-        max_memory_gib: Maximum permissible aggregate container memory in GiB.
-        _ollama_port: Unused Ollama port parameter.
-
-    Returns:
-        Tuple of ``(status, tier, detail)`` attestation fields.
-    """
-    # Remote client laptops without a local Compose stack report PROVISIONAL for host checks.
     if not project and _is_remote_target(base_url):
         # Defer backup and container memory checks to the Center Node host.
         return (
@@ -683,15 +571,6 @@ DIAMOND_CHECKS: tuple[tuple[str, DiamondCheckFn], ...] = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for the EduOSS Diamond Service-Delivery Contract Suite.
-
-    Args:
-        argv: Optional command-line argument list; defaults to ``sys.argv[1:]``.
-
-    Returns:
-        Process exit code (``0`` when all selected checks pass, ``1`` on failure).
-    """
-    # Configure CLI flags for target URL, strictness mode, budgets, and ledger logging.
     parser = argparse.ArgumentParser(description="Run the EduOSS Diamond Service-Delivery Contract Suite.")
     parser.add_argument("--base-url", default="", help="Target Center Node base URL (default from .env)")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Validation strictness")
@@ -723,8 +602,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan, indent=2))
         return 0
 
-    # Discover active Compose stack and filter checks by optional --only selectors.
-    project = detect_active_compose_project()
+    project = detect_active_compose_project(target_base_url=base_url)
     only_set = set(args.only)
     selected = [(cid, fn) for cid, fn in DIAMOND_CHECKS if not only_set or cid in only_set]
     results: list[DiamondCheckResult] = []

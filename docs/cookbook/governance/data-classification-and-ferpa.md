@@ -15,7 +15,7 @@ review_cycle: annual
 
 ## 1. Purpose & Institutional Mandate
 
-This charter establishes unified institutional metric definitions, orthogonal sensitivity (`L1`–`L4`) and statutory FERPA (`T1`–`T4`) controls, and enforceable data stewardship across loosely coupled university units (Registrar, Bursar, Financial Aid, Admissions, Academic Deans, Institutional Research, and Central IT).
+This charter establishes unified institutional metric definitions, independent sensitivity (`L1`–`L4`) and statutory FERPA (`T1`–`T4`) controls, and enforceable data stewardship across loosely coupled university units (Registrar, Bursar, Financial Aid, Admissions, Academic Deans, Institutional Research, and Central IT).
 
 - **Single Source of Truth:** Eliminates conflicting spreadsheet definitions by binding every certified dashboard, SQL recipe, and statutory filing to a single governed dbt semantic model and OpenMetadata Business Glossary entry.
 - **Privacy by Architecture:** Enforces minimum-necessary access and FERPA small-cell masking (`n < 10`) in code and database permissions rather than relying on manual analyst disclaimers.
@@ -46,7 +46,7 @@ When two campus units report conflicting totals or challenge a canonical definit
 
 ## 4. Dual-Axis Classification: Operational Data Sensitivity vs. Statutory FERPA Status
 
-Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, **NIST IR 8496 (IPD)**, **UC BFB IS-3 (P1–P4)**, **Penn State AD95**, and **UT Austin IRUSP Standard 9**, `edu-oss` separates **operational sensitivity** (`L1`–`L4`, which governs encryption, RBAC/RLS isolation, and BI/AI eligibility) from **statutory FERPA disclosure pathways** (`T1`–`T4` under 34 CFR Part 99) using two orthogonal, non-overlapping OpenMetadata classifications (`Sensitivity` and `FERPA`):
+Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, **NIST IR 8496 (IPD)**, **UC BFB IS-3 (P1–P4)**, **Penn State AD95**, and **UT Austin IRUSP Standard 9**, `edu-oss` separates **operational sensitivity** (`L1`–`L4`, which governs encryption, RBAC/RLS isolation, and BI/AI eligibility) from **statutory FERPA disclosure pathways** (`T1`–`T4` under 34 CFR Part 99) using two independent, non-overlapping OpenMetadata classifications (`Sensitivity` and `FERPA`):
 
 ### 4.1 Axis 1 — Mutually Exclusive 4-Level `Sensitivity` Classification (Security & BI/AI Controls)
 
@@ -57,7 +57,7 @@ Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, 
 | **Level 2** | `L2_Internal` | Campus-internal aggregated or departmental operational datasets, including internal financial/budget strategy (`mart_net_tuition_aid`), faculty HR (`sis_faculty_appointments`), and `n < 10`-suppressed Gold marts (`mart_ipeds_retention`, `mart_ipeds_fall_enrollment_gr`, `mart_course_bottlenecks`) | Campus auth + Superset RLS (`provost_user` vs. `dean_eng_user`); EduAI receives **metadata-only** schema + `:memory:` DuckDB RLS |
 | **Level 1** | `L1_Public` | Approved public institutional aggregates (`sem_enrollment_kpis`, `mart_census_control_totals`, `mart_cds_enrollment_admissions`, `mart_ipeds_ef_key_value_upload`), public calendars (`dim_academic_calendar`), and reference schedules (`ref_*`/`xw_*`) | Open internally & eligible for public/external reporting; EduAI metadata-only (`snapshot_type = 'census'`) |
 
-### 4.2 Axis 2 — Orthogonal 4-Tier `FERPA` Regulatory Tag (34 CFR Part 99 Status, Ordered `T1` → `T4`)
+### 4.2 Axis 2 — Independent 4-Tier `FERPA` Regulatory Tag (34 CFR Part 99 Status, Ordered `T1` → `T4`)
 
 > **Literature Note:** Federal FERPA statute/guidance (**34 CFR Part 99**; **NCES PTAC 2012 & 2015**) defines legal privacy statuses rather than numbered security tiers. In `edu-oss`, `T1`–`T4` provide an ascending ordinal OpenMetadata sorting prefix over those four statutory categories — completely independent of the `L1`–`L4` operational `Sensitivity` scale.
 
@@ -70,7 +70,7 @@ Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, 
 
 ### 4.3 Why Both Axes Are Required Together
 
-- **Why FERPA ≠ Sensitivity:** Operational security risk and statutory privacy rules are independent dimensions. For example, `mart_net_tuition_aid` sits at **`L2_Internal` × `T1_Non_FERPA`** (sensitive internal discount/budget strategy, yet zero student records), whereas `mart_ipeds_retention` also sits at **`L2_Internal` × `T2_Deidentified_Suppressed`** (same BI security tier, yet subject to 34 CFR § 99.31(b)(1) `n < 10` suppression). Meanwhile, `mart_census_control_totals` is **`L1_Public` × `T2_Deidentified_Suppressed`**, `sis_financial_aid_awards` is **`L4_Restricted` × `T4_FERPA_Record`**, `sis_student_registrations` is **`L3_Confidential` × `T4_FERPA_Record`**, and a directory row (`T3_Directory_Info`) flips to `T4_FERPA_Record` + `L3_Confidential` whenever `has_ferpa_directory_opt_out = true`.
+- **Why FERPA ≠ Sensitivity:** Operational security risk and statutory privacy rules are two independent, side-by-side tag axes. For example, `mart_net_tuition_aid` carries **`L2_Internal` · `T1_Non_FERPA`** (sensitive internal discount/budget strategy, yet zero student records), whereas `mart_ipeds_retention` carries **`L2_Internal` · `T2_Deidentified_Suppressed`** (same BI security tier, yet subject to 34 CFR § 99.31(b)(1) `n < 10` suppression). Meanwhile, `mart_census_control_totals` carries **`L1_Public` · `T2_Deidentified_Suppressed`**, `sis_financial_aid_awards` carries **`L4_Restricted` · `T4_FERPA_Record`**, `sis_student_registrations` carries **`L3_Confidential` · `T4_FERPA_Record`**, and a directory row (`T3_Directory_Info`) elevates to `T4_FERPA_Record` + `L3_Confidential` whenever `has_ferpa_directory_opt_out = true`.
 - **How `edu-oss` Enforces Both:** Every dbt `schema.yml` declares both `meta.ferpa_tier` (`T1`–`T4`) and `meta.sensitivity_level` (`L1`–`L4`); `load_openmetadata_governance.py` enforces single-tag exclusivity per axis in Python (setting `mutuallyExclusive: false` on OpenMetadata 1.5.10 classifications to avoid `TestCaseRepository` column-level `testCaseResult` rejections) and applies both tags to every Postgres table, `raw_external` table, dbt model/snapshot, and glossary term (plus column-level `T3_Directory_Info` on directory-eligible columns); `bi_duckdb_snapshot` and `eduai_engine.py` enforce hard perimeter filtering so only `L1_Public` and `L2_Internal` Gold/Semantic tables cross into BI and local AI.
 
 ## 5. Snapshot Restatement & Change-Control Policy

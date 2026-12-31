@@ -13,9 +13,11 @@ from pathlib import Path
 import audit_ledger as _audit_ledger
 import cookbook_rag as _cookbook_rag
 
-_TICKETING_DIR = str(Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing")
-if _TICKETING_DIR not in sys.path:
-    sys.path.insert(0, _TICKETING_DIR)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_TICKETING_DIR = str(_REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+for _p in (str(_REPO_ROOT), _TICKETING_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from cookbook_builder.markdown_utils import (
     extract_markdown_checklist_items,
@@ -24,6 +26,7 @@ from cookbook_builder.markdown_utils import (
 from cookbook_builder.markdown_utils import (
     slugify_heading as _slugify_heading,
 )
+from scripts.sqlite_store import open_sqlite
 
 __all__ = [
     "DocumentAuditStore",
@@ -34,29 +37,11 @@ __all__ = [
 
 
 def _utc_now_iso(now_utc: datetime | None = None) -> str:
-    """Return an ISO-8601 UTC timestamp string at second precision.
-
-    Args:
-        now_utc: Optional datetime override for deterministic unit tests.
-
-    Returns:
-        Second-precision ISO-8601 UTC string (e.g., ``2026-04-01T12:00:00+00:00``).
-    """
-    # Always normalize timestamps to second-precision ISO-8601 UTC for deterministic hashing.
     dt = datetime.now(UTC) if now_utc is None else now_utc.astimezone(UTC)
     return dt.isoformat(timespec="seconds")
 
 
 def _sha256_text(text: str) -> str:
-    """Return lowercase hexadecimal SHA-256 digest of UTF-8 encoded ``text``.
-
-    Args:
-        text: Input string to hash.
-
-    Returns:
-        64-character lowercase hex SHA-256 digest.
-    """
-    # Compute canonical UTF-8 SHA-256 content digest used for change detection and provenance.
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -64,48 +49,25 @@ class DocumentAuditStore:
     """Thread- and process-safe SQLite WAL store for resource metadata, locks, and hash-chained edits."""
 
     def __init__(self, db_path: Path) -> None:
-        """Initialize the SQLite WAL audit store bound to ``db_path``.
-
-        Args:
-            db_path: Filesystem path to the SQLite database file (created on first use).
-        """
-        # Guard multi-threaded HTTP handler writes with an in-process lock alongside SQLite WAL.
         self.db_path = db_path
         self._lock = threading.Lock()
         self._initialized = False
 
     def _connect(self) -> sqlite3.Connection:
-        """Open a configured SQLite WAL connection and ensure schema tables exist.
-
-        Returns:
-            Autocommit ``sqlite3.Connection`` with ``sqlite3.Row`` row factory enabled.
-        """
-        # Open an autocommit connection (`isolation_level=None`) so explicit `BEGIN IMMEDIATE`
-        # transactions serialize concurrent writers safely without SQLite lock-upgrade deadlocks.
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
-        con.row_factory = sqlite3.Row
-        # WAL allows concurrent readers (polling `/cookbook-api/lock`) while a writer commits.
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA busy_timeout=5000")
-        con.execute("PRAGMA foreign_keys=ON")
-        # Lazily create tables and indexes once per store instance.
+        con = open_sqlite(
+            self.db_path,
+            timeout=5.0,
+            busy_timeout_ms=5000,
+            isolation_level=None,
+            foreign_keys=True,
+            store_name="cookbook_audit",
+        )
         if not self._initialized:
             self._init_schema(con)
             self._initialized = True
         return con
 
     def _init_schema(self, con: sqlite3.Connection) -> None:
-        """Create idempotent relational tables and indexes for metadata, locks, audit, and cycles.
-
-        Args:
-            con: Open SQLite connection to initialize.
-        """
-        # Unified relational schema:
-        # - `resource_meta`: tabs, pages, and per-section (`##`) create/modify/blame/revision state
-        # - `resource_locks`: self-expiring exclusive edit leases across concurrent users/workers
-        # - `audit_events`: tamper-evident SHA-256/SHA-384 hash-chained edit & cycle-run ledger
-        # - `cycle_runs`: idempotent SOP template -> Frappe/Kanban ticket execution records
         con.executescript(
             """
             CREATE TABLE IF NOT EXISTS resource_meta (
@@ -175,16 +137,6 @@ class DocumentAuditStore:
         _cookbook_rag.ensure_rag_schema(con)
 
     def _format_meta_row(self, row: sqlite3.Row, *, include_actor: bool) -> dict[str, object]:
-        """Serialize a ``resource_meta`` SQLite row into a JSON-ready dictionary.
-
-        Args:
-            row: SQLite row fetched from ``resource_meta``.
-            include_actor: Whether to expose ``created_by`` / ``updated_by`` staff emails.
-
-        Returns:
-            Normalized metadata dictionary for API responses.
-        """
-        # Mask staff actor emails when callers request actor-free metadata snapshots.
         return {
             "resource_type": str(row["resource_type"]),
             "resource_key": str(row["resource_key"]),
@@ -207,17 +159,7 @@ class DocumentAuditStore:
         include_actor: bool = True,
         source_file: Path | None = None,
     ) -> tuple[dict[str, object] | None, dict[str, dict[str, object]]]:
-        """Return `(page_meta, section_meta_by_key)` for `page_path`.
-
-        Args:
-            page_path: Relative Markdown page path (e.g., ``runbooks/sop-01-ipeds-fall-enrollment.md``).
-            include_actor: Whether to include staff ``created_by`` / ``updated_by`` blame fields.
-            source_file: Optional source Markdown path used for initial ``mtime`` fallback.
-
-        Returns:
-            Tuple of ``(page_meta_or_none, sections_by_local_key)``.
-        """
-        # Query page-level and per-section metadata rows atomically under the store lock.
+        """Return `(page_meta, section_meta_by_key)` for `page_path`."""
         with self._lock:
             con = self._connect()
             try:
@@ -276,19 +218,7 @@ class DocumentAuditStore:
         include_actor: bool = True,
         source_file: Path | None = None,
     ) -> dict[str, object]:
-        """Return active lock state, monotonic revision, and subtle page/section timestamps.
-
-        Args:
-            resource_key: Relative Markdown page path to inspect.
-            actor: Caller email or role identifier used for ``is_mine`` evaluation.
-            now_epoch: Optional epoch seconds override for deterministic expiration tests.
-            include_actor: Whether to expose active lock holder email (editors only).
-            source_file: Optional source Markdown file for baseline ``mtime`` fallback.
-
-        Returns:
-            Dictionary describing lock state, revision, page/section metadata, and recent cycle runs.
-        """
-        # Resolve comparison timestamp and normalize caller identity before opening SQLite.
+        """Return active lock state, monotonic revision, and subtle page/section timestamps."""
         ts = time.time() if now_epoch is None else now_epoch
         norm_actor = actor.strip().lower()
         with self._lock:
@@ -370,18 +300,7 @@ class DocumentAuditStore:
         ttl_s: float = 60.0,
         now_epoch: float | None = None,
     ) -> tuple[bool, dict[str, object]]:
-        """Acquire or renew an exclusive edit lock on `resource_key`.
-
-        Args:
-            resource_key: Relative Markdown page path to lock.
-            actor: Editor email or role claiming the exclusive lease.
-            ttl_s: Requested lease duration in seconds (enforced minimum 10s).
-            now_epoch: Optional epoch seconds override for deterministic tests.
-
-        Returns:
-            Tuple of ``(acquired_bool, lock_status_payload)``.
-        """
-        # Resolve current clock, normalized editor identity, and ISO acquisition timestamp.
+        """Acquire or renew an exclusive edit lock on `resource_key`."""
         ts = time.time() if now_epoch is None else now_epoch
         norm_actor = (actor or "editor").strip().lower()
         now_iso = _utc_now_iso()
@@ -456,17 +375,7 @@ class DocumentAuditStore:
         }
 
     def release_lock(self, resource_key: str, actor: str, *, force: bool = False) -> dict[str, object]:
-        """Release `resource_key` edit lock if owned by `actor` (or any holder when `force=True`).
-
-        Args:
-            resource_key: Relative Markdown page path to unlock.
-            actor: Caller email or role attempting to release the lease.
-            force: When ``True`` (Admin only), release regardless of lock owner.
-
-        Returns:
-            Dictionary reporting ``locked=False``, ``released`` boolean, and current ``revision``.
-        """
-        # Normalize caller identity and open an atomic write transaction to inspect and clear lock.
+        """Release `resource_key` edit lock if owned by `actor` (or any holder when `force=True`)."""
         norm_actor = (actor or "").strip().lower()
         released = False
         with self._lock:
@@ -526,27 +435,7 @@ class DocumentAuditStore:
         release_actor_lock: bool = False,
         now_utc: datetime | None = None,
     ) -> dict[str, object]:
-        """Persist a hash-chained audit event and update resource + per-section timestamps atomically.
-
-        Args:
-            resource_type: Resource kind (``"tab"``, ``"page"``, or ``"section"``).
-            resource_key: Unique slug or relative path identifying the resource.
-            action: Mutation verb (``"create"``, ``"edit"``, ``"reset"``, ``"delete"``, etc.).
-            actor_email: Staff email initiating the mutation.
-            actor_role: Verified caller RBAC role.
-            parent_key: Optional enclosing tab/page key.
-            office_id: Optional institutional office workspace slug.
-            title: Optional display title of the resource.
-            content: Optional Markdown body used for SHA-256 hashing and per-section diffing.
-            summary: Human-readable audit log summary.
-            release_actor_lock: When ``True``, atomically release the caller's edit lock on commit.
-            now_utc: Optional UTC datetime override for deterministic unit tests.
-
-        Returns:
-            Dictionary containing ``resource_type``, ``resource_key``, ``action``, ``revision``,
-            ``created_at_utc``, and chained ``event_sha256``.
-        """
-        # Normalize timestamp, actor identity, and content SHA-256 digest before starting SQLite transaction.
+        """Persist a hash-chained audit event and update resource + per-section timestamps atomically."""
         now_iso = _utc_now_iso(now_utc)
         norm_actor = (actor_email or actor_role or "editor").strip().lower()
         content_hash = _sha256_text(content) if content else ""
@@ -765,18 +654,6 @@ class DocumentAuditStore:
         now_iso: str,
         is_initial_page_create: bool,
     ) -> None:
-        """Diff H2 sections in ``content`` against stored hashes so only edited cards update.
-
-        Args:
-            con: Active SQLite connection inside an open write transaction.
-            page_path: Relative Markdown page path owning the sections.
-            office_id: Institutional office workspace slug.
-            content: Full Markdown page content.
-            actor_email: Normalized staff email performing the mutation.
-            now_iso: Second-precision ISO-8601 UTC timestamp.
-            is_initial_page_create: Whether this sync accompanies initial page creation.
-        """
-        # Compare each parsed H2 section's SHA-256 against stored metadata so only edited cards advance.
         existing_rows = con.execute(
             "SELECT * FROM resource_meta WHERE resource_type = 'section' AND parent_key = ?",
             (page_path,),
@@ -847,17 +724,7 @@ class DocumentAuditStore:
         office_id: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, object]]:
-        """List recent Cookbook audit events optionally filtered by `resource_key` or `office_id`.
-
-        Args:
-            resource_key: Optional exact resource key filter.
-            office_id: Optional institutional office desk filter.
-            limit: Maximum number of most-recent rows to return (clamped to ``1..500``).
-
-        Returns:
-            List of serialized ``audit_events`` row dictionaries ordered newest-first.
-        """
-        # Build parameterized WHERE clauses safely (zero raw string interpolation of user inputs).
+        """List recent Cookbook audit events optionally filtered by `resource_key` or `office_id`."""
         clauses: list[str] = []
         params: list[object] = []
         # Apply optional exact `resource_key` filter when provided.
@@ -885,12 +752,7 @@ class DocumentAuditStore:
         return [dict(r) for r in rows]
 
     def verify_chain(self) -> tuple[bool, int]:
-        """Verify tamper-evident SHA-256/SHA-384 chaining across all `audit_events`.
-
-        Returns:
-            Tuple of ``(chain_is_valid, verified_event_count)``.
-        """
-        # Load all ledger rows in insertion order under the store lock.
+        """Verify tamper-evident SHA-256/SHA-384 chaining across all `audit_events`."""
         with self._lock:
             con = self._connect()
             try:
@@ -932,16 +794,7 @@ class DocumentAuditStore:
         return True, count
 
     def get_cycle_run(self, page_path: str, cycle_label: str) -> dict[str, object] | None:
-        """Return an existing cycle run for `(page_path, cycle_label)` if present.
-
-        Args:
-            page_path: Relative Markdown path of the Cookbook SOP template.
-            cycle_label: Institutional planning cycle identifier (case-insensitive).
-
-        Returns:
-            Matching ``cycle_runs`` row dictionary, or ``None`` if not yet started.
-        """
-        # Case-insensitive cycle lookup prevents duplicate Kanban tickets for `IP-FY27` vs `ip-fy27`.
+        """Return an existing cycle run for `(page_path, cycle_label)` if present."""
         with self._lock:
             con = self._connect()
             try:
@@ -956,16 +809,7 @@ class DocumentAuditStore:
         return dict(row) if row is not None else None
 
     def list_cycle_runs(self, page_path: str | None = None, *, limit: int = 10) -> list[dict[str, object]]:
-        """List recent Cookbook SOP/Onboarding cycle runs optionally scoped to `page_path`.
-
-        Args:
-            page_path: Optional Cookbook page path filter; lists across all pages when ``None``.
-            limit: Maximum rows returned (clamped to ``1..100``).
-
-        Returns:
-            List of ``cycle_runs`` dictionaries ordered newest-first.
-        """
-        # Clamp requested limit before querying `cycle_runs` under the store lock.
+        """List recent Cookbook SOP/Onboarding cycle runs optionally scoped to `page_path`."""
         lim = max(1, min(limit, 100))
         with self._lock:
             con = self._connect()
@@ -1003,26 +847,7 @@ class DocumentAuditStore:
         office_id: str = "",
         now_utc: datetime | None = None,
     ) -> dict[str, object]:
-        """Record an audited per-cycle Kanban execution run pinned to the Cookbook template SHA-256.
-
-        Args:
-            page_path: Relative Markdown path of the Cookbook SOP template.
-            cycle_label: Institutional planning cycle identifier.
-            template_revision: Monotonic SQLite revision of the SOP template.
-            template_sha256: Exact SHA-256 digest of the SOP template Markdown.
-            checklist_count: Number of extracted checklist items instantiated.
-            frappe_ticket_id: Newly created Frappe Helpdesk ticket identifier.
-            frappe_ticket_url: Public Helpdesk URL for the cycle ticket.
-            actor_email: Staff email initiating the cycle run.
-            actor_role: Verified caller RBAC role.
-            office_id: Optional institutional office workspace slug.
-            now_utc: Optional UTC datetime override for deterministic unit tests.
-
-        Returns:
-            Dictionary summarizing the recorded cycle run and chained ``event_sha256``.
-        """
-        # Pin the exact SOP template revision & SHA-256 inside both `cycle_runs` and `audit_events`
-        # so accreditation auditors can verify which pre-approved checklist version backed a cycle.
+        """Record an audited per-cycle Kanban execution run pinned to the Cookbook template SHA-256."""
         now_iso = _utc_now_iso(now_utc)
         norm_actor = (actor_email or actor_role or "editor").strip().lower()
         clean_cycle = cycle_label.strip()

@@ -327,7 +327,7 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
     # 2. Superset SMTP config & Dagster shadow/SMTP alert wiring
     sup_src = (REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py").read_text(encoding="utf-8")
     assert "SMTP_MAIL_FROM" in sup_src and '"ALERT_REPORTS"' in sup_src
-    dag_src = (REPO_ROOT / "02-elt-and-orchestration/orchestration/definitions.py").read_text(encoding="utf-8")
+    dag_src = (REPO_ROOT / "02-elt-and-orchestration/orchestration/sensors.py").read_text(encoding="utf-8")
     assert "ALERT_MODE" in dag_src and "smtplib" in dag_src
 
     # 3. transition_standup dry-run + live env/checklist promotion + Mailpit purge
@@ -908,7 +908,7 @@ def test_friendly_tiptap_ticket_brief_and_zero_pipe_wall_regression() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "/sqllab*" in caddyfile
     for producer in (
-        "02-elt-and-orchestration/orchestration/definitions.py",
+        "02-elt-and-orchestration/orchestration/sensors.py",
         "04-bi-and-analytics/ai_assistant/web_app.py",
         "05-service-delivery-and-pm/ticketing/configure_email.py",
     ):

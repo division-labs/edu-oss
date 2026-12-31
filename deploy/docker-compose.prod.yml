@@ -17,6 +17,7 @@ x-service-urls: &service_urls
   EDUOSS_DOMAIN: ${EDUOSS_DOMAIN:-localhost}
   EDUOSS_PORTAL_MODE: ${EDUOSS_PORTAL_MODE:-path}
   EDUOSS_LINK_MODE: ${EDUOSS_LINK_MODE:-auto}
+  EDUOSS_ENABLE_PUBLIC_APIS: ${EDUOSS_ENABLE_PUBLIC_APIS:-cached}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
   SOURCE_ERP: ${SOURCE_ERP:-}
   INGESTION_TARGET: ${INGESTION_TARGET:-postgres_ods}
@@ -435,7 +436,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/superset.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -810,7 +811,7 @@ services:
         DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
         EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
         MINIO_CONSOLE_URL: ${MINIO_CONSOLE_URL:-https://localhost/minio}
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -839,7 +840,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/bootstrap.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-bootstrap:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-bootstrap:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: "no"
     logging: *default_logging
@@ -895,7 +896,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -943,7 +944,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -994,7 +995,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -1052,7 +1053,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -1409,6 +1410,7 @@ services:
       - tabularis_data:/backup/tabularis_data:ro
       - tabularis_analyst_data:/backup/tabularis_analyst_data:ro
       - vscodium_scratch:/backup/vscodium_scratch:ro
+      - vscodium_git_origin:/backup/vscodium_git_origin:ro
       - workspace_users:/backup/workspace_users:ro
       - workspace_offices:/backup/workspace_offices:ro
       - ../workspace:/backup/workspace_projects:ro
@@ -1423,7 +1425,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["admin"]
     restart: unless-stopped
@@ -1462,7 +1464,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["admin"]
     restart: unless-stopped
@@ -1535,7 +1537,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/mlflow.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-mlflow:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-mlflow:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ml"]
     restart: unless-stopped
@@ -1591,7 +1593,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/vscodium.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ide"]
     restart: unless-stopped
@@ -1624,6 +1626,7 @@ services:
       AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
       AWS_DEFAULT_REGION: us-east-1
+      EDUOSS_CAMPUS_GIT_REMOTE: ${EDUOSS_CAMPUS_GIT_REMOTE:-}
     command:
       - --host
       - 0.0.0.0
@@ -1645,14 +1648,23 @@ services:
     volumes:
       - ../workspace:/home/eduoss/workspace/projects:rw
       - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
-      - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:rw
-      - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:rw
+      - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:ro
+      - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:ro
       - ../06-federal-reporting-accreditation-plan:/home/eduoss/workspace/statutory_reporting:ro
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
       - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw
       - ../data/bi:/app/data/bi:ro
+      - ../scripts:/app/scripts:ro
+      - ../04-bi-and-analytics/ai_assistant:/app/04-bi-and-analytics/ai_assistant:ro
+      - ../02-elt-and-orchestration/ingestion:/app/02-elt-and-orchestration/ingestion:ro
+      - ../contracts:/app/contracts:ro
+      - ../03-data-governance/glossary:/app/03-data-governance/glossary:ro
+      - ../05-service-delivery-and-pm/ticketing/cookbook_builder:/app/05-service-delivery-and-pm/ticketing/cookbook_builder:ro
+      - ../modules/public-collector:/app/modules/public-collector:ro
+      - ../docs/cookbook:/app/docs/cookbook:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw
+      - vscodium_git_origin:/home/eduoss/git-origin:rw
       - vscodium_data:/home/eduoss/.vscodium-server
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/ide/ >/dev/null || exit 1"]
@@ -1667,7 +1679,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["multiuser"]
     restart: unless-stopped
@@ -1692,8 +1704,8 @@ services:
       WORKSPACE_BROKER_HOST: 0.0.0.0
       WORKSPACE_BROKER_PORT: "8090"
       WORKSPACE_BROKER_TABULARIS_PORT: "8091"
-      EDUOSS_VSCODIUM_IMAGE: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
-      EDUOSS_TABULARIS_IMAGE: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+      EDUOSS_VSCODIUM_IMAGE: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.6.0}
+      EDUOSS_TABULARIS_IMAGE: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.6.0}
       EDUOSS_INTERNAL_NETWORK: ${COMPOSE_PROJECT_NAME:-eduoss}_eduoss_data_internal
       EDUOSS_USERS_ROOT: /var/lib/eduoss/users
       EDUOSS_OFFICES_ROOT: /var/lib/eduoss/offices
@@ -1735,6 +1747,47 @@ services:
       - eduoss_data_internal
       - eduoss_socket_proxy
 
+  # Isolated L1_Public enrichment collector (zero access to eduoss_data_internal or student PII)
+  public-collector:
+    <<: *hardened_security
+    profiles: ["public-collector"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    restart: "no"
+    logging: *default_logging
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint: ["python", "-m", "public_collector.collector"]
+    environment:
+      PYTHONPATH: /app/modules/public-collector
+      EDUOSS_ENABLE_PUBLIC_APIS: ${EDUOSS_ENABLE_PUBLIC_APIS:-cached}
+      EDUOSS_PUBLIC_BENCHMARKS_DIR: /app/data/public_benchmarks
+      EDUOSS_CAMPUS_LAT: ${EDUOSS_CAMPUS_LAT:-39.9612}
+      EDUOSS_CAMPUS_LON: ${EDUOSS_CAMPUS_LON:--82.9988}
+      EDUOSS_PUBLIC_STATE_FIPS: ${EDUOSS_PUBLIC_STATE_FIPS:-39}
+      EDUOSS_HOME_UNITID: ${EDUOSS_HOME_UNITID:-}
+      EDUOSS_PEER_UNITIDS: ${EDUOSS_PEER_UNITIDS:-}
+      EDUOSS_ACS_YEAR: ${EDUOSS_ACS_YEAR:-2023}
+      EDUOSS_CCD_YEAR: ${EDUOSS_CCD_YEAR:-2022}
+      EDUOSS_RUCA_CSV: ${EDUOSS_RUCA_CSV:-}
+      EDUOSS_SVI_CSV: ${EDUOSS_SVI_CSV:-}
+      EDUOSS_CEEB_NCES_CSV: ${EDUOSS_CEEB_NCES_CSV:-}
+      EDUOSS_WICHE_CSV: ${EDUOSS_WICHE_CSV:-}
+      EDUOSS_GEOCODE_INPUT_CSV: ${EDUOSS_GEOCODE_INPUT_CSV:-}
+      CENSUS_API_KEY: ${CENSUS_API_KEY:-}
+      SCORECARD_API_KEY: ${SCORECARD_API_KEY:-}
+      BLS_API_KEY: ${BLS_API_KEY:-}
+    volumes:
+      - ../data/public_benchmarks:/app/data/public_benchmarks:rw
+    networks:
+      - eduoss_public_collector_egress
+
 volumes:
   sis_postgres_data:
   minio_data:
@@ -1765,6 +1818,7 @@ volumes:
   tabularis_analyst_data:
   vscodium_data:
   vscodium_scratch:
+  vscodium_git_origin:
   workspace_users:
   workspace_offices:
   backup_scratch:
@@ -1779,4 +1833,6 @@ networks:
     driver: bridge
     internal: true
   eduoss_egress:
+    driver: bridge
+  eduoss_public_collector_egress:
     driver: bridge

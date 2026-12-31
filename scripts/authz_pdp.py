@@ -39,8 +39,8 @@ _CONSOLE_LABELS: dict[str, str] = {
     "eduai": "EduAI",
     "superset": "Apache Superset",
     "helpdesk": "Frappe Helpdesk",
-    "kanban": "EduOSS Kanban",
-    "hub": "EduOSS Hub",
+    "kanban": "Frappe Kanban",
+    "hub": "Frappe Hub",
     "governance": "OpenMetadata",
     "cookbook": "EduOSS Cookbook",
     "dagster": "Dagster OSS",
@@ -59,6 +59,7 @@ _WORKFLOW_LABELS: dict[str, str] = {
     "restatement_dual_approve": "Dual-Control Restatement",
     "quarantine_resolve": "Quarantine Resolve",
     "ml_promote": "ML Promote",
+    "ai_algorithms_sandbox_author": "AI Algorithm Sandbox Author",
     "dbt_deploy": "dbt Deploy",
     "cookbook_publish": "Cookbook Publish",
 }

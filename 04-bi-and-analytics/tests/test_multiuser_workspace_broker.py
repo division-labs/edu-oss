@@ -254,6 +254,7 @@ def test_two_analysts_isolated_ide_tabularis_office_rbac_quotas_and_idle_reap(tm
     bob_mounts = {m["Target"]: m for m in bob_ide_spec["HostConfig"]["Mounts"]}
     assert alice_mounts["/app/data/bi"] == {"Type": "bind", "Source": "/host/project/data/bi", "Target": "/app/data/bi", "ReadOnly": True}
     assert alice_mounts["/home/eduoss/workspace/projects"]["VolumeOptions"]["Subpath"] == f"{alice_ide.uid}/ide/projects"
+    assert alice_mounts["/home/eduoss/workspace/exports"]["VolumeOptions"]["Subpath"] == f"{alice_ide.uid}/tabularis/exports"
     assert "/home/eduoss/workspace/offices/institutional-research" in alice_mounts
     assert "/home/eduoss/workspace/offices/engineering-dean" not in alice_mounts
     assert "/home/eduoss/workspace/offices/engineering-dean" in bob_mounts

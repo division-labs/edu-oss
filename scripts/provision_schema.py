@@ -541,6 +541,7 @@ class WorkflowGatesMatrix(BaseModel):
     restatement_dual_approve: bool = False
     quarantine_resolve: bool = False
     ml_promote: bool = False
+    ai_algorithms_sandbox_author: bool = False
     dbt_deploy: bool = False
     cookbook_publish: bool = False
     cookbook_offices: list[str] = Field(default_factory=list)
@@ -674,7 +675,8 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             workflows=WorkflowGatesMatrix(
                 statutory_trigger=True, statutory_download=True, statutory_approve=True,
                 restatement_dual_approve=True, quarantine_resolve=True, ml_promote=True,
-                dbt_deploy=True, cookbook_publish=True, cookbook_offices=["all"], helpdesk_queues=["all"],
+                ai_algorithms_sandbox_author=True, dbt_deploy=True, cookbook_publish=True,
+                cookbook_offices=["all"], helpdesk_queues=["all"],
             ),
             # Axis 4: Admin DBA studio, full engineering IDE, S3 admin, and unlimited EduAI quota.
             workspaces=WorkspaceProfileMatrix(

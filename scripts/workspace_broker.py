@@ -125,15 +125,7 @@ class BrokerConfig:
 
     @classmethod
     def from_env(cls) -> BrokerConfig:
-        """Build a validated `BrokerConfig` from container environment variables.
-
-        Returns:
-            Populated immutable ``BrokerConfig`` parsed from process environment variables.
-
-        Raises:
-            ValueError: If ``EDUOSS_OFFICES_JSON`` is not a JSON array or schema validation fails.
-        """
-        # Parse and Pydantic-validate per-office workspace definitions from JSON config.
+        """Build a validated `BrokerConfig` from container environment variables."""
         raw_offices = os.getenv("EDUOSS_OFFICES_JSON", "[]").strip() or "[]"
         parsed_offices = json.loads(raw_offices)
         if not isinstance(parsed_offices, list):
@@ -152,7 +144,7 @@ class BrokerConfig:
         )
         # Resolve default VSCodium and Tabularis image coordinates from registry + release tag.
         registry = os.getenv("EDUOSS_IMAGE_REGISTRY", "ghcr.io/division-labs").strip().rstrip("/")
-        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.6.0-rc.2").strip() or "0.6.0-rc.2"
+        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.6.0").strip() or "0.6.0"
         default_vsc_img = f"{registry}/eduoss-vscodium:{tag}"
         default_tab_img = f"{registry}/eduoss-tabularis:{tag}"
 
@@ -271,18 +263,7 @@ class BrokerConfig:
 
 
 def derive_user_slug(email: str) -> str:
-    """Derive a collision-resistant, DNS/path-safe identifier from a verified OIDC email.
-
-    Args:
-        email: Verified caller email address from ``X-Auth-Request-Email``.
-
-    Returns:
-        Lowercase ASCII slug ``<sanitized-local>-<sha256-10>`` safe for Docker names and paths.
-
-    Raises:
-        ValueError: If ``email`` is empty or lacks an ``@`` separator.
-    """
-    # Normalize case/whitespace and reject malformed identity headers before deriving paths.
+    """Derive a collision-resistant, DNS/path-safe identifier from a verified OIDC email."""
     normalized = email.strip().lower()
     if not normalized or "@" not in normalized:
         raise ValueError(f"Invalid verified user email: {email!r}")
@@ -294,15 +275,7 @@ def derive_user_slug(email: str) -> str:
 
 
 def parse_groups_header(raw_groups: str) -> tuple[str, ...]:
-    """Parse comma- or space-delimited OIDC group assertions into normalized lowercase tokens.
-
-    Args:
-        raw_groups: Raw ``X-Auth-Request-Groups`` header value from oauth2-proxy/Caddy.
-
-    Returns:
-        Order-preserving tuple of unique, non-empty lowercase group names.
-    """
-    # Split on whitespace or commas and deduplicate while preserving caller group order.
+    """Parse comma- or space-delimited OIDC group assertions into normalized lowercase tokens."""
     out: list[str] = []
     for token in re.split(r"[\s,]+", raw_groups.strip()):
         cleaned = token.strip().lower()
@@ -317,17 +290,7 @@ def authorize_offices(
     offices: tuple[OfficeWorkspaceSpec, ...],
     admin_groups: frozenset[str] = _DEFAULT_ADMIN_GROUPS,
 ) -> tuple[OfficeWorkspaceSpec, ...]:
-    """Return the subset of configured office workspaces authorized for the caller's OIDC groups.
-
-    Args:
-        groups: Normalized OIDC group names asserted for the caller.
-        offices: Configured ``OfficeWorkspaceSpec`` definitions across the deployment.
-        admin_groups: Group names granted automatic access to every configured office.
-
-    Returns:
-        Tuple of ``OfficeWorkspaceSpec`` entries the caller is permitted to mount.
-    """
-    # Platform admins receive access to all configured office directories without explicit listing.
+    """Return the subset of configured office workspaces authorized for the caller's OIDC groups."""
     caller_set = {g.lower() for g in groups}
     if caller_set & admin_groups:
         return offices
@@ -346,17 +309,7 @@ def is_user_authorized_for_ide(
     groups: tuple[str, ...],
     cfg: BrokerConfig,
 ) -> tuple[bool, tuple[OfficeWorkspaceSpec, ...]]:
-    """Check whether the verified caller is permitted to launch a personal IDE container.
-
-    Args:
-        email: Verified caller email address.
-        groups: Normalized OIDC group tokens asserted for the caller.
-        cfg: Active ``BrokerConfig`` containing offices, admin groups, and IDE allowlist.
-
-    Returns:
-        Tuple ``(is_allowed, authorized_offices)``.
-    """
-    # Require a valid email identity before evaluating office or IDE group entitlements.
+    """Check whether the verified caller is permitted to launch a personal IDE container."""
     if not email.strip() or "@" not in email:
         return False, ()
     # Allow launch if the caller belongs to any authorized office or explicit IDE group.
@@ -374,14 +327,7 @@ def validate_allowed_image(image: str, allowed_image: str, expected_marker: str 
 
 
 def _safe_chown(path: Path, uid: int, gid: int) -> None:
-    """Apply target UID/GID ownership when running with CAP_CHOWN; skip silently in unprivileged tests.
-
-    Args:
-        path: Filesystem directory whose ownership should be updated.
-        uid: Target numeric POSIX user ID.
-        gid: Target numeric POSIX group ID.
-    """
-    # Tolerate PermissionError when unit tests execute as a non-root developer user.
+    """Apply target UID/GID ownership when running with CAP_CHOWN; skip silently in unprivileged tests."""
     try:
         os.chown(path, uid, gid)
     except PermissionError:
@@ -389,15 +335,7 @@ def _safe_chown(path: Path, uid: int, gid: int) -> None:
 
 
 def compute_dir_usage_bytes(root: Path) -> int:
-    """Recursively sum regular-file byte sizes under `root` for storage quota checks.
-
-    Args:
-        root: Directory path whose regular files are summed.
-
-    Returns:
-        Total regular-file size in bytes (``0`` if ``root`` does not exist).
-    """
-    # Return zero cleanly for brand-new users whose home directory has not been created yet.
+    """Recursively sum regular-file byte sizes under `root` for storage quota checks."""
     if not root.exists():
         return 0
     total = 0
@@ -418,21 +356,7 @@ def ensure_user_and_office_dirs(
     users_root: Path,
     offices_root: Path,
 ) -> tuple[Path, list[Path]]:
-    """Create `0700` per-user IDE/Tabularis homes and `02770` authorized shared office directories.
-
-    Args:
-        uid: Collision-resistant user slug derived from the caller's verified email.
-        authorized_offices: Office workspace specifications the caller is permitted to access.
-        users_root: Base directory holding isolated per-user home subdirectories.
-        offices_root: Base directory holding shared office workspace directories.
-
-    Returns:
-        Tuple ``(user_dir, authorized_office_paths)``.
-
-    Raises:
-        ValueError: If ``uid`` or an ``office_id`` attempts path traversal outside its root.
-    """
-    # Canonicalize base roots first so `is_relative_to` enforces strict containment.
+    """Create `0700` per-user IDE/Tabularis homes and `02770` authorized shared office directories."""
     users_base = users_root.resolve()
     offices_base = offices_root.resolve()
     users_base.mkdir(parents=True, exist_ok=True)
@@ -496,18 +420,7 @@ def _make_mount_entry(
     *,
     read_only: bool,
 ) -> dict[str, Any]:
-    """Build a Docker Engine `HostConfig.Mounts` entry supporting named-volume `Subpath` or bind paths.
-
-    Args:
-        source_spec: Resolved ``MountSource`` indicating named volume vs host bind backing.
-        subpath: Optional relative subdirectory within the volume or bind root.
-        target: Absolute mount target path inside the spawned container.
-        read_only: Mount the target read-only when ``True``.
-
-    Returns:
-        Docker Engine API ``HostConfig.Mounts`` dictionary.
-    """
-    # Use Docker Engine VolumeOptions.Subpath for named volumes so each user sees only their own subtree.
+    """Build a Docker Engine `HostConfig.Mounts` entry supporting named-volume `Subpath` or bind paths."""
     if source_spec.mount_type == "volume":
         entry: dict[str, Any] = {
             "Type": "volume",
@@ -537,16 +450,7 @@ def _resolve_office_minio_creds(
     authorized_offices: tuple[OfficeWorkspaceSpec, ...],
     cfg: BrokerConfig,
 ) -> tuple[str, str]:
-    """Return scoped MinIO credentials for the caller's first authorized office with provisioned keys.
-
-    Args:
-        authorized_offices: Office workspaces authorized for the caller.
-        cfg: Active ``BrokerConfig`` holding provisioned per-office MinIO credentials.
-
-    Returns:
-        Tuple ``(access_key, secret_key)``, or ``("", "")`` if no matching office has keys.
-    """
-    # Index provisioned office credentials once and match in caller authorization order.
+    """Return scoped MinIO credentials for the caller's first authorized office with provisioned keys."""
     creds_map = {oid: (ak, sk) for oid, ak, sk in cfg.office_minio_creds}
     for spec in authorized_offices:
         if spec.office_id in creds_map:
@@ -565,24 +469,7 @@ def build_user_container_spec(
     is_admin: bool = False,
     image_override: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Construct a CIS/NIST-hardened Docker Engine API payload for per-user VSCodium or Tabularis.
-
-    Args:
-        email: Verified caller email address for audit labels and workspace environment metadata.
-        uid: Collision-resistant user slug used for container naming and volume subpaths.
-        authorized_offices: Office workspaces mounted into the container.
-        cfg: Active ``BrokerConfig`` supplying images, mounts, quotas, and service endpoints.
-        kind: Workspace runtime type (``"ide"`` for VSCodium or ``"tabularis"`` for DBA console).
-        is_admin: Whether the caller belongs to an admin OIDC group.
-        image_override: Optional candidate image validated strictly against the configured allowlist.
-
-    Returns:
-        Tuple ``(container_name, docker_create_payload)``.
-
-    Raises:
-        ValueError: If ``image_override`` violates the approved workspace image allowlist.
-    """
-    # Derive comma-delimited office metadata and cgroup memory/CPU limits shared by both kinds.
+    """Construct a CIS/NIST-hardened Docker Engine API payload for per-user VSCodium or Tabularis."""
     office_ids = ",".join(spec.office_id for spec in authorized_offices)
     minio_prefixes = ",".join(spec.minio_prefix for spec in authorized_offices)
     pg_roles = ",".join(dict.fromkeys(spec.pgbouncer_role for spec in authorized_offices if spec.pgbouncer_role))
@@ -694,7 +581,7 @@ def build_user_container_spec(
     mounts = [
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/projects", "/home/eduoss/workspace/projects", read_only=False),
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/scratch", "/home/eduoss/workspace/scratch", read_only=False),
-        # Persist VSCodium server state across idle container reaps and expose BI DuckDB read-only.
+        _make_mount_entry(cfg.users_mount, f"{uid}/tabularis/exports", "/home/eduoss/workspace/exports", read_only=False),
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/.vscodium-server", "/home/eduoss/.vscodium-server", read_only=False),
         _make_mount_entry(cfg.bi_data_mount, None, "/app/data/bi", read_only=True),
     ]
@@ -750,6 +637,7 @@ def build_user_container_spec(
         "EDUOSS_PRIVATE_STORAGE_GB": str(cfg.quotas.private_storage_gb),
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_DEFAULT_REGION": "us-east-1",
+        "EDUOSS_CAMPUS_GIT_REMOTE": os.getenv("EDUOSS_CAMPUS_GIT_REMOTE", "").strip(),
     }
     # Inject office-scoped MinIO credentials only when provisioned for an authorized office.
     if ak and sk:
@@ -838,16 +726,6 @@ class DockerSocketProxyClient:
     """Least-privilege Docker Engine HTTP client targeting `eduoss_socket_proxy` (`tcp://docker-socket-proxy:2375`)."""
 
     def __init__(self, docker_host: str, timeout: float = 15.0) -> None:
-        """Initialize the HTTP client while forbidding raw Unix Docker socket URIs.
-
-        Args:
-            docker_host: ``tcp://`` or ``http(s)://`` URI pointing at ``docker-socket-proxy``.
-            timeout: Default per-request HTTP timeout in seconds.
-
-        Raises:
-            ValueError: If ``docker_host`` targets ``/var/run/docker.sock`` or an unsupported scheme.
-        """
-        # Refuse direct Unix socket URIs to enforce least-privilege socket-proxy mediation.
         raw = docker_host.strip()
         if raw.startswith("unix://") or raw.startswith("/var/run/docker.sock"):
             raise ValueError("Direct /var/run/docker.sock access is forbidden; route via tcp://docker-socket-proxy:2375.")
@@ -862,15 +740,7 @@ class DockerSocketProxyClient:
         self._session = requests.Session()
 
     def inspect_container(self, name: str) -> dict[str, Any] | None:
-        """Inspect a container by name; return `None` when not found (404).
-
-        Args:
-            name: Docker container name or ID to inspect.
-
-        Returns:
-            Parsed Docker Engine container JSON dictionary, or ``None`` on HTTP 404.
-        """
-        # URL-encode container name and treat 404 as absent rather than an error.
+        """Inspect a container by name; return `None` when not found (404)."""
         resp = self._session.get(f"{self.base_url}/containers/{quote(name, safe='')}/json", timeout=self.timeout)
         if resp.status_code == 404:
             return None
@@ -880,19 +750,7 @@ class DockerSocketProxyClient:
         return data if isinstance(data, dict) else None
 
     def create_container(self, name: str, spec: dict[str, Any]) -> str:
-        """Create a hardened workspace container via the socket proxy and return its container ID.
-
-        Args:
-            name: Deterministic container name (e.g. ``eduoss-vscodium-<uid>``).
-            spec: Docker Engine ``/containers/create`` JSON payload.
-
-        Returns:
-            Created Docker container ID string.
-
-        Raises:
-            RuntimeError: If Docker Engine rejects container creation.
-        """
-        # Post the full hardened HostConfig/NetworkingConfig payload to Docker Engine.
+        """Create a hardened workspace container via the socket proxy and return its container ID."""
         resp = self._session.post(
             f"{self.base_url}/containers/create",
             params={"name": name},
@@ -906,15 +764,7 @@ class DockerSocketProxyClient:
         return str(resp.json()["Id"])
 
     def start_container(self, name: str) -> None:
-        """Start an existing container (`304 Not Modified` treated as already running).
-
-        Args:
-            name: Docker container name or ID to start.
-
-        Raises:
-            RuntimeError: If Docker Engine returns a non-2xx/304 status.
-        """
-        # Treat HTTP 304 idempotently because concurrent requests may race on startup.
+        """Start an existing container (`304 Not Modified` treated as already running)."""
         resp = self._session.post(f"{self.base_url}/containers/{quote(name, safe='')}/start", timeout=self.timeout)
         if resp.status_code == 304:
             return
@@ -923,13 +773,7 @@ class DockerSocketProxyClient:
             raise RuntimeError(f"Docker start_container({name}) failed ({resp.status_code}): {resp.text.strip()}")
 
     def stop_container(self, name: str, timeout_s: int = 10) -> None:
-        """Gracefully stop a running workspace container (`304`/`404` ignored).
-
-        Args:
-            name: Docker container name or ID to stop.
-            timeout_s: Grace period in seconds before Docker sends SIGKILL.
-        """
-        # Extend HTTP read timeout past Docker's graceful stop window to avoid premature disconnect.
+        """Gracefully stop a running workspace container (`304`/`404` ignored)."""
         resp = self._session.post(
             f"{self.base_url}/containers/{quote(name, safe='')}/stop",
             params={"t": timeout_s},
@@ -941,13 +785,7 @@ class DockerSocketProxyClient:
         resp.raise_for_status()
 
     def remove_container(self, name: str, force: bool = True) -> None:
-        """Remove a stopped workspace container (`404` ignored).
-
-        Args:
-            name: Docker container name or ID to delete.
-            force: Force removal even if still stopping when ``True``.
-        """
-        # Issue DELETE via the socket proxy and treat HTTP 404 as idempotently removed.
+        """Remove a stopped workspace container (`404` ignored)."""
         resp = self._session.delete(
             f"{self.base_url}/containers/{quote(name, safe='')}",
             params={"force": "true" if force else "false"},
@@ -959,15 +797,7 @@ class DockerSocketProxyClient:
         resp.raise_for_status()
 
     def get_container_network_bytes(self, name: str) -> int | None:
-        """Return total rx+tx network bytes for a running container, or `None` if unavailable.
-
-        Args:
-            name: Docker container name or ID whose stats should be sampled.
-
-        Returns:
-            Cumulative ``rx_bytes + tx_bytes`` across all attached interfaces, or ``None``.
-        """
-        # Fetch a single non-streaming stats snapshot so idle reaping detects active WebSockets.
+        """Return total rx+tx network bytes for a running container, or `None` if unavailable."""
         try:
             resp = self._session.get(
                 f"{self.base_url}/containers/{quote(name, safe='')}/stats",
@@ -988,16 +818,7 @@ class DockerSocketProxyClient:
 
 
 def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient) -> BrokerConfig:
-    """Introspect this broker container's live Docker Mounts and internal network from Docker Engine.
-
-    Args:
-        cfg: Initial ``BrokerConfig`` parsed from environment variables.
-        docker: Socket-proxy client used to inspect the broker's own container metadata.
-
-    Returns:
-        Updated ``BrokerConfig`` reflecting live Compose volume/bind mounts, network name, and tag.
-    """
-    # Inspect the broker's own container by hostname; leave config unchanged outside Docker.
+    """Introspect this broker container's live Docker Mounts and internal network from Docker Engine."""
     self_info = docker.inspect_container(socket.gethostname())
     if not self_info:
         return cfg
@@ -1010,16 +831,6 @@ def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient)
     }
 
     def _from_dest(dest: Path, fallback: MountSource) -> MountSource:
-        """Resolve a live ``MountSource`` by container destination path, falling back if absent.
-
-        Args:
-            dest: Container-side mount destination path inside the broker container.
-            fallback: Default ``MountSource`` used when no matching mount exists.
-
-        Returns:
-            Resolved ``MountSource`` for spawning sibling user containers with matching backing.
-        """
-        # Look up mount metadata by exact container destination string.
         rec = mounts_by_dest.get(str(dest))
         if not rec:
             return fallback
@@ -1047,8 +858,7 @@ def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient)
     # Only infer the sibling tag when `EDUOSS_IMAGE_TAG` was not explicitly overridden.
     if ":" in self_image and not os.getenv("EDUOSS_IMAGE_TAG", "").strip():
         _, running_tag = self_image.rsplit(":", 1)
-        # Keep sibling VSCodium and Tabularis image tags synchronized with the running broker.
-        legacy_tags = (":0.4.0", ":0.5.0", ":0.5.0-rc.4", ":0.6.0-rc.1", ":0.6.0-rc.2")
+        legacy_tags = (":0.4.0", ":0.5.0", ":0.5.0-rc.4", ":0.6.0-rc.1", ":0.6.0-rc.2", ":0.6.0")
         if ":" in vsc_img and vsc_img.endswith(legacy_tags) and running_tag:
             vsc_img = vsc_img.rsplit(":", 1)[0] + f":{running_tag}"
         # Align Tabularis image tag to the same running broker tag when still on a release default.
@@ -1133,15 +943,6 @@ class WorkspaceManager:
         readiness_probe: Any = None,
         tabularis_provisioner: Any = None,
     ) -> None:
-        """Initialize the thread-safe workspace lifecycle coordinator.
-
-        Args:
-            cfg: Validated ``BrokerConfig`` governing images, mounts, and quotas.
-            docker_client: Optional socket-proxy client override for unit tests.
-            readiness_probe: Optional HTTP readiness probe callback override.
-            tabularis_provisioner: Optional Tabularis connection sync callback override.
-        """
-        # Bind runtime dependencies and default probes when not injected by tests.
         self.cfg = cfg
         self.docker = docker_client or DockerSocketProxyClient(cfg.docker_host)
         self._readiness_probe = readiness_probe or self._default_readiness_probe
@@ -1152,15 +953,6 @@ class WorkspaceManager:
         self._user_locks: dict[str, threading.Lock] = {}
 
     def _get_lock(self, key: str) -> threading.Lock:
-        """Return or lazily allocate a per-session lock for ``<kind>:<uid>``.
-
-        Args:
-            key: Composite session key ``<kind>:<uid>``.
-
-        Returns:
-            ``threading.Lock`` dedicated to serializing lifecycle operations for ``key``.
-        """
-        # Guard lock-table creation under the global manager mutex to prevent double allocation.
         with self._lock:
             lock = self._user_locks.get(key)
             if lock is None:
@@ -1170,18 +962,6 @@ class WorkspaceManager:
             return lock
 
     def _default_readiness_probe(self, host: str, port: int, timeout_s: float, kind: WorkspaceKind = "ide") -> bool:
-        """Poll a newly started workspace container until its HTTP listener responds.
-
-        Args:
-            host: Internal Docker DNS alias of the workspace container.
-            port: Internal HTTP listening port inside the container.
-            timeout_s: Maximum wall-clock seconds to wait before failing readiness.
-            kind: Workspace kind (``"ide"`` or ``"tabularis"``) selecting probe path and headers.
-
-        Returns:
-            ``True`` once the container responds with an expected status code, else ``False``.
-        """
-        # Select kind-specific health endpoint and acceptable status codes.
         deadline = time.monotonic() + timeout_s
         if kind == "tabularis":
             pub_host = urlparse(self.cfg.tabularis_public_url).netloc or "localhost"
@@ -1214,18 +994,6 @@ class WorkspaceManager:
         is_admin: bool,
         authorized_offices: tuple[OfficeWorkspaceSpec, ...],
     ) -> None:
-        """Provision role- and office-scoped database connections inside a user's Tabularis container.
-
-        Args:
-            container_name: Internal DNS alias of the user's Tabularis container.
-            email: Verified caller email used for proxy-auth header injection.
-            is_admin: Whether the caller has admin privileges (enabling OLTP write + BI export).
-            authorized_offices: Office workspace specifications determining PgBouncer role labels.
-
-        Raises:
-            RuntimeError: If the managed-only Tabularis provisioning API returns an HTTP error.
-        """
-        # Skip provisioning when proxy-auth shared secret is unconfigured (e.g. minimal local tests).
         if not self.cfg.tabularis_proxy_secret:
             return
         # Admin workspaces receive full OLTP write and BI Parquet export connection specs.
@@ -1330,23 +1098,7 @@ class WorkspaceManager:
         kind: WorkspaceKind = "ide",
         now_mono: float | None = None,
     ) -> WorkspaceSession:
-        """Authorize caller, check quotas, provision dirs, lazily spawn container, and return session.
-
-        Args:
-            email: Verified caller email from ``X-Auth-Request-Email``.
-            groups: Normalized OIDC group tokens from ``X-Auth-Request-Groups``.
-            kind: Workspace runtime type (``"ide"`` or ``"tabularis"``).
-            now_mono: Optional monotonic timestamp override for deterministic tests.
-
-        Returns:
-            Active ``WorkspaceSession`` ready to receive proxied HTTP/WebSocket traffic.
-
-        Raises:
-            PermissionError: If the caller lacks admin, IR analyst, or office group authorization.
-            OverflowError: If the user's private directory exceeds ``quotas.private_storage_gb``.
-            RuntimeError: If container startup or readiness probing fails.
-        """
-        # Enforce RBAC authorization before touching disk or Docker Engine.
+        """Authorize caller, check quotas, provision dirs, lazily spawn container, and return session."""
         allowed, offices = is_user_authorized_for_ide(email, groups, self.cfg)
         if not allowed:
             raise PermissionError("Forbidden: Admin, IR Analyst, or authorized Office group required.")
@@ -1460,13 +1212,7 @@ class WorkspaceManager:
             return session
 
     def touch_workspace(self, sess_key: str, now_mono: float | None = None) -> None:
-        """Update last-activity timestamp for an active workspace (`<kind>:<uid>`).
-
-        Args:
-            sess_key: Composite session key ``<kind>:<uid>``.
-            now_mono: Optional monotonic timestamp override for deterministic tests.
-        """
-        # Refresh last-active timestamp under lock so active proxy traffic postpones reaping.
+        """Update last-activity timestamp for an active workspace (`<kind>:<uid>`)."""
         now = time.monotonic() if now_mono is None else now_mono
         with self._lock:
             sess = self._sessions.get(sess_key)
@@ -1480,15 +1226,7 @@ class WorkspaceManager:
             return len(self._sessions)
 
     def reap_idle_workspaces(self, now_mono: float | None = None) -> list[str]:
-        """Stop and remove workspaces idle past `quotas.idle_timeout_minutes` while preserving disk state.
-
-        Args:
-            now_mono: Optional monotonic timestamp override for deterministic tests.
-
-        Returns:
-            List of reaped Docker container names.
-        """
-        # Snapshot current sessions under lock so slow Docker stats calls never block requests.
+        """Stop and remove workspaces idle past `quotas.idle_timeout_minutes` while preserving disk state."""
         now = time.monotonic() if now_mono is None else now_mono
         idle_limit_s = float(self.cfg.quotas.idle_timeout_minutes) * 60.0
         with self._lock:
@@ -1549,13 +1287,7 @@ class WorkspaceManager:
 
 
 def _tunnel_bidirectional_sockets(client_sock: socket.socket, upstream_sock: socket.socket) -> None:
-    """Bidirectionally proxy raw TCP bytes for upgraded WebSocket connections until either peer closes.
-
-    Args:
-        client_sock: Downstream client TCP socket accepted by the broker HTTP server.
-        upstream_sock: Upstream workspace container TCP socket connected over Docker DNS.
-    """
-    # Register both sockets with DefaultSelector to multiplex full-duplex WebSocket frames.
+    """Bidirectionally proxy raw TCP bytes for upgraded WebSocket connections until either peer closes."""
     sel = selectors.DefaultSelector()
     sel.register(client_sock, selectors.EVENT_READ, upstream_sock)
     sel.register(upstream_sock, selectors.EVENT_READ, client_sock)
@@ -1594,17 +1326,9 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
     workspace_kind: WorkspaceKind = "ide"
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002 — stdlib BaseHTTPRequestHandler signature
-        """Route stdlib HTTP request access logs through the structured broker debug logger."""
         LOGGER.debug(format, *args)
 
     def _send_json(self, payload: dict[str, object], status: int = HTTPStatus.OK) -> None:
-        """Serialize ``payload`` as UTF-8 JSON with ``Cache-Control: no-store``.
-
-        Args:
-            payload: JSON-serializable response body dictionary.
-            status: HTTP status code (defaults to ``200 OK``).
-        """
-        # Encode JSON payload and emit explicit Content-Length for HTTP/1.1 keep-alive safety.
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -1615,12 +1339,6 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _authenticate(self) -> tuple[str, tuple[str, ...]] | None:
-        """Extract and validate verified OIDC identity headers injected by Caddy/oauth2-proxy.
-
-        Returns:
-            Tuple ``(normalized_email, normalized_groups)``, or ``None`` after sending 401.
-        """
-        # Require a syntactically valid email asserted by the upstream OIDC auth proxy.
         email = self.headers.get("X-Auth-Request-Email", "").strip().lower()
         if not email or "@" not in email:
             self._send_json({"error": "Missing verified X-Auth-Request-Email identity header."}, HTTPStatus.UNAUTHORIZED)
@@ -1633,12 +1351,6 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
         return self.headers.get("Upgrade", "").strip().lower() == "websocket"
 
     def _proxy_websocket(self, session: WorkspaceSession) -> None:
-        """Forward a sanitized HTTP/1.1 WebSocket upgrade handshake and tunnel raw frames.
-
-        Args:
-            session: Active ``WorkspaceSession`` identifying the upstream container host/port.
-        """
-        # Validate request method/target against CRLF injection before opening upstream TCP socket.
         method, path = sanitize_request_target(self.command, self.path)
         upstream = socket.create_connection((session.upstream_host, session.upstream_port), timeout=10.0)
         try:
@@ -1668,12 +1380,6 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             self.manager.touch_workspace(session.key)
 
     def _proxy_http(self, session: WorkspaceSession) -> None:
-        """Reverse-proxy a standard HTTP request to the user's workspace container.
-
-        Args:
-            session: Active ``WorkspaceSession`` identifying the upstream container host/port.
-        """
-        # Reject malformed request targets or control characters before proxying upstream.
         try:
             method, path = sanitize_request_target(self.command, self.path)
         except ValueError as exc:
@@ -1747,8 +1453,6 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             self.manager.touch_workspace(session.key)
 
     def _dispatch(self) -> None:
-        """Route health probes, broker control APIs, and authenticated workspace proxy requests."""
-        # Serve unauthenticated `/healthz` for Docker healthchecks without touching user containers.
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/healthz":
             # Report broker kind and currently tracked workspace count in JSON health payload.
@@ -1887,21 +1591,9 @@ def create_broker_server(
     manager: WorkspaceManager,
     workspace_kind: WorkspaceKind = "ide",
 ) -> ThreadingHTTPServer:
-    """Create a configured threaded HTTP/WebSocket broker server bound to `(host, port)`.
-
-    Args:
-        host: Local interface address to bind (e.g. ``127.0.0.1`` or ``0.0.0.0``).
-        port: TCP listening port (``8090`` for IDE or ``8091`` for Tabularis).
-        manager: Shared ``WorkspaceManager`` coordinating container lifecycles.
-        workspace_kind: Default workspace runtime served by this listener.
-
-    Returns:
-        Configured ``ThreadingHTTPServer`` instance ready for ``serve_forever()``.
-    """
+    """Create a configured threaded HTTP/WebSocket broker server bound to `(host, port)`."""
 
     class _BoundHandler(WorkspaceBrokerHandler):
-        """Request handler subclass bound to a specific ``WorkspaceManager`` and workspace kind."""
-
         pass
 
     # Attach shared manager and listener kind to the dynamically created handler subclass.
@@ -1911,12 +1603,7 @@ def create_broker_server(
 
 
 def main() -> int:
-    """Run dual IDE (:8090) + Tabularis (:8091) Workspace Broker listeners and idle reaper.
-
-    Returns:
-        Process exit code ``0`` after clean signal-driven shutdown.
-    """
-    # Load config from env, introspect live Docker mounts/network, and initialize workspace manager.
+    """Run dual IDE (:8090) + Tabularis (:8091) Workspace Broker listeners and idle reaper."""
     raw_cfg = BrokerConfig.from_env()
     docker = DockerSocketProxyClient(raw_cfg.docker_host)
     cfg = resolve_runtime_topology(raw_cfg, docker)
@@ -1934,8 +1621,6 @@ def main() -> int:
     stop_event = threading.Event()
 
     def _reaper_loop() -> None:
-        """Periodically reap idle user workspace containers until ``stop_event`` is signaled."""
-        # Wake every `reap_interval_s` seconds and swallow transient Docker proxy faults.
         while not stop_event.wait(timeout=cfg.reap_interval_s):
             try:
                 manager.reap_idle_workspaces()

@@ -49,20 +49,7 @@ def resolve_prompt_retention_mode(
     default_env: str = "demo",
     default_security_profile: str = "demo",
 ) -> PromptRetentionMode:
-    """Resolve ``EDUOSS_AI_PROMPT_RETENTION``, failing closed to ``redact_blocked`` in standup/production.
-
-    Args:
-        env: Optional environment mapping; defaults to ``os.environ``.
-        default_env: Fallback ``EDUOSS_ENV`` mode when unset in ``env``.
-        default_security_profile: Fallback ``EDUOSS_SECURITY_PROFILE`` when unset in ``env``.
-
-    Returns:
-        Validated ``PromptRetentionMode`` literal (``"redact_blocked"``, ``"hash_only"``, or ``"full"``).
-
-    Raises:
-        ValueError: If ``EDUOSS_AI_PROMPT_RETENTION`` is not a recognized mode.
-    """
-    # Normalize configured retention mode and default to `redact_blocked` when unset.
+    """Resolve `EDUOSS_AI_PROMPT_RETENTION`, failing closed to `redact_blocked` in standup/production."""
     src = os.environ if env is None else env
     raw_mode = (src.get("EDUOSS_AI_PROMPT_RETENTION") or "redact_blocked").strip().lower() or "redact_blocked"
     if raw_mode not in VALID_PROMPT_RETENTION_MODES:
@@ -75,22 +62,21 @@ def resolve_prompt_retention_mode(
     sec_profile = (
         src.get("EDUOSS_SECURITY_PROFILE") or ("standup" if active_env == "production" else default_security_profile)
     ).strip().lower()
-    # Clamp `full` to `redact_blocked` in production or standup so verbatim blocked prompts never persist.
-    if raw_mode == "full" and (active_env == "production" or sec_profile == "standup"):
+    if raw_mode == "hash_only":
+        return "hash_only"
+    if raw_mode == "redact_blocked":
         return "redact_blocked"
-    return raw_mode  # type: ignore[return-value]
+    if raw_mode == "full":
+        if active_env == "production" or sec_profile == "standup":
+            return "redact_blocked"
+        return "full"
+    raise ValueError(
+        f"Invalid EDUOSS_AI_PROMPT_RETENTION={raw_mode!r}; expected one of {sorted(VALID_PROMPT_RETENTION_MODES)}."
+    )
 
 
 def contains_pii_indicator(text: str) -> bool:
-    """Return ``True`` when ``text`` contains email, SSN, phone, or sensitive PII field markers.
-
-    Args:
-        text: Raw EduAI prompt text to scan.
-
-    Returns:
-        ``True`` if any lightweight PII regex matches, else ``False``.
-    """
-    # Short-circuit empty strings cleanly before scanning compiled PII regexes.
+    """Return True when `text` contains email, SSN, phone, or sensitive PII field markers."""
     if not text:
         return False
     # Check email, SSN/9-digit ID, phone number, and sensitive PII keyword patterns.
@@ -104,15 +90,7 @@ def contains_pii_indicator(text: str) -> bool:
 
 
 def strip_numbers_and_pii(text: str) -> str:
-    """Lightweight defense-in-depth scrubber removing emails, digits, and number words when PII is present.
-
-    Args:
-        text: Allowed prompt string flagged by ``contains_pii_indicator``.
-
-    Returns:
-        Sanitized text with emails replaced by ``[REDACTED_EMAIL]`` and numbers/number-words by ``[NUM]``.
-    """
-    # Return empty strings unchanged; otherwise scrub emails, numeric tokens, and number words.
+    """Lightweight defense-in-depth scrubber removing emails, digits, and number words when PII is present."""
     if not text:
         return text
     cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
@@ -128,17 +106,7 @@ def sanitize_audit_entry(
     *,
     retention_mode: PromptRetentionMode | None = None,
 ) -> tuple[dict[str, object], bool]:
-    """Return ``(sanitized_entry, should_write_ui_ledger)`` honoring ``EDUOSS_AI_PROMPT_RETENTION``.
-
-    Args:
-        entry: Raw EduAI audit record dictionary containing ``question`` and ``status``.
-        retention_mode: Optional explicit retention mode override.
-
-    Returns:
-        Tuple of ``(sanitized_entry, write_ui_ledger)`` where ``write_ui_ledger`` indicates
-        whether ``ai_query_ledger.jsonl`` should be updated on disk.
-    """
-    # Resolve retention mode, compute SHA-256 fingerprint and length of the raw prompt.
+    """Return `(sanitized_entry, should_write_ui_ledger)` honoring `EDUOSS_AI_PROMPT_RETENTION`."""
     mode = resolve_prompt_retention_mode() if retention_mode is None else retention_mode
     raw_q = str(entry.get("question") or "")
     q_sha256 = hashlib.sha256(raw_q.encode("utf-8")).hexdigest()
@@ -184,16 +152,7 @@ def sanitize_audit_entry(
 
 @contextlib.contextmanager
 def _audit_file_lock(audit_path: Path, thread_lock: threading.Lock) -> Generator[None, None, None]:
-    """Serialize audit rotation, hashing, and appends across threads and worker processes.
-
-    Args:
-        audit_path: Active JSONL audit log path whose sibling ``.lock`` file is locked.
-        thread_lock: In-process ``threading.Lock`` guarding intra-process callers.
-
-    Yields:
-        Control to the caller while both process and advisory ``flock`` locks are held.
-    """
-    # Acquire thread lock first, then exclusive POSIX advisory flock on sibling `.lock` file.
+    """Serialize audit rotation, hashing, and appends across threads and worker processes."""
     lock_path = audit_path.with_name(f"{audit_path.name}.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with thread_lock, lock_path.open("a+", encoding="utf-8") as lock_fh:
@@ -212,28 +171,15 @@ def _audit_file_lock(audit_path: Path, thread_lock: threading.Lock) -> Generator
 
 
 def _anchor_path(audit_path: Path) -> Path:
-    """Return the sibling ``<stem>.anchor.json`` checkpoint path storing the last pruned hash.
-
-    Args:
-        audit_path: Active JSONL audit log path.
-
-    Returns:
-        Path to the sibling JSON checkpoint file.
-    """
     return audit_path.with_name(f"{audit_path.stem}.anchor.json")
 
 
 def _resolve_audit_hash_alg() -> str:
-    """Resolve active audit hash algorithm via centralized ``scripts/crypto_policy.py``.
-
-    Returns:
-        Hash algorithm name (``"sha256"`` or ``"sha384"``) governed by
-        ``EDUOSS_CRYPTO_PROFILE``.
-    """
+    """Resolve active audit hash algorithm via centralized `scripts/crypto_policy.py` (default: sha256)."""
     profile = os.getenv("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern"
     # Delegate to central crypto policy helper, falling back to profile defaults if unavailable.
     try:
-        from crypto_policy import resolve_crypto_policy  # type: ignore[import-not-found]
+        from scripts.crypto_policy import resolve_crypto_policy
 
         return str(resolve_crypto_policy(profile).audit_hash_algorithm)
     except (ImportError, ValueError):
@@ -241,16 +187,6 @@ def _resolve_audit_hash_alg() -> str:
 
 
 def _digest_bytes(payload: bytes, alg: str | None = None) -> str:
-    """Compute a lowercase hex cryptographic digest using the configured crypto policy.
-
-    Args:
-        payload: Canonical UTF-8 bytes to hash.
-        alg: Optional explicit digest name (``"sha256"`` or ``"sha384"``); defaults to
-            ``_resolve_audit_hash_alg()``.
-
-    Returns:
-        Hex-encoded digest string (64 chars for SHA-256, 96 chars for SHA-384).
-    """
     chosen = alg or _resolve_audit_hash_alg()
     if chosen == "sha384":
         return hashlib.sha384(payload).hexdigest()
@@ -264,16 +200,7 @@ def canonical_entry_hash(entry_without_sig: dict[str, object], alg: str | None =
 
 
 def last_audit_hash(audit_path: Path) -> str:
-    """Return the latest SHA-256 entry signature in ``audit_path``, or ``"GENESIS"``.
-
-    Args:
-        audit_path: Path to the active JSONL audit log file.
-
-    Returns:
-        Latest ``entry_sha256`` string, legacy SHA-256 of the raw line, or
-        ``"GENESIS"`` if the file does not exist or is empty.
-    """
-    # Return GENESIS sentinel if the audit log does not exist yet.
+    """Return the latest SHA-256 entry signature in `audit_path`, or `GENESIS`."""
     if not audit_path.exists():
         return "GENESIS"
     # Read non-empty JSONL lines to inspect the most recent audit record.
@@ -296,15 +223,6 @@ def last_audit_hash(audit_path: Path) -> str:
 
 
 def _last_entry_hash_in_file(fpath: Path) -> str | None:
-    """Extract the trailing SHA-256 chain signature from an archived audit log file.
-
-    Args:
-        fpath: Path to a rotated archive JSONL file.
-
-    Returns:
-        Latest ``entry_sha256`` or raw-line SHA-256, or ``None`` if empty/corrupt JSON.
-    """
-    # Read non-empty lines from the archive file and inspect the final entry.
     lines = [ln for ln in fpath.read_text(encoding="utf-8").splitlines() if ln.strip()]
     if not lines:
         return None
@@ -327,19 +245,7 @@ def rotate_audit_if_needed(
     retention_days: int,
     max_archives: int,
 ) -> str:
-    """Rotate ``audit_path`` once it reaches ``max_bytes`` while preserving hash-chain continuity.
-
-    Args:
-        audit_path: Active JSONL audit log file path.
-        max_bytes: Size threshold in bytes triggering atomic rotation.
-        retention_days: Maximum age in days before archived JSONL logs are pruned.
-        max_archives: Maximum count of rotated archive files retained on disk.
-
-    Returns:
-        Latest ``entry_sha256`` (or ``"GENESIS"``) carried forward as ``prev_sha256``
-        for the next entry written after rotation.
-    """
-    # Skip rotation when file is missing or below the byte-size cap.
+    """Rotate `audit_path` once it reaches `max_bytes` while preserving hash-chain continuity."""
     if not audit_path.exists() or audit_path.stat().st_size < max_bytes:
         return last_audit_hash(audit_path)
 
@@ -396,20 +302,7 @@ def rotate_audit_if_needed(
 
 
 def verify_audit_chain(audit_path: Path) -> tuple[bool, int]:
-    """Verify SHA-256 hash chaining across rotated archives and the active audit log.
-
-    Walks rotated ``ai_query_audit.<ts>.jsonl`` files in chronological order
-    followed by the active ``audit_path``, asserting each entry's
-    ``prev_sha256`` matches the prior entry's ``entry_sha256`` and recomputing
-    the canonical JSON digest to detect any out-of-band tampering.
-
-    Args:
-        audit_path: Path to the active JSONL audit log file.
-
-    Returns:
-        Tuple ``(is_valid, verified_entry_count)``.
-    """
-    # Order rotated timestamped archives chronologically, then append active file.
+    """Verify SHA-256 hash chaining across rotated archives and the active audit log."""
     files = sorted(audit_path.parent.glob(f"{audit_path.stem}.*{audit_path.suffix}"))
     if audit_path.exists():
         files.append(audit_path)
@@ -477,18 +370,7 @@ def read_ledger(
     role: str | None = None,
     user_email: str | None = None,
 ) -> list[dict[str, object]]:
-    r"""Read recent UI ledger entries optionally filtered by ``(user_email, role)``.
-
-    Args:
-        ledger_path: Path to the per-session UI JSONL ledger file.
-        limit: Maximum number of most-recent matching entries to return.
-        role: Optional RBAC role key filter; ``None`` returns entries for all roles.
-        user_email: Optional case-insensitive user email filter isolating personal history.
-
-    Returns:
-        List of matching ledger entry dictionaries ordered newest-first.
-    """
-    # Return empty history before the first EduAI query initializes the ledger file.
+    r"""Read recent UI ledger entries optionally filtered by `(user_email, role)`."""
     if not ledger_path.exists():
         return []
     # Normalize caller email and load non-empty JSONL history lines for filtering.
@@ -527,20 +409,7 @@ def append_ledger(
     max_archives: int,
     retention_mode: PromptRetentionMode | None = None,
 ) -> None:
-    r"""Append an audited query entry to the hash-chained audit file and per-(user, role) UI ledger.
-
-    Args:
-        entry: Query audit record dictionary to sign and persist.
-        ledger_path: Path to the bounded UI history JSONL ledger file.
-        audit_path: Path to the append-only hash-chained compliance audit JSONL file.
-        lock: Process-local threading lock paired with ``flock`` for cross-worker serialization.
-        default_role: Fallback RBAC role when ``entry`` omits ``"role"``.
-        max_bytes: Byte threshold triggering audit log rotation.
-        retention_days: Maximum archive age in days before pruning.
-        max_archives: Maximum number of rotated archive files retained on disk.
-        retention_mode: Optional explicit prompt retention mode override.
-    """
-    # Sanitize prompt text per retention policy and normalize UI ledger partitioning keys.
+    r"""Append an audited query entry to the hash-chained audit file and per-(user, role) UI ledger."""
     sanitized_entry, write_ui_ledger = sanitize_audit_entry(entry, retention_mode=retention_mode)
     role = str(sanitized_entry.get("role", default_role))
     user_email = str(sanitized_entry.get("user_email") or "").strip().lower()

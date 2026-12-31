@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 import psycopg2
@@ -18,11 +18,20 @@ import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+for _p in (str(REPO_ROOT), _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
 from runtime_secrets import get_pg_connect_kwargs
+from scripts.api_contracts import MlflowChampionModelRecord
+from scripts.governance_manifest import (
+    load_classification_taxonomy,
+    resolve_classification_tags,
+    resolve_domain_owner,
+)
+from scripts.runtime_env import resolve_mlflow_tracking_uri
+from scripts.service_clients import discover_mlflow_champion_models_rest
 from structured_log import get_logger, log_event
 
 GOV_LOGGER = get_logger("eduoss.governance")
@@ -32,15 +41,10 @@ TestResultFn = Callable[[dict[str, str], str, dict[str, Any]], None]
 
 
 def is_sample_data_allowed(sensitivity_level: str | None) -> bool:
-    """Only ``L1_Public`` and ``L2_Internal`` tables may export sample rows into OpenMetadata.
-
-    Args:
-        sensitivity_level: Governance classification tag (e.g. ``L1_Public``..``L4_Restricted``).
-
-    Returns:
-        ``True`` if sample rows may be exported to OpenMetadata, else ``False``.
-    """
-    return sensitivity_level in {"L1_Public", "L2_Internal"}
+    """Only sensitivity tiers flagged `bi_self_service_allowed` in active ClassificationTaxonomy may export sample rows."""
+    if not sensitivity_level:
+        return False
+    return sensitivity_level in load_classification_taxonomy().bi_allowed_sensitivity_tags()
 
 
 def map_dbt_test_to_openmetadata(
@@ -49,18 +53,7 @@ def map_dbt_test_to_openmetadata(
     table_fqn: str,
     available_defs: set[str],
 ) -> tuple[str, str, list[dict[str, str]]]:
-    """Map a dbt schema/singular test node to a native OpenMetadata 1.5.10 testDefinition & entityLink.
-
-    Args:
-        uid: Unique dbt manifest node identifier (e.g. ``test.university_analytics...``).
-        node: Parsed dbt manifest test node mapping.
-        table_fqn: Fully qualified OpenMetadata table name.
-        available_defs: Set of testDefinition names registered in OpenMetadata.
-
-    Returns:
-        Tuple of ``(test_definition_name, entity_link, parameter_values)``.
-    """
-    # Inspect dbt test metadata name, target column, and kwargs.
+    """Map a dbt schema/singular test node to a native OpenMetadata 1.5.10 testDefinition & entityLink."""
     raw_meta = node.get("test_metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     t_name = str(meta.get("name") or "")
@@ -103,14 +96,7 @@ def load_dbt_test_results(
     put_fn: PutFn = om_put,
     result_fn: TestResultFn = put_test_case_result,
 ) -> None:
-    """Push dbt test pass/fail results & Data Audit checks into OpenMetadata Data Quality.
-
-    Args:
-        headers: Authenticated OpenMetadata REST request headers.
-        put_fn: Idempotent OpenMetadata PUT callable.
-        result_fn: Test-case result publisher callable.
-    """
-    # Skip sync gracefully when dbt artifacts have not yet been generated.
+    """Push dbt test pass/fail results & Data Audit checks into OpenMetadata Data Quality."""
     run_results_path = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "run_results.json"
     manifest_path = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "manifest.json"
     if not run_results_path.exists() or not manifest_path.exists():
@@ -132,20 +118,12 @@ def load_dbt_test_results(
             def_fqns[str(td["name"])] = str(td["fullyQualifiedName"])
     # Pre-initialize test-suite cache and run timestamp for batch testCaseResult writes.
     available_defs = set(def_fqns)
+
     ensured_suites: dict[str, str] = {}
     synced = 0
     now_ms = int(time.time() * 1000)
 
     def _ensure_suite(table_fqn: str) -> str:
-        """Create or reuse an executable OpenMetadata testSuite for ``table_fqn``.
-
-        Args:
-            table_fqn: Target OpenMetadata table FQN.
-
-        Returns:
-            Fully qualified testSuite identifier.
-        """
-        # Cache ensured testSuite FQNs per table to avoid redundant PUTs.
         if table_fqn not in ensured_suites:
             # Upsert executable testSuite linked directly to the OpenMetadata table FQN.
             ts_resp = put_fn(
@@ -260,15 +238,7 @@ def load_storage_containers(
     *,
     put_fn: PutFn = om_put,
 ) -> None:
-    """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49).
-
-    Args:
-        headers: Authenticated OpenMetadata REST request headers.
-        owners: Lookup map of OpenMetadata owner reference objects.
-        model_ids_by_name: Mapping from dbt mart name to OpenMetadata table entity UUID.
-        put_fn: Idempotent OpenMetadata PUT callable.
-    """
-    # Register `eduoss_minio` S3 storage service under Institutional_Reporting domain.
+    """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49)."""
     put_fn(
         headers,
         "/services/storageServices",
@@ -375,14 +345,7 @@ def load_governance_kpis_and_alerts(
     *,
     put_fn: PutFn = om_put,
 ) -> None:
-    """Seed OpenMetadata 1.5.10 Data Insights KPIs (#53) and Data Quality failure alert subscription.
-
-    Args:
-        headers: Authenticated OpenMetadata REST request headers.
-        owners: Lookup map of OpenMetadata owner reference objects.
-        put_fn: Idempotent OpenMetadata PUT callable.
-    """
-    # Define 1-year KPI target window for description and ownership coverage.
+    """Seed OpenMetadata 1.5.10 Data Insights KPIs (#53) and Data Quality failure alert subscription."""
     start_ms = int(time.time() * 1000)
     end_ms = start_ms + (365 * 86400 * 1000)
     # Declare institutional 100% description and ownership governance KPI targets.
@@ -451,45 +414,190 @@ def load_governance_kpis_and_alerts(
             pass
 
 
+def discover_champion_mlflow_models(
+    tracking_uri: str,
+    *,
+    mlflow_public_url: str,
+) -> list[MlflowChampionModelRecord]:
+    """Discover every `@champion` registered model from MLflow 3.x Registry as typed `MlflowChampionModelRecord` items."""
+    uri = tracking_uri.strip()
+    if not uri:
+        return []
+    if uri.startswith(("http://", "https://")):
+        return discover_mlflow_champion_models_rest(uri, mlflow_public_url=mlflow_public_url)
+    try:
+        from mlflow import MlflowClient
+        from mlflow.exceptions import MlflowException
+    except ImportError:
+        return []
+    try:
+        client = MlflowClient(tracking_uri=uri)
+        registered = client.search_registered_models()
+    except (OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
+        return []
+
+    discovered: list[MlflowChampionModelRecord] = []
+    for rm in registered:
+        model_name = str(getattr(rm, "name", "") or "").strip()
+        if not model_name:
+            continue
+        try:
+            ver = client.get_model_version_by_alias(model_name, "champion")
+        except (MlflowException, KeyError, ValueError, RuntimeError):
+            continue
+
+        run_metrics: dict[str, float] = {}
+        run_tags: dict[str, str] = {}
+        run_params: dict[str, str] = {}
+        run_id = str(getattr(ver, "run_id", "") or "").strip()
+        if run_id:
+            try:
+                run = client.get_run(run_id)
+                run_metrics = {str(k): float(v) for k, v in (run.data.metrics or {}).items()}
+                run_tags = {str(k): str(v) for k, v in (run.data.tags or {}).items()}
+                run_params = {str(k): str(v) for k, v in (run.data.params or {}).items()}
+            except (MlflowException, RuntimeError, ValueError):
+                pass
+
+        ver_tags = {str(k): str(v) for k, v in (getattr(ver, "tags", None) or {}).items()}
+        merged_tags = {**run_tags, **ver_tags}
+        raw_inputs = merged_tags.get("input_tables", "")
+        input_tables = tuple(t.strip() for t in raw_inputs.split(",") if t.strip())
+        output_table = merged_tags.get("output_table", "").strip()
+        dp_diff = run_metrics.get("demographic_parity_diff")
+        raw_fl = merged_tags.get("fairlearn_status", "").strip().upper()
+        if raw_fl == "PASS":
+            fairlearn_status: Literal["PASS", "ALERT", "UNAUDITED"] = "PASS"
+        elif raw_fl == "ALERT":
+            fairlearn_status = "ALERT"
+        elif dp_diff is not None:
+            fairlearn_status = "ALERT" if dp_diff > 0.15 else "PASS"
+        else:
+            fairlearn_status = "UNAUDITED"
+        sens_tag, ferpa_tag = resolve_classification_tags(
+            output_table,
+            explicit_sensitivity=merged_tags.get("sensitivity_level", ""),
+            explicit_ferpa=merged_tags.get("ferpa_tier", ""),
+        )
+        discovered.append(
+            MlflowChampionModelRecord(
+                name=model_name,
+                version=str(getattr(ver, "version", "1")),
+                run_id=run_id,
+                algorithm=merged_tags.get("algorithm") or run_params.get("algorithm") or "XGBoost",
+                target=merged_tags.get("target") or "risk_score",
+                description=str(getattr(ver, "description", "") or getattr(rm, "description", "") or "").strip(),
+                input_tables=input_tables,
+                output_table=output_table,
+                domain_owner=resolve_domain_owner(
+                    output_table,
+                    explicit_owner=merged_tags.get("domain_owner", ""),
+                    env_var="EDUOSS_ML_DOMAIN_OWNER",
+                ),
+                sensitivity_level=sens_tag,
+                ferpa_tier=ferpa_tag,
+                fairlearn_status=fairlearn_status,
+                demographic_parity_diff=dp_diff,
+                max_psi=run_metrics.get("max_psi"),
+                roc_auc=run_metrics.get("roc_auc"),
+                source_url=f"{mlflow_public_url.rstrip('/')}/#/models/{model_name}",
+                storage=str(getattr(ver, "source", "") or f"s3://lakehouse-ml-models/{model_name}/"),
+            )
+        )
+    return discovered
+
+
 def load_ml_models(
     headers: dict[str, str],
     owners: dict[str, dict[str, str]],
     model_ids_by_name: dict[str, str],
     *,
     put_fn: PutFn = om_put,
+    tracking_uri: str | None = None,
 ) -> str:
-    """Register MLflow service, L2-isolated XGBoost DFW model entity, and table<->mlModel lineage (#123).
-
-    Args:
-        headers: Authenticated OpenMetadata REST request headers.
-        owners: Lookup map of OpenMetadata owner reference objects.
-        model_ids_by_name: Mapping from dbt mart name to OpenMetadata table entity UUID.
-        put_fn: Idempotent OpenMetadata PUT callable.
-
-    Returns:
-        Created/updated OpenMetadata ``mlModel`` entity UUID string.
-    """
-    # Resolve public and internal MLflow tracking endpoints and register `eduoss_mlflow` service.
+    """Register MLflow service and dynamically sync all `@champion` MLflow models into OpenMetadata `/mlmodels` (#288)."""
     mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
-    mlflow_internal = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000").rstrip("/")
-    # Upsert the OpenMetadata MLflow service pointing at the internal tracking/registry URI.
-    put_fn(
-        headers,
-        "/services/mlmodelServices",
-        {
-            # Register MLflow service metadata and steward ownership.
-            "name": "eduoss_mlflow",
-            "displayName": "edu-oss MLflow Registry",
-            "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
-            "serviceType": "Mlflow",
-            # Bind Institutional_Reporting domain and internal tracking/registry connection URIs.
-            "owners": [owners["IR_Director"]],
-            "domain": "Institutional_Reporting",
-            "connection": {"config": {"type": "Mlflow", "trackingUri": mlflow_internal, "registryUri": mlflow_internal}},
-        },
-    )
+    mlflow_internal = (resolve_mlflow_tracking_uri(tracking_uri) or "http://mlflow:5000/mlflow").rstrip("/")
+    svc_owner_key = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
+    svc_owner = owners.get(svc_owner_key) or next(iter(owners.values()), None)
+    svc_payload: dict[str, object] = {
+        "name": "eduoss_mlflow",
+        "displayName": "edu-oss MLflow Registry",
+        "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
+        "serviceType": "Mlflow",
+        "domain": "Institutional_Reporting",
+        "connection": {"config": {"type": "Mlflow", "trackingUri": mlflow_internal, "registryUri": mlflow_internal}},
+    }
+    if svc_owner is not None:
+        svc_payload["owners"] = [svc_owner]
+    put_fn(headers, "/services/mlmodelServices", svc_payload)
 
-    # Resolve upstream feature marts and downstream ML risk mart UUIDs.
+    tax = load_classification_taxonomy()
+    champions = discover_champion_mlflow_models(mlflow_internal, mlflow_public_url=mlflow_public)
+    registered_ids: dict[str, str] = {}
+
+    for champ in champions:
+        cname = champ.name
+        out_tbl = champ.output_table.split(".")[-1] if champ.output_table else ""
+        owner_key = resolve_domain_owner(
+            out_tbl,
+            explicit_owner=champ.domain_owner,
+            env_var="EDUOSS_ML_DOMAIN_OWNER",
+        )
+        owner_ref = owners.get(owner_key) or svc_owner
+        champ_sens, champ_ferpa = resolve_classification_tags(
+            out_tbl,
+            explicit_sensitivity=champ.sensitivity_level,
+            explicit_ferpa=champ.ferpa_tier,
+        )
+        hyperparams: list[dict[str, str]] = [
+            {"name": "registry_alias", "value": "champion"},
+            {"name": "registry_version", "value": champ.version},
+            {"name": "fairlearn_status", "value": champ.fairlearn_status},
+        ]
+        if champ.demographic_parity_diff is not None:
+            hyperparams.append({"name": "demographic_parity_diff", "value": f"{champ.demographic_parity_diff:.4f}"})
+        if champ.roc_auc is not None:
+            hyperparams.append({"name": "roc_auc", "value": f"{champ.roc_auc:.4f}"})
+        if champ.max_psi is not None:
+            hyperparams.append({"name": "max_psi", "value": f"{champ.max_psi:.4f}"})
+
+        desc = champ.description or (
+            f"MLflow @champion model `{cname}` (v{champ.version}, Fairlearn={champ.fairlearn_status})."
+        )
+        ml_payload: dict[str, Any] = {
+            "name": cname,
+            "displayName": cname.replace("_", " ").title(),
+            "description": desc,
+            "algorithm": champ.algorithm,
+            "target": champ.target,
+            "mlHyperParameters": hyperparams,
+            "mlStore": {"storage": champ.storage},
+            "service": "eduoss_mlflow",
+            "domain": "Institutional_Reporting",
+            "tags": [
+                {"tagFQN": tax.openmetadata_tag_fqn("sensitivity", champ_sens), "source": "Classification"},
+                {"tagFQN": tax.openmetadata_tag_fqn("privacy", champ_ferpa), "source": "Classification"},
+            ],
+            "sourceUrl": champ.source_url,
+        }
+        if owner_ref is not None:
+            ml_payload["owners"] = [owner_ref]
+        res = put_fn(headers, "/mlmodels", ml_payload)
+        mid = str(res["id"])
+        registered_ids[cname] = mid
+        for inp_tbl in champ.input_tables:
+            tbl_key = inp_tbl.split(".")[-1]
+            src_id = model_ids_by_name.get(tbl_key)
+            if src_id:
+                put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": src_id, "type": "table"}, "toEntity": {"id": mid, "type": "mlmodel"}}})
+        if out_tbl and out_tbl in model_ids_by_name:
+            put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": mid, "type": "mlmodel"}, "toEntity": {"id": model_ids_by_name[out_tbl], "type": "table"}}})
+
+    if "gateway_dfw_risk_xgboost" in registered_ids:
+        print(f"Synced {len(registered_ids)} MLflow @champion model(s) into OpenMetadata /mlmodels.")
+        return registered_ids["gateway_dfw_risk_xgboost"]
+
     bottlenecks_id = model_ids_by_name.get("mart_course_bottlenecks")
     retention_id = model_ids_by_name.get("mart_ipeds_retention")
     risk_mart_id = model_ids_by_name.get("mart_ml_gateway_dfw_risk")
@@ -519,45 +627,37 @@ def load_ml_models(
         },
     ]
 
-    # Upsert the `gateway_dfw_risk_xgboost` mlModel entity with Provost ownership and L2/T2 tags.
-    ml_res = put_fn(
-        headers,
-        "/mlmodels",
-        {
-            # Register XGBoost model name, display label, and L2-isolation summary.
-            "name": "gateway_dfw_risk_xgboost",
-            "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
-            # Document L2 isolation, Platt calibration, TreeSHAP, and Pell fairness controls.
-            "description": (
-                "Strictly L2-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
-                "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
-            ),
-            # Record model algorithm, binary prediction target, and declared L2 feature lineage.
-            "algorithm": "XGBoost",
-            "target": "high_dfw_risk",
-            "mlFeatures": features,
-            # Document training hyperparameters and post-hoc Platt probability calibration.
-            "mlHyperParameters": [
-                {"name": "tree_method", "value": "hist"},
-                {"name": "max_depth", "value": "4"},
-                # Learning rate and logistic calibration layer for well-calibrated risk scores.
-                {"name": "learning_rate", "value": "0.08"},
-                {"name": "calibration", "value": "Platt_Logistic"},
-            ],
-            # Bind artifact bucket, MLflow service, governance domain, and academic owner.
-            "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
-            "service": "eduoss_mlflow",
-            "domain": "Institutional_Reporting",
-            "owners": [owners["Provost_Academic_Affairs"]],
-            # Apply L2_Internal and T2_Deidentified_Suppressed tags plus public MLflow UI link.
-            "tags": [
-                {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
-                {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
-            ],
-            "sourceUrl": f"{mlflow_public}/",
-        },
-    )
-    # Publish upstream table->mlmodel and downstream mlmodel->table lineage edges.
+    dfw_owner_key = resolve_domain_owner("mart_ml_gateway_dfw_risk", env_var="EDUOSS_ML_DOMAIN_OWNER")
+    dfw_owner_ref = owners.get(dfw_owner_key) or svc_owner
+    dfw_sens, dfw_ferpa = resolve_classification_tags("mart_ml_gateway_dfw_risk")
+    dfw_payload: dict[str, Any] = {
+        "name": "gateway_dfw_risk_xgboost",
+        "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
+        "description": (
+            "Strictly BI-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
+            "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
+        ),
+        "algorithm": "XGBoost",
+        "target": "high_dfw_risk",
+        "mlFeatures": features,
+        "mlHyperParameters": [
+            {"name": "tree_method", "value": "hist"},
+            {"name": "max_depth", "value": "4"},
+            {"name": "learning_rate", "value": "0.08"},
+            {"name": "calibration", "value": "Platt_Logistic"},
+        ],
+        "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
+        "service": "eduoss_mlflow",
+        "domain": "Institutional_Reporting",
+        "tags": [
+            {"tagFQN": tax.openmetadata_tag_fqn("sensitivity", dfw_sens), "source": "Classification"},
+            {"tagFQN": tax.openmetadata_tag_fqn("privacy", dfw_ferpa), "source": "Classification"},
+        ],
+        "sourceUrl": f"{mlflow_public}/#/models/gateway_dfw_risk_xgboost",
+    }
+    if dfw_owner_ref is not None:
+        dfw_payload["owners"] = [dfw_owner_ref]
+    ml_res = put_fn(headers, "/mlmodels", dfw_payload)
     ml_id = str(ml_res["id"])
     for src_id in (bottlenecks_id, retention_id):
         if src_id:
@@ -565,19 +665,11 @@ def load_ml_models(
     # Link `mlModel` downstream to `mart_ml_gateway_dfw_risk` when present.
     if risk_mart_id:
         put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": ml_id, "type": "mlmodel"}, "toEntity": {"id": risk_mart_id, "type": "table"}}})
-    print("Loaded eduoss_mlflow service and gateway_dfw_risk_xgboost mlModel lineage into OpenMetadata.")
+    print(f"Loaded eduoss_mlflow service ({len(registered_ids)} dynamic @champion + baseline gateway_dfw_risk_xgboost) into OpenMetadata.")
     return ml_id
 
 
 def _json_safe(val: object) -> object:
-    """Coerce non-JSON-native cell values (dates, Decimals) to strings for sampleData export.
-
-    Args:
-        val: Raw database cell value.
-
-    Returns:
-        JSON-serializable primitive or stringified fallback.
-    """
     if val is None or isinstance(val, (bool, int, float, str)):
         return val
     return str(val)
@@ -590,19 +682,7 @@ def compute_duckdb_table_profile(
     col_names: list[str],
     now_ms: int,
 ) -> tuple[int, list[dict[str, object]]]:
-    """Compute row count and per-column null/distinct profiles in one DuckDB scan per table.
-
-    Args:
-        duck: Open read-only DuckDB connection.
-        schema: Target DuckDB schema name.
-        tname: Target DuckDB table name.
-        col_names: Ordered column names to profile (capped at first 30 columns).
-        now_ms: Epoch millisecond timestamp recorded on each profile metric.
-
-    Returns:
-        Tuple of ``(row_count, column_profile_dicts)``.
-    """
-    # Quote schema and table identifiers and cap column profiling at 30 columns.
+    """Compute row count and per-column null/distinct profiles in one DuckDB scan per table."""
     q_schema = schema.replace('"', '""')
     q_table = tname.replace('"', '""')
     target_cols = col_names[:30]
@@ -695,16 +775,7 @@ def sync_profiles_sample_data_and_usage(
     bi_duckdb_path: Path,
     put_fn: PutFn = om_put,
 ) -> None:
-    """Populate table/column profiles, L1/L2-only sample rows, and query usage telemetry.
-
-    Args:
-        headers: Authenticated OpenMetadata REST request headers.
-        table_registry: List of registered table descriptor dicts from ``load_openmetadata_governance``.
-        duckdb_path: Path to primary DuckDB lakehouse database.
-        bi_duckdb_path: Path to L1/L2 BI DuckDB snapshot database.
-        put_fn: Idempotent OpenMetadata PUT callable.
-    """
-    # Skip profiling cleanly when the DuckDB lakehouse file has not been created yet.
+    """Populate table/column profiles, L1/L2-only sample rows, and query usage telemetry."""
     if not duckdb_path.exists():
         print("Skipping OpenMetadata profiler/sampleData sync: DuckDB lakehouse not found.")
         return
@@ -801,8 +872,7 @@ def sync_profiles_sample_data_and_usage(
                     put_fn(headers, f"/tables/{tid}/sampleData", {"columns": s_cols, "rows": sample_rows})
                     sampled += 1
 
-            # Record synthetic usage counts on L1/L2 Gold and Semantic marts for Data Insights.
-            if schema in {"main_gold", "main_semantic"} and sensitivity in {"L1_Public", "L2_Internal"}:
+            if schema in {"main_gold", "main_semantic"} and is_sample_data_allowed(sensitivity):
                 usage_count = 120 if schema == "main_semantic" else 65
                 # Post daily table query count into OpenMetadata's usage summary endpoint.
                 OM_SESSION.post(

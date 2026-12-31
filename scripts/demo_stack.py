@@ -71,12 +71,7 @@ _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
 def resolve_lan_hostname() -> str:
-    """Resolve a lowercase RFC 3986 ``.local`` mDNS hostname for cross-device LAN development.
-
-    Returns:
-        Normalized lowercase mDNS hostname (or ``localhost`` when no LAN name is available).
-    """
-    # Prefer macOS Bonjour LocalHostName so mDNS matches Safari/Edge LAN resolution.
+    """Resolve a lowercase RFC 3986 `.local` mDNS hostname for cross-device LAN development."""
     raw = ""
     if sys.platform == "darwin":
         # Invoke macOS scutil cleanly without raising on non-standard environments.
@@ -99,16 +94,7 @@ def resolve_lan_hostname() -> str:
 
 
 def sync_demo_localhost_redirect(domain: str, *, tls_dir: Path | None = None) -> Path:
-    """Maintain a demo-only ``localhost -> https://<domain>`` redirect when bound to a non-loopback host.
-
-    Args:
-        domain: Active demo hostname (e.g., ``localhost`` or a ``.local`` LAN host).
-        tls_dir: Optional override directory holding Caddy demo TLS config snippets.
-
-    Returns:
-        Path to the managed ``localhost-redirect.caddy`` snippet file.
-    """
-    # Ensure the Caddy demo-sites include directory exists before writing or pruning.
+    """Maintain a demo-only `localhost -> https://<domain>` redirect when bound to a non-loopback host."""
     target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
     sites_dir = target / "demo-sites"
     sites_dir.mkdir(parents=True, exist_ok=True)
@@ -138,17 +124,7 @@ def build_demo_env(
     extra_profiles: tuple[str, ...] = (),
     config_overrides: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Merge ``.env`` + host environment + ``--config`` overrides with turnkey Portal + Dex OIDC defaults.
-
-    Args:
-        env_map: Parsed ``.env`` variable mapping.
-        extra_profiles: Additional Compose profiles requested via CLI flags.
-        config_overrides: Optional overrides derived from ``eduoss.provision.json``.
-
-    Returns:
-        Complete merged environment dictionary ready for Compose subprocesses.
-    """
-    # Merge `.env`, live environment, and provision overrides; extract domain and profiles.
+    """Merge .env + host environment + --config overrides with turnkey Portal + Dex OIDC defaults."""
     merged = {**env_map, **os.environ, **(config_overrides or {})}
     domain = (merged.get("EDUOSS_DOMAIN") or "localhost").strip().lower() or "localhost"
     profiles: list[str] = []
@@ -339,14 +315,6 @@ def build_demo_env(
 
 
 def _load_env_file(repo_root: Path) -> dict[str, str]:
-    """Parse ``.env`` variables from ``repo_root`` using pure stdlib helper.
-
-    Args:
-        repo_root: Repository root directory containing ``.env``.
-
-    Returns:
-        Dictionary of parsed key-value environment strings.
-    """
     return parse_env_file(repo_root / ".env")
 
 
@@ -356,18 +324,6 @@ def _compose_cmd(
     project: str = DEMO_PROJECT,
     extra_compose_files: tuple[str, ...] = (),
 ) -> list[str]:
-    """Assemble ``docker compose`` argv list with overlay files, project name, and active profiles.
-
-    Args:
-        repo_root: Repository root directory.
-        profiles: Active Compose profile names.
-        project: Compose project name (defaults to ``eduoss_demo``).
-        extra_compose_files: Optional relative overlay Compose file paths.
-
-    Returns:
-        Command argv list beginning with ``["docker", "compose", ...]``.
-    """
-    # Delegate to the shared Compose command builder targeting `deploy/docker-compose.prod.yml`.
     return compose_cmd(
         repo_root,
         PROD_COMPOSE_FILE,
@@ -379,29 +335,10 @@ def _compose_cmd(
 
 
 def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
-    """Return Compose v2 container name ``<project>-<service>-1``.
-
-    Args:
-        service: Docker Compose service key.
-        project: Compose project prefix (defaults to ``eduoss_demo``).
-
-    Returns:
-        Formatted Compose v2 container name.
-    """
     return f"{project}-{service}-1"
 
 
 def _bootstrap_compose_files(repo_root: Path, dev_mount: bool = False) -> tuple[str, ...]:
-    """Return optional Compose overlay files for ephemeral bootstrap execution.
-
-    Args:
-        repo_root: Repository root directory.
-        dev_mount: When ``True``, include ``deploy/docker-compose.dev.yml`` for ``:ro`` script mounts.
-
-    Returns:
-        Tuple of relative Compose override paths (empty when immutable prod image mode is active).
-    """
-    # Overlay read-only local script mounts only when explicitly requested via `--dev` / `DEV=1`.
     if dev_mount and (repo_root / DEV_COMPOSE_FILE).is_file():
         return (DEV_COMPOSE_FILE,)
     return ()
@@ -417,21 +354,7 @@ def _run_bootstrap(
     dev_mount: bool = False,
     ui: StepProgress | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute an ephemeral ``eduoss-bootstrap`` job container on ``eduoss_data_internal`` and auto-remove.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged host/Compose environment mapping.
-        args: Subcommand and CLI flags passed to ``console_provisioners.py``.
-        env_vars: Optional scoped environment overrides injected into the ephemeral container.
-        check: Raise ``CalledProcessError`` on non-zero exit when ``True``.
-        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
-        ui: Optional ``StepProgress`` UI controller.
-
-    Returns:
-        Completed ``subprocess.CompletedProcess`` for the ephemeral container run.
-    """
-    # Build `docker compose --profile bootstrap run --rm --no-deps` command.
+    """Execute an ephemeral `eduoss-bootstrap` job container on `eduoss_data_internal` and auto-remove."""
     cmd = [
         *_compose_cmd(
             repo_root,
@@ -459,17 +382,7 @@ def _stage_a_services(
     *,
     include_local_ods: bool = True,
 ) -> list[str]:
-    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently.
-
-    Args:
-        active_profiles: Active Docker Compose profile tuple for this deployment.
-        mem_gib: Detected Docker host RAM in GiB, or ``None`` if unknown.
-        include_local_ods: Whether local Compose ``sis-postgres`` should be started in Stage A.
-
-    Returns:
-        Ordered list of Compose service names to launch in Stage A.
-    """
-    # Always start MinIO and Dagster first; include `sis-postgres` only when local ODS is active.
+    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently."""
     services = ["sis-postgres", "minio", "dagster-webserver"] if include_local_ods else ["minio", "dagster-webserver"]
     # Pre-warm slow non-DuckDB metadata/helpdesk databases in parallel on >=10 GiB hosts.
     if mem_gib is None or mem_gib >= 10.0:
@@ -495,12 +408,6 @@ def _stage_a_services(
 
 
 def _get_docker_mem_gib() -> float | None:
-    """Query ``docker info`` for total Docker VM memory in GiB (or ``None`` if unavailable).
-
-    Returns:
-        Docker Engine memory limit in GiB, or ``None`` if unavailable.
-    """
-    # Query Docker Engine MemTotal in bytes and convert to GiB.
     res = subprocess.run(
         ["docker", "info", "--format", "{{.MemTotal}}"],
         capture_output=True,
@@ -522,16 +429,6 @@ def _get_docker_mem_gib() -> float | None:
 
 
 def _recommended_duckdb_mem_limit(mem_gib: float | None, configured: str | None = None) -> str:
-    """Choose a safe ``EDUOSS_DUCKDB_MEM_LIMIT`` scaled to the Docker VM's total RAM.
-
-    Args:
-        mem_gib: Detected Docker VM memory in GiB.
-        configured: Optional explicit caller override.
-
-    Returns:
-        DuckDB ``memory_limit`` string (e.g. ``"1200MB"`` or ``"1500MB"``).
-    """
-    # Respect explicit user override before falling back to VM-RAM-tiered defaults.
     if configured and configured.strip():
         return configured.strip()
     if mem_gib is not None:
@@ -552,18 +449,6 @@ def _seed_demo_if_needed(
     *,
     dev_mount: bool = False,
 ) -> bool:
-    """Provision MinIO IAM, seed synthetic SIS/dlt/dbt if needed, and build BI DuckDB snapshot.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        scale: Synthetic SIS seed scale (``"ci"`` or ``"full"``).
-        ui: Optional ``StepProgress`` UI controller.
-
-    Returns:
-        ``True`` if synthetic SIS / dbt lakehouse was freshly seeded, ``False`` if reused.
-    """
-    # Resolve target container names and OLTP Postgres credentials (`*_FILE` or inline env).
     pg_ctr = _container_name("sis-postgres")
     app_ctr = _container_name("dagster-webserver")
 
@@ -595,12 +480,6 @@ def _seed_demo_if_needed(
     )
 
     def _provision_minio_and_check_state() -> tuple[int, bool]:
-        """Ensure MinIO buckets/IAM accounts exist and inspect SIS/lakehouse readiness.
-
-        Returns:
-            Tuple ``(sis_person_count, lakehouse_complete_bool)``.
-        """
-        # Update progress UI or print status banner when verbose mode is active.
         if ui is not None:
             ui.update("Creating MinIO buckets & scoped IAM accounts")
         elif ui is None:
@@ -701,8 +580,6 @@ def _seed_demo_if_needed(
     fresh_seed = (not skip_synthetic and person_count == 0) or (not skip_synthetic and not lakehouse_complete)
 
     def _run_seed_or_snapshot() -> None:
-        """Seed synthetic SIS + RLS/RBAC + dlt + dbt + BI DuckDB, or rebuild BI snapshot only."""
-        # Execute full synthetic SIS load, RLS/RBAC DDL, dlt ingestion, and dbt build on first run.
         if fresh_seed:
             # Rebuild missing L1/L2 BI snapshot without re-running full synthetic seeding.
             if ui is None:
@@ -765,7 +642,7 @@ def _seed_demo_if_needed(
             _clean_dlt_staging_dirs(repo_root)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env, ui=ui)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env, ui=ui)
-            # Materialize isolated L1/L2 BI DuckDB snapshot for Superset and EduAI.
+            _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/orchestration/assets_public_enrichment.py"], env_vars=elt_env, ui=ui)
             if ui is not None:
                 ui.update("Running dbt build across Silver/Gold/Semantic layers")
             # Invoke `dbt deps` only when packages are absent, then build Silver/Gold/Semantic models.
@@ -856,14 +733,6 @@ def _bootstrap_superset(
     *,
     dev_mount: bool = False,
 ) -> None:
-    """Wait for Superset healthcheck and idempotently seed roles, RLS rules, and dashboards.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        ui: Optional ``StepProgress`` UI controller.
-        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
-    """
     sup_ctr = _container_name("superset")
     # Wait up to 180s for Superset container healthcheck before probing login API.
     _wait_for_container_healthy(sup_ctr, timeout_s=180)
@@ -916,15 +785,6 @@ def _bootstrap_openmetadata(
     *,
     dev_mount: bool = False,
 ) -> None:
-    """Wait for OpenMetadata server healthcheck and load glossary, tags, lineage, and DQ results.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        ui: Optional ``StepProgress`` UI controller.
-        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
-    """
-    # Wait up to 240s for OpenMetadata + OpenSearch readiness before probing table counts.
     app_ctr = _container_name("dagster-webserver")
     om_ctr = _container_name("openmetadata-server")
     _wait_for_container_healthy(om_ctr, timeout_s=240)
@@ -951,12 +811,7 @@ def _bootstrap_openmetadata(
 
 
 def _ensure_frappe_nltk_corpora(frappe_ctr: str) -> None:
-    """Populate lightweight NLTK corpora into shared ``frappe_sites`` volume (best-effort when online).
-
-    Args:
-        frappe_ctr: Running Frappe backend container name sharing the ``frappe_sites`` volume.
-    """
-    # Skip download immediately when NLTK corpora are already cached in frappe_sites/nltk_data.
+    """Populate lightweight NLTK corpora into shared frappe_sites volume (best-effort when online)."""
     chk = subprocess.run(
         ["docker", "exec", frappe_ctr, "test", "-d", "/home/frappe/frappe-bench/sites/nltk_data/corpora/brown"],
         # Suppress probe output so quiet setup logs stay clean.
@@ -1016,15 +871,6 @@ def _bootstrap_frappe(
     *,
     dev_mount: bool = False,
 ) -> None:
-    """Wait for Frappe site init, seed Helpdesk blueprints, configure OIDC/email, and warm workers.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        ui: Optional ``StepProgress`` UI controller.
-        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
-    """
-    # Resolve Frappe init, web frontend, and backend container names for readiness checks.
     frappe_init_ctr = _container_name("frappe-create-site")
     frappe_web_ctr = _container_name("frappe-frontend")
     frappe_backend_ctr = _container_name("frappe-backend")
@@ -1093,15 +939,6 @@ def _bootstrap_tabularis(
     *,
     dev_mount: bool = False,
 ) -> None:
-    """Sync DuckDB snapshots into Tabularis Admin/Analyst containers and provision RPC connections.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        fresh_seed: Recreate Tabularis containers when lakehouse was freshly seeded.
-        ui: Optional ``StepProgress`` UI controller.
-        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
-    """
     tab_ctr = _container_name("tabularis")
     tab_analyst_ctr = _container_name("tabularis-analyst")
     # Force-recreate Tabularis Admin and Analyst instances only after fresh seeding.
@@ -1128,6 +965,100 @@ def _bootstrap_tabularis(
     _provision_tabularis_connections(repo_root, env, ui=ui, dev_mount=dev_mount)
 
 
+def _bootstrap_ml(
+    repo_root: Path,
+    env: dict[str, str],
+    ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
+) -> bool:
+    """Seed MLflow 3.x Model Registry (Gateway DFW + Retention Lifecycle), GenAI Prompts & RAG baseline."""
+    mlflow_ctr = _container_name("mlflow")
+    mlflow_probe = subprocess.run(
+        ["docker", "inspect", "--format", "{{.State.Status}}", mlflow_ctr],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if mlflow_probe.returncode != 0:
+        return False
+
+    _wait_for_container_healthy(mlflow_ctr, timeout_s=180)
+    ml_env = {
+        "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
+        "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
+        "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
+        "MINIO_ENDPOINT": "http://minio:9000",
+        "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
+        "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
+    }
+    dag_ctr = _container_name("dagster-webserver")
+    eduai_ctr = _container_name("eduai")
+
+    ml_chk = _run_bootstrap(repo_root, env, ["check-mlflow"], check=False, dev_mount=dev_mount)
+    if ml_chk.returncode != 0:
+        if ui is not None:
+            ui.update("Seeding MLflow models (Gateway DFW & Retention Lifecycle)")
+        with ThreadPoolExecutor(max_workers=2) as ml_pool:
+            f_dfw = ml_pool.submit(
+                _docker_exec,
+                dag_ctr,
+                ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
+                env_vars=ml_env,
+                check=False,
+                ui=ui,
+            )
+            ret_pq = repo_root / "data" / "exports" / "ml" / "student_retention_lifecycle.parquet"
+            f_ret = (
+                ml_pool.submit(
+                    _docker_exec,
+                    dag_ctr,
+                    [
+                        "python",
+                        "/app/04-bi-and-analytics/ml/student_retention_lifecycle_xgboost.py",
+                        "--parquet",
+                        "/app/data/exports/ml/student_retention_lifecycle.parquet",
+                    ],
+                    env_vars=ml_env,
+                    check=False,
+                    ui=ui,
+                )
+                if ret_pq.is_file()
+                else None
+            )
+            f_dfw.result()
+            if f_ret is not None:
+                f_ret.result()
+
+    if ui is not None:
+        ui.update("Syncing EduAI prompt catalog, agent version & RAG eval baseline into MLflow 3.x")
+    _docker_exec(
+        eduai_ctr,
+        [
+            "python",
+            "-c",
+            "import sys; sys.path.insert(0, '/app/04-bi-and-analytics/ai_assistant'); "
+            "from prompt_registry import get_prompt_catalog; "
+            "from mlflow_genai import register_eduai_agent_version, sync_catalog_to_mlflow_prompts; "
+            "cat = get_prompt_catalog(); "
+            "mid = register_eduai_agent_version(cat); "
+            "sync_catalog_to_mlflow_prompts(cat, alias='production', agent_model_id=mid)",
+        ],
+        env_vars={"MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow"},
+        check=False,
+        ui=ui,
+    )
+    if ml_chk.returncode != 0:
+        _docker_exec(
+            eduai_ctr,
+            ["python", "/app/scripts/eval_cookbook_rag.py", "--modes", "fts5", "--mlflow"],
+            env_vars={"MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow"},
+            check=False,
+            ui=ui,
+        )
+    return True
+
+
 def _bootstrap_consoles(
     repo_root: Path,
     env: dict[str, str],
@@ -1136,22 +1067,12 @@ def _bootstrap_consoles(
     *,
     dev_mount: bool = False,
 ) -> None:
-    """Bootstrap Superset, OpenMetadata, Frappe, and Tabularis in parallel, then verify Cookbook.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        fresh_seed: Recreate Tabularis containers when lakehouse was freshly seeded.
-        ui: Optional ``StepProgress`` UI controller.
-    """
-    # Announce parallel console bootstrap across all four web backends.
     if ui is None:
-        print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk & Tabularis in parallel...")
+        print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk, Tabularis & MLflow in parallel...")
     else:
-        ui.update("Bootstrapping Superset, OpenMetadata, Frappe & Tabularis in parallel")
+        ui.update("Bootstrapping Superset, OpenMetadata, Frappe, Tabularis & MLflow in parallel")
 
-    # Run Superset, OpenMetadata, Frappe, and Tabularis bootstraps concurrently via 4-worker pool.
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         futures = [
             # Submit all four console bootstrapper threads with shared dev-mount posture.
             pool.submit(_bootstrap_superset, repo_root, env, ui, dev_mount=dev_mount),
@@ -1159,11 +1080,16 @@ def _bootstrap_consoles(
             pool.submit(_bootstrap_frappe, repo_root, env, ui, dev_mount=dev_mount),
             pool.submit(_bootstrap_tabularis, repo_root, env, fresh_seed, ui, dev_mount=dev_mount),
         ]
-        # Propagate any exception raised inside worker threads immediately.
+        f_ml = pool.submit(_bootstrap_ml, repo_root, env, ui, dev_mount=dev_mount)
         for fut in futures:
             fut.result()
+        ml_seeded = bool(f_ml.result())
 
-    # Rebuild/verify static Zensical Cookbook documentation bundle inside `eduai` container.
+    if ml_seeded:
+        if ui is not None:
+            ui.update("Syncing MLflow @champion models into OpenMetadata /mlmodels")
+        _run_bootstrap(repo_root, env, ["sync-openmetadata-mlmodels"], check=False, dev_mount=dev_mount, ui=ui)
+
     if ui is not None:
         ui.update("Verifying EduOSS Cookbook static site")
     # Run `build_cookbook.py` inside `eduai` container so static SOP site matches repo markdown.
@@ -1175,41 +1101,6 @@ def _bootstrap_consoles(
         ui=ui,
     )
 
-    # Inspect optional MLflow container health before attempting initial model registry seeding.
-    mlflow_ctr = _container_name("mlflow")
-    mlflow_status = subprocess.run(
-        ["docker", "inspect", "--format", "{{.State.Health.Status}}", mlflow_ctr],
-        # Capture status non-fatally because the ML profile is optional on low-RAM hosts.
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    # Idempotently seed gateway_dfw_risk_xgboost whenever MLflow is healthy and unpopulated.
-    if mlflow_status.returncode == 0 and mlflow_status.stdout.strip() == "healthy":
-        ml_chk = _run_bootstrap(repo_root, env, ["check-mlflow"], check=False, dev_mount=dev_mount)
-        if ml_chk.returncode != 0:
-            # Update StepProgress status before running baseline XGBoost MLflow registration.
-            if ui is not None:
-                ui.update("Seeding initial MLflow Model Registry run (gateway_dfw_risk_xgboost)")
-            # Execute XGBoost training + MLflow registration inside the Dagster ELT worker.
-            _docker_exec(
-                _container_name("dagster-webserver"),
-                ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
-                # Pass read-only BI snapshot path, internal MLflow URI, and scoped ML MinIO keys.
-                env_vars={
-                    "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
-                    "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
-                    # Route S3 artifact uploads to internal MinIO using scoped ML pipeline IAM keys.
-                    "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
-                    "MINIO_ENDPOINT": "http://minio:9000",
-                    "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
-                    "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
-                },
-                # Keep MLflow baseline seeding best-effort so core consoles remain unblocked.
-                check=False,
-                ui=ui,
-            )
-
 
 def _provision_tabularis_connections(
     repo_root: Path,
@@ -1218,15 +1109,7 @@ def _provision_tabularis_connections(
     *,
     dev_mount: bool = False,
 ) -> None:
-    """Provision full Tabularis (Admin) and isolated IR-only Tabularis (Analyst).
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        ui: Optional ``StepProgress`` UI controller.
-        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
-    """
-    # Sync declarative Tabularis connection specs via ephemeral bootstrap container.
+    """Provision full Tabularis (Admin) and isolated IR-only Tabularis (Analyst)."""
     _run_bootstrap(
         repo_root,
         env,
@@ -1249,12 +1132,6 @@ def _provision_tabularis_connections(
 
 
 def _open_browser(url: str) -> None:
-    """Best-effort OS-native default browser launch for the Landing Portal URL.
-
-    Args:
-        url: Landing Portal HTTPS URL to open.
-    """
-    # Dispatch to Windows `os.startfile`, macOS `open`, or Linux `wslview`/`xdg-open`.
     system = platform.system()
     if system == "Windows":
         # Invoke Windows ShellExecute wrapper when available.
@@ -1272,15 +1149,6 @@ def _open_browser(url: str) -> None:
 
 
 def _local_image_exists(image_ref: str) -> bool:
-    """Return ``True`` when ``image_ref`` is already cached in the local Docker image store.
-
-    Args:
-        image_ref: Full Docker image reference string.
-
-    Returns:
-        ``True`` if ``docker image inspect`` exits zero, else ``False``.
-    """
-    # Run `docker image inspect` quietly and interpret zero exit code as local cache hit.
     res = subprocess.run(
         ["docker", "image", "inspect", image_ref],
         # Suppress stdout/stderr when probing local Docker image cache.
@@ -1299,22 +1167,7 @@ def _ensure_demo_images(
     build: bool,
     ui: StepProgress | None = None,
 ) -> None:
-    """Pull prebuilt GHCR & upstream images first; build unique custom images sequentially without tag races.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Merged Compose environment mapping.
-        profiles: Active Compose profile tuple.
-        build: Force local Docker build of all services with ``build:`` blocks when ``True``.
-        ui: Optional ``StepProgress`` UI controller.
-
-    Returns:
-        ``None``.
-
-    Raises:
-        RuntimeError: If ``EDUOSS_PULL_POLICY=always`` fails to pull required images.
-    """
-    # Render resolved Compose YAML as JSON to inspect service `image` and `build` specs.
+    """Pull prebuilt GHCR & upstream images first; build unique custom images sequentially without tag races."""
     cfg_cmd = [*_compose_cmd(repo_root, profiles=profiles), "config", "--format", "json"]
     cfg_res = subprocess.run(cfg_cmd, cwd=repo_root, env=env, capture_output=True, text=True, check=False)
     services_map: dict[str, dict[str, object]] = {}
@@ -1331,15 +1184,6 @@ def _ensure_demo_images(
             services_map = {}
 
     def _run_cmd(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-        """Execute Compose build/pull command via ``StepProgress`` when active, else directly.
-
-        Args:
-            cmd: Docker Compose command argument list.
-            check: Raise ``CalledProcessError`` on non-zero exit when ``True``.
-
-        Returns:
-            CompletedProcess result from ``StepProgress.run`` or ``subprocess.run``.
-        """
         if ui is not None:
             return ui.run(cmd, cwd=repo_root, env=env, check=check)
         return subprocess.run(cmd, cwd=repo_root, env=env, check=check, text=True)
@@ -1447,22 +1291,7 @@ def _resolve_demo_context(
     pull_policy: str | None = None,
     host: str | None = None,
 ) -> tuple[dict[str, str], tuple[str, ...], str, Path | None, float | None]:
-    """Load ``.env`` + provision manifest + hardware-aware profiles without side effects.
-
-    Args:
-        repo_root: Repository root directory.
-        scale: Requested synthetic seed scale (``"ci"`` or ``"full"``).
-        dry_run: Skip Docker VM memory detection when ``True``.
-        config_path: Optional path to ``eduoss.provision.json``.
-        extra_profiles: Additional Compose profile names requested via CLI.
-        duckdb_memory_limit: Optional DuckDB memory limit override.
-        ollama_model: Optional Ollama model tag override.
-        pull_policy: Optional image pull policy override.
-
-    Returns:
-        Tuple ``(env_dict, active_profiles, effective_scale, resolved_cfg_path, mem_gib)``.
-    """
-    # Load `.env`, probe Docker VM RAM unless dry-run, and discover optional `PROVISION_CONFIG`.
+    """Load `.env` + provision manifest + hardware-aware profiles without side effects."""
     file_env = _load_env_file(repo_root)
     mem_gib = None if dry_run else _get_docker_mem_gib()
     resolved_cfg_path = config_path
@@ -1535,17 +1364,6 @@ def _gpu_overlay_files(
     *,
     dry_run: bool = False,
 ) -> tuple[str, ...]:
-    """Return NVIDIA GPU Compose overlay path only when ``gpu`` profile and runtime are active.
-
-    Args:
-        repo_root: Repository root directory.
-        active_profiles: Enabled Compose profile tuple.
-        dry_run: Skip live NVIDIA daemon inspection when ``True``.
-
-    Returns:
-        Single-element tuple with GPU overlay path when supported, else empty tuple.
-    """
-    # Skip NVIDIA runtime detection if `gpu` profile wasn't requested or in dry-run mode.
     if "gpu" not in active_profiles or dry_run:
         return ()
     overlay_rel = "deploy/docker-compose.gpu-nvidia.yml"
@@ -1558,15 +1376,7 @@ def _gpu_overlay_files(
 
 
 def _is_demo_loopback_tls(env: dict[str, str]) -> bool:
-    """Return ``True`` only when running demo mode with internal TLS on ``localhost``/``127.0.0.1``.
-
-    Args:
-        env: Active merged environment dictionary.
-
-    Returns:
-        ``True`` if persistent loopback demo CA overlay applies, else ``False``.
-    """
-    # Enable persistent loopback Root CA only in demo/internal-TLS localhost launches.
+    """Return True only when running demo mode with internal TLS on localhost/127.0.0.1."""
     return (
         (env.get("EDUOSS_ENV") or "demo").strip().lower() == "demo"
         and (env.get("EDUOSS_SECURITY_PROFILE") or "demo").strip().lower() == "demo"
@@ -1581,22 +1391,7 @@ def ensure_demo_local_ca(
     *,
     rotate: bool = False,
 ) -> dict[str, Path]:
-    """Ensure a persistent user-local ECDSA Root CA and Caddy PKI snippet exist.
-
-    Generates an ECDSA P-256 Root CA outside the repository (default
-    ``~/.eduoss/demo-tls/``) so ``make demo-reset`` preserves browser/keychain
-    trust across volume wipes while still rotating Caddy leaf certs.
-
-    Args:
-        tls_dir: Optional directory override for ``root.crt``, ``root.key``, and
-            ``demo-pki.caddy``.
-        rotate: Force regeneration of the Root CA keypair and certificate.
-
-    Returns:
-        Dictionary mapping ``"dir"``, ``"cert"``, ``"key"``, and ``"caddy"`` to
-        their resolved filesystem paths.
-    """
-    # Resolve target directory and restrict private CA directory to owner-only on POSIX.
+    """Ensure a persistent user-local ECDSA Root CA and Caddy PKI snippet exist outside the repo."""
     target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
     target.mkdir(parents=True, exist_ok=True)
     # Make public Root CA cert world-readable (0644) for Caddy/host verification.
@@ -1713,15 +1508,7 @@ def ensure_demo_local_ca(
 
 
 def _is_loopback_or_lan_demo_host(domain: str) -> bool:
-    """Return ``True`` only for loopback, ``.local`` mDNS LAN hosts, or private RFC 1918 IPs.
-
-    Args:
-        domain: Target hostname or IP literal.
-
-    Returns:
-        ``True`` if local demo TLS is safe for this host, ``False`` for public campus domains.
-    """
-    # Allow loopback literals and `.localhost` / `.local` mDNS LAN hostnames.
+    """Return True only for loopback, `.local` mDNS LAN hosts, or private RFC 1918 IPs (never public domains)."""
     host = domain.strip().lower().strip("[]")
     if host in {"", "localhost", "127.0.0.1", "::1"} or host.endswith((".localhost", ".local")):
         return True
@@ -1734,15 +1521,7 @@ def _is_loopback_or_lan_demo_host(domain: str) -> bool:
 
 
 def _is_demo_internal_tls(env: dict[str, str]) -> bool:
-    """Return ``True`` when running demo mode with internal TLS on loopback or a LAN dev host.
-
-    Args:
-        env: Effective Compose environment dictionary.
-
-    Returns:
-        ``True`` when the local demo TLS overlay should be mounted.
-    """
-    # Require demo env, demo security profile, internal TLS mode, and a local/LAN host.
+    """Return True when running demo mode with internal TLS on loopback or a local LAN dev host."""
     return (
         (env.get("EDUOSS_ENV") or "demo").strip().lower() == "demo"
         and (env.get("EDUOSS_SECURITY_PROFILE") or "demo").strip().lower() == "demo"
@@ -1758,16 +1537,6 @@ def _demo_tls_overlay_files(
     *,
     dry_run: bool = False,
 ) -> tuple[str, ...]:
-    """Return optional demo TLS Compose overlay path and sync the local CA and localhost redirect.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Mutable Compose environment mapping updated with ``EDUOSS_DEMO_TLS_DIR``.
-        dry_run: When ``True``, skip filesystem mutations while still returning overlay files.
-
-    Returns:
-        Tuple containing ``deploy/docker-compose.demo-tls.yml`` when active, else empty tuple.
-    """
     if not _is_demo_internal_tls(env):
         return ()
     overlay_rel = "deploy/docker-compose.demo-tls.yml"
@@ -1788,24 +1557,8 @@ def _demo_tls_overlay_files(
 
 
 def _cert_matches_eduoss_demo_ca(cert: x509.Certificate) -> bool:
-    """Return ``True`` only when both Subject and Issuer match EduOSS Local Demo Authority.
-
-    Args:
-        cert: Parsed X.509 certificate object.
-
-    Returns:
-        ``True`` if both Subject and Issuer equal ``("EduOSS Local Demo", "EduOSS Demo Local Authority")``.
-    """
+    """Return True only when both Subject and Issuer match EduOSS Local Demo Authority."""
     def _attrs(name: x509.Name) -> tuple[str | None, str | None]:
-        """Extract Organization and CommonName attributes from an X.509 Name.
-
-        Args:
-            name: X.509 Distinguished Name object.
-
-        Returns:
-            Tuple ``(organization_name, common_name)``.
-        """
-        # Read Organization and CommonName OIDs from the X.509 Name.
         orgs = name.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
         cns = name.get_attributes_for_oid(NameOID.COMMON_NAME)
         # Return `(Organization, CommonName)` tuple with None for missing OIDs.
@@ -1823,21 +1576,7 @@ def _cleanup_stale_macos_demo_ca_certs(
     *,
     login_keychain: Path | None = None,
 ) -> list[str]:
-    """Delete superseded EduOSS Demo Local Authority certs from login keychain.
-
-    Strictly verifies both Subject and Issuer match ``("EduOSS Local Demo",
-    "EduOSS Demo Local Authority")`` and never touches the System keychain,
-    keeping only the active SHA-256 fingerprint matching ``keep_cert``.
-
-    Args:
-        keep_cert: Active Root CA PEM file whose SHA-256 fingerprint is retained.
-        login_keychain: Optional keychain file override (defaults to user
-            ``~/Library/Keychains/login.keychain-db``).
-
-    Returns:
-        List of deleted SHA-256 certificate fingerprints (uppercase hex).
-    """
-    # Skip keychain cleanup outside macOS or when user login keychain doesn't exist.
+    """Delete superseded EduOSS Demo Local Authority certs from login.keychain-db only."""
     if platform.system() != "Darwin":
         return []
     # Default to current user's login keychain database when omitted.
@@ -1905,15 +1644,7 @@ def _cleanup_stale_macos_demo_ca_certs(
 
 
 def _ensure_macos_login_keychain_trust(ca_cert: Path) -> tuple[bool, str | None]:
-    """Trust the local demo Root CA in macOS user login keychain (no sudo); returns ``(trusted, fallback_hint)``.
-
-    Args:
-        ca_cert: Path to the local demo Root CA certificate PEM file.
-
-    Returns:
-        Tuple ``(trusted_bool, manual_command_hint_or_none)``.
-    """
-    # Skip non-macOS hosts or missing CA certificate files.
+    """Trust the local demo Root CA in macOS user login keychain (no sudo); returns (trusted, fallback_hint)."""
     if platform.system() != "Darwin" or not ca_cert.is_file():
         return False, None
     # Prune stale Demo CA certs from login keychain before verifying trust.
@@ -1950,16 +1681,7 @@ def _ensure_macos_login_keychain_trust(ca_cert: Path) -> tuple[bool, str | None]
 
 
 def _macos_ca_trust_hint(repo_root: Path, env: dict[str, str]) -> str | None:
-    """Export Caddy's internal Root CA on macOS and ensure/explain trust for Safari.
-
-    Args:
-        repo_root: Repository root directory.
-        env: Active merged environment mapping.
-
-    Returns:
-        Manual trust command hint string if untrusted, else ``None``.
-    """
-    # Skip outside macOS or when TLS mode uses public ACME certificates instead of internal PKI.
+    """Export Caddy's internal Root CA on macOS and ensure/explain trust for Safari."""
     if platform.system() != "Darwin":
         return None
     tls_mode = (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
@@ -2014,27 +1736,7 @@ def demo_up(
     dev_mount: bool = False,
     host: str | None = None,
 ) -> dict[str, object]:
-    r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis).
-
-    Args:
-        repo_root: Repository root directory.
-        scale: Synthetic SIS seed scale (``"ci"`` or ``"full"``).
-        open_browser: Launch OS browser pointing to the Landing Portal when live.
-        build: Rebuild custom container images locally instead of pulling prebuilt GHCR images.
-        dry_run: Return resolved configuration and Compose command without mutating containers.
-        config_path: Optional path to declarative ``eduoss.provision.json``.
-        extra_profiles: Extra Compose profiles appended to active profile list.
-        duckdb_memory_limit: Optional ``EDUOSS_DUCKDB_MEM_LIMIT`` override.
-        ollama_model: Optional ``OLLAMA_MODEL`` override.
-        pull_policy: Optional ``EDUOSS_PULL_POLICY`` override.
-
-    Returns:
-        Summary dictionary containing ``dry_run``, ``project``, and ``portal_url``.
-
-    Raises:
-        RuntimeError: If Caddy HTTPS healthcheck or Dex OIDC discovery times out.
-    """
-    # Auto-bootstrap `.env` via `eduoss_cli.py` on fresh clones before resolving context.
+    r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
     if not dry_run and not _load_env_file(repo_root):
         subprocess.run([sys.executable, str(repo_root / "scripts" / "eduoss_cli.py"), "bootstrap"], cwd=repo_root, check=True)
 
@@ -2253,14 +1955,7 @@ def demo_pull(
     config_path: Path | None = None,
     extra_profiles: tuple[str, ...] = (),
 ) -> None:
-    """Force-pull latest GHCR & upstream images for all active demo profiles.
-
-    Args:
-        repo_root: Repository root directory.
-        config_path: Optional path to ``eduoss.provision.json``.
-        extra_profiles: Extra Compose profiles included in the pull.
-    """
-    # Resolve active demo context with `pull_policy="always"` and pull all images.
+    """Force-pull latest GHCR & upstream images for all active demo profiles."""
     env, active_profiles, _, _, _ = _resolve_demo_context(
         repo_root,
         config_path=config_path,
@@ -2291,12 +1986,6 @@ def demo_pull(
 
 
 def _clean_dlt_staging_dirs(repo_root: Path) -> None:
-    """Remove host bind-mounted ``dlt`` staging and temporary directories under ``data/``.
-
-    Args:
-        repo_root: Repository root directory containing ``data/``.
-    """
-    # Wipe `.dlt-staging` and `.tmp` so stale normalize packages never wedge fresh runs.
     data_dir = repo_root / "data"
     for rel in (".dlt-staging", ".tmp"):
         target = data_dir / rel
@@ -2306,12 +1995,6 @@ def _clean_dlt_staging_dirs(repo_root: Path) -> None:
 
 
 def _clean_demo_data_artifacts(repo_root: Path) -> None:
-    """Clear bind-mounted demo databases, ``dlt`` staging, markers, and exports on reset.
-
-    Args:
-        repo_root: Repository root directory containing ``data/``.
-    """
-    # Delegate full runtime cleanup to the shared CLI helper after clearing dlt staging dirs.
     from scripts.eduoss_cli import clean_runtime_data
 
     _clean_dlt_staging_dirs(repo_root)
@@ -2319,15 +2002,7 @@ def _clean_demo_data_artifacts(repo_root: Path) -> None:
 
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_ca: bool = False) -> None:
-    """Stop/remove the unified turnkey Portal stack (``eduoss_demo``).
-
-    Args:
-        repo_root: Repository root directory containing ``deploy/docker-compose.prod.yml``.
-        remove_volumes: When ``True``, pass ``-v`` to wipe named volumes and host demo artifacts.
-        rotate_ca: When ``True`` with ``remove_volumes``, remove local demo Root CA files and
-            purge stale macOS login-keychain trust entries.
-    """
-    # Build Compose down command spanning all production profiles so optional containers stop cleanly.
+    """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
     cmd = [*_compose_cmd(repo_root, profiles=ALL_PROD_PROFILES), "down"]
     if remove_volumes:
         cmd.append("-v")
@@ -2363,12 +2038,6 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_
 
 
 def main() -> int:
-    """CLI entry point for turnkey ``up``, ``pull``, ``down``, and ``reset`` demo lifecycle commands.
-
-    Returns:
-        Exit status code ``0``.
-    """
-    # Parse demo lifecycle subcommand and Compose/tuning CLI flags.
     parser = argparse.ArgumentParser(description="Manage the turnkey edu-oss Portal + Dex OIDC demo stack.")
     parser.add_argument("action", choices=("up", "pull", "down", "reset"), help="Lifecycle action")
     parser.add_argument("--config", type=Path, default=None, help="Path to declarative eduoss.provision.json")

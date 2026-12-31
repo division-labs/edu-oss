@@ -1120,6 +1120,65 @@ class SanitizationCertificate(BaseModel):
         return values
 
 
+class MlflowExperimentSpec(BaseModel):
+    """Composable Pydantic v2 contract for MLflow experiment metadata and taxonomy-resolved governance tags."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=128)
+    description: str = Field(default="", max_length=1000)
+    sensitivity_level: str = Field(default="", max_length=64)
+    ferpa_tier: str = Field(default="", max_length=64)
+    ml_family: str = Field(default="", max_length=64)
+    domain_owner: str = Field(default="", max_length=96)
+    extra_tags: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, val: str) -> str:
+        cleaned = val.strip()
+        if not cleaned:
+            raise ValueError("MLflow experiment name must be non-empty.")
+        return cleaned
+
+    def to_experiment_tags(self) -> dict[str, str]:
+        """Build canonical MLflow experiment tag dictionary omitting empty fields."""
+        tags: dict[str, str] = {str(k): str(v) for k, v in self.extra_tags.items() if str(v).strip()}
+        if self.sensitivity_level.strip():
+            tags.setdefault("sensitivity_level", self.sensitivity_level.strip())
+        if self.ferpa_tier.strip():
+            tags.setdefault("ferpa_tier", self.ferpa_tier.strip())
+        if self.ml_family.strip():
+            tags.setdefault("ml_family", self.ml_family.strip())
+        if self.domain_owner.strip():
+            tags.setdefault("domain_owner", self.domain_owner.strip())
+        return tags
+
+
+class MlflowChampionModelRecord(BaseModel):
+    """Typed MLflow 3.x `@champion` registered model summary shared by REST & OpenMetadata sync."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=160)
+    version: str = Field(default="1", min_length=1, max_length=32)
+    run_id: str = Field(default="", max_length=128)
+    algorithm: str = Field(default="XGBoost", min_length=1, max_length=128)
+    target: str = Field(default="risk_score", min_length=1, max_length=128)
+    description: str = Field(default="", max_length=2000)
+    input_tables: tuple[str, ...] = ()
+    output_table: str = Field(default="", max_length=160)
+    domain_owner: str = Field(default="", max_length=96)
+    sensitivity_level: str = Field(default="", max_length=64)
+    ferpa_tier: str = Field(default="", max_length=64)
+    fairlearn_status: Literal["PASS", "ALERT", "UNAUDITED"] = "UNAUDITED"
+    demographic_parity_diff: float | None = None
+    max_psi: float | None = None
+    roc_auc: float | None = None
+    source_url: str = Field(default="", max_length=512)
+    storage: str = Field(default="", max_length=512)
+
+
 class ExportBundleManifest(BaseModel):
     """Shared provenance manifest for statutory vaults (#292), unified exports (#349), off-ramp (#350), and support (#355)."""
 

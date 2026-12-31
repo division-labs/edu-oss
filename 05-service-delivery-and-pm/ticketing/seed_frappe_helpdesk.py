@@ -57,13 +57,7 @@ COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
 
 
 def resolve_public_urls() -> dict[str, str]:
-    """Resolve browser-facing public URLs, falling back to internal/local URLs in dev.
-
-    Returns:
-        Dictionary mapping service keys (``frappe``, ``superset``, ``dagster``,
-        ``openmetadata``, ``cookbook``, ``eduai``) to public base URLs.
-    """
-    # Read internal service base URLs first as dev/localhost fallbacks.
+    """Resolve browser-facing public URLs, falling back to internal/local URLs in dev."""
     frappe_base = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     superset_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     dagster_base = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
@@ -119,23 +113,9 @@ class FrappeClient(SharedFrappeClient):
     """Domain-specific Frappe Helpdesk client extending SharedFrappeClient for seeding teams, tickets & UI."""
 
     def __init__(self, base_url: str, username: str, password: str) -> None:
-        """Authenticate a persistent ``requests.Session`` against Frappe Helpdesk.
-
-        Args:
-            base_url: Frappe Helpdesk HTTP base URL.
-            username: Service account username (e.g., ``"Administrator"``).
-            password: Service account password.
-        """
         super().__init__(base_url, username, password, timeout=30)
 
     def ensure_team(self, team_name: str, members: list[str] | None = None) -> None:
-        """Create or update an ``HD Team`` queue with its assigned agent members.
-
-        Args:
-            team_name: Canonical Frappe ``HD Team`` name (e.g., ``"ir-core-analytics"``).
-            members: Optional list of Frappe user emails assigned to the team.
-        """
-        # Format child table rows for Frappe `HD Team.users` field.
         users = [{"user": u} for u in (members or ["Administrator"])]
         # Query existing `HD Team` document matching `team_name`.
         r = self.session.get(
@@ -177,21 +157,6 @@ class FrappeClient(SharedFrappeClient):
         *,
         overwrite_existing: bool = False,
     ) -> str:
-        """Idempotently upsert a seeded ``HD Ticket`` matching ``subject`` and ``description``.
-
-        Args:
-            subject: Ticket subject line.
-            description: Ticket Markdown/plain-text body.
-            priority: Frappe priority (``Urgent``, ``High``, ``Medium``, ``Low``).
-            agent_group: Target ``HD Team`` queue name.
-            raised_by: Requester email address.
-            status: Desired workflow status (e.g., ``Open``, ``In Progress``, ``QA``).
-            ticket_type: Frappe ``HD Ticket Type`` label.
-
-        Returns:
-            Frappe ``HD Ticket`` document name/ID string.
-        """
-        # Assemble complete `HD Ticket` creation payload.
         payload = {
             "subject": subject,
             "description": description,
@@ -250,12 +215,6 @@ class FrappeClient(SharedFrappeClient):
         return tname
 
     def ensure_ticket_assignment(self, ticket_id: str, assignee: str = "ir_analyst@eduoss.local") -> None:
-        """Assign ``ticket_id`` to ``assignee`` via Frappe's ``assign_to.add`` RPC.
-
-        Args:
-            ticket_id: Target ``HD Ticket`` document name.
-            assignee: Frappe user email to assign.
-        """
         self.session.post(
             f"{self.base_url}/api/method/frappe.desk.form.assign_to.add",
             json={"doctype": "HD Ticket", "name": ticket_id, "assign_to": [assignee]},
@@ -269,15 +228,6 @@ class FrappeClient(SharedFrappeClient):
         commented_by: str = "ir_analyst@eduoss.local",
         is_pinned: int = 0,
     ) -> None:
-        """Append an internal ``HD Ticket Comment`` if not already present.
-
-        Args:
-            ticket_id: Parent ``HD Ticket`` ID.
-            content: Comment body text.
-            commented_by: Author Frappe user email.
-            is_pinned: ``1`` to pin comment in Helpdesk UI, else ``0``.
-        """
-        # Fetch existing comments and skip insert when matching 40-char prefix exists.
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Ticket Comment",
             # Filter existing internal comments belonging to `ticket_id`.
@@ -318,16 +268,6 @@ class FrappeClient(SharedFrappeClient):
         sender: str = "ir_analyst@eduoss.local",
         sent_or_received: str = "Sent",
     ) -> None:
-        """Append an outbound/inbound ``Communication`` email reply onto ``ticket_id``.
-
-        Args:
-            ticket_id: Parent ``HD Ticket`` ID.
-            subject: Base ticket subject prefixed with ``Re: ``.
-            content: Reply body text.
-            sender: Sender email address.
-            sent_or_received: ``"Sent"`` or ``"Received"``.
-        """
-        # Deduplicate replies against existing Communications on the ticket.
         r = self.session.get(
             f"{self.base_url}/api/resource/Communication",
             # Query Email/Communication records linked to `HD Ticket` `ticket_id`.
@@ -372,17 +312,6 @@ class FrappeClient(SharedFrappeClient):
         parent_article_category: str | None = None,
         is_group: int = 0,
     ) -> str:
-        """Create or update an ``HD Article Category`` (including optional subcategory hierarchy).
-
-        Args:
-            category_name: Human-readable Knowledge Base category title.
-            parent_article_category: Optional parent ``HD Article Category`` name for subcategories.
-            is_group: ``1`` when this category serves as a parent container for subcategories.
-
-        Returns:
-            Frappe document name of the created or existing ``HD Article Category``.
-        """
-        # Query existing HD Article Category by human-readable category_name.
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
             # Filter by exact category_name so repeated seeding stays idempotent.
@@ -426,20 +355,6 @@ class FrappeClient(SharedFrappeClient):
         placeholders: Mapping[str, str] | None = None,
         overwrite_existing: bool = True,
     ) -> str:
-        """Create or update a published ``HD Article`` rendered from Markdown to TipTap HTML.
-
-        Args:
-            title: Article heading used as natural lookup key.
-            markdown_text: Source Markdown body with optional template placeholders.
-            category: Target ``HD Article Category`` document name.
-            visibility: Frappe v16 visibility scope (``Customers`` or ``Private``).
-            placeholders: Optional placeholder map expanded before HTML conversion.
-            overwrite_existing: When ``False``, preserve existing live UI edits.
-
-        Returns:
-            Frappe document name of the created or existing ``HD Article``.
-        """
-        # Convert Markdown source into Frappe TipTap-compatible HTML and check for existing title.
         html_content = render_tiptap_html(markdown_text, placeholders=placeholders)
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article",
@@ -521,11 +436,7 @@ class FrappeClient(SharedFrappeClient):
         *,
         keep_categories: set[str] | None = None,
     ) -> None:
-        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items.
-
-        Args:
-            keep_categories: Category names preserved from empty-category deletion.
-        """
+        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items (#298)."""
         for subject in ("Welcome to Helpdesk",):
             # Search stock tickets matching boilerplate subject string.
             r = self.session.get(
@@ -810,8 +721,7 @@ class FrappeClient(SharedFrappeClient):
         ).raise_for_status()
 
     def ensure_survey_custom_fields(self) -> None:
-        """Seed all 5 intake-schema Custom Fields, HD Ticket defaults, and Default ticket template."""
-        # Build Frappe `depends_on` formulas scoping each intake schema to its Ticket Type.
+        """Seed all 5 intake-schema Custom Fields, HD Ticket defaults, Default template & New Ticket UX script."""
         cond_adhoc = "eval:doc.ticket_type=='Ad-Hoc Data Request'"
         cond_bug = "eval:doc.ticket_type=='Dashboard Access or Bug'"
         cond_ext_srv = "eval:doc.ticket_type=='External Institutional Survey'"
@@ -1253,16 +1163,6 @@ class FrappeClient(SharedFrappeClient):
         teams: list[str] | None = None,
         overwrite_existing: bool = True,
     ) -> None:
-        """Create or update a Frappe ``HD Saved Reply`` macro respecting dual-mode custody.
-
-        Args:
-            title: Saved Reply display title and document name.
-            message: TipTap-safe HTML reply body.
-            scope: Frappe scope (``Global`` or ``Team``).
-            teams: Optional list of ``HD Team`` names when ``scope == "Team"``.
-            overwrite_existing: When ``False``, preserve existing live UI edits.
-        """
-        # Look up existing Saved Reply by exact title before deciding POST vs. PUT.
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Saved Reply",
             # Match by document name so updates stay idempotent across re-seeds.
@@ -1294,8 +1194,7 @@ class FrappeClient(SharedFrappeClient):
         ).raise_for_status()
 
     def ensure_pm_dashboard(self) -> None:
-        """Create Number Cards and Dashboard Charts for ``/app/hd-ticket/view/dashboard``."""
-        # Define three top-row KPI Number Cards summarizing open, urgent, and closed tickets.
+        """Create Number Cards and Dashboard Charts for /app/hd-ticket/view/dashboard."""
         cards = [
             {
                 # KPI 1: Open / In Progress / QA ticket count card.
@@ -1593,12 +1492,7 @@ class FrappeClient(SharedFrappeClient):
             ).raise_for_status()
 
     def ensure_persona_users(self) -> list[str]:
-        r"""Provision campus persona accounts with role-scoped Helpdesk vs. Agent permissions.
-
-        Returns:
-            List of provisioned Frappe user email addresses.
-        """
-        # Define System Users (IR Analyst, Platform Admin) and Website Customers (Provost, Dean).
+        r"""Provision campus persona accounts with role-scoped Helpdesk vs. Agent permissions."""
         personas = [
             {
                 # IR Analyst Desk persona (`Agent` + `Agent Manager`).
@@ -1779,8 +1673,6 @@ class FrappeClient(SharedFrappeClient):
             )
 
     def ensure_kanban_board(self) -> None:
-        """Expose list-view pill fields, upsert ``EduOSS Triage Board``, and inject CSS/JS."""
-        # Mark `agent_group` and `ticket_type` as `in_list_view=1` so Kanban cards render them.
         for field_name in ("agent_group", "ticket_type"):
             ps_name = f"HD Ticket-{field_name}-in_list_view"
             # Build Property Setter payload enabling `in_list_view` on `HD Ticket`.
@@ -1956,11 +1848,7 @@ class FrappeClient(SharedFrappeClient):
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
-    """Resolve live Superset SQL Lab Saved Query URLs by label (best-effort).
-
-    Returns:
-        Mapping from Saved Query label to Superset SQL Lab deep-link URL.
-    """
+    """Resolve live Superset SQL Lab Saved Query URLs by label (best-effort)."""
     try:
         # Log in to Superset API with short 5s timeout (best-effort during seeding).
         sess = requests.Session()
@@ -1990,12 +1878,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def resolve_kb_placeholders() -> dict[str, str]:
-    """Build KB article and Saved Reply URL/contact placeholders via ``scripts/service_urls.py``.
-
-    Returns:
-        Mapping of template placeholder tokens to topology-aware URLs and campus contacts.
-    """
-    # Derive Frappe origin from ticket-context URL so KB links match active portal/link modes.
+    """Build KB article and Saved Reply URL/contact placeholders via scripts/service_urls.py."""
     frappe_help_url = resolve_service_url("helpdesk", "/helpdesk", context="ticket", use_demo_sso=False)
     frappe_origin = _origin_for_prefixed_url(frappe_help_url, "/helpdesk")
     return {
@@ -2021,8 +1904,6 @@ def resolve_kb_placeholders() -> dict[str, str]:
 
 
 def main() -> None:
-    """Bootstrap Frappe Helpdesk teams, SLAs, KB articles, Saved Replies, and demo tickets."""
-    # Authenticate Frappe client, complete setup wizard, and enforce Light theme.
     client = FrappeClient(FRAPPE_URL, FRAPPE_USER, FRAPPE_PASSWORD)
     client.ensure_system_settings_and_light_theme()
     is_prod = is_production_env()
@@ -2138,8 +2019,6 @@ def main() -> None:
     sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", sup_sqllab_fallback)
 
     def _cookbook_href(path: str) -> str:
-        """Resolve a Cookbook page link in ticket context."""
-        # Delegate to shared service_urls resolver for path/subdomain/email portability.
         return resolve_service_url("cookbook", path, context="ticket")
 
     # Seed realistic demo tickets only outside production/standup environments.
@@ -2554,9 +2433,8 @@ def main() -> None:
                     deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
                     # Provide ticket-context links to Hub, Kanban, Superset, and OpenMetadata.
                     links=(
-                        ("EduOSS Hub", hub_href),
-                        ("EduOSS Kanban Board", kanban_href),
-                        # Link admissions funnel dashboard and Slate CRM governance metadata.
+                        ("Frappe Hub", hub_href),
+                        ("Frappe Kanban Board", kanban_href),
                         ("Superset Admissions Funnel", sup_dash_url),
                         ("OpenMetadata: Slate CRM API", om_href),
                     ),

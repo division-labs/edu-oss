@@ -31,15 +31,6 @@ _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
 
 def _is_mlflow_enabled() -> bool:
-    """Return whether MLflow link/status should appear on the Platform Portal.
-
-    Supports explicit boolean overrides via ``EDUOSS_ML_ENABLED`` or ``"auto"``
-    probing with a 15-second in-memory TTL cache against ``MLFLOW_TRACKING_URI``.
-
-    Returns:
-        ``True`` when MLflow is explicitly enabled or reachable in ``auto`` mode.
-    """
-    # Check explicit boolean disable/enable flags before falling back to `auto` probing.
     raw = os.getenv("EDUOSS_ML_ENABLED", "").strip().lower()
     if raw in {"0", "false", "no"}:
         return False
@@ -84,26 +75,7 @@ def render_portal_html(
     ml_enabled_override: bool | None = None,
     console_levels: dict[str, str] | None = None,
 ) -> str:
-    r"""Render the lightweight EduOSS Platform Landing Portal (``/`` behind Caddy).
-
-    Args:
-        role: Active RBAC persona gating visible console links & badges.
-        eduoss_env: Optional runtime environment override (``demo``, ``sandbox``, ``production``).
-        domain: Optional base platform domain for subdomain routing.
-        subdomain_mode: When ``True``, links resolve to ``https://<sub>.<domain>/``
-            instead of path prefixes (``/eduai/``, ``/superset/``).
-        default_env: Fallback ``EDUOSS_ENV`` when env var is unset.
-        default_security_profile: Fallback ``EDUOSS_SECURITY_PROFILE``.
-        calendar_provider: Optional callable returning active/upcoming institutional
-            calendar summary dicts.
-        ml_enabled_override: Optional boolean override for MLflow card availability.
-        console_levels: Optional mapping of console keys to effective access levels
-            (``"none"``, ``"read"``, ``"write"``, ``"admin"``) from composable RBAC.
-
-    Returns:
-        Complete rendered HTML document string for the Platform Portal.
-    """
-    # Resolve active runtime environment and security profile to gate demo SSO shortcuts.
+    r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "demo"
     sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else default_security_profile).strip().lower()
     use_demo_sso = active_env == "demo" and sec_prof != "standup"
@@ -115,17 +87,6 @@ def render_portal_html(
     ml_enabled = _is_mlflow_enabled() if ml_enabled_override is None else ml_enabled_override
 
     def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
-        """Resolve a Portal card link consistently across path, demo SSO, and subdomain modes.
-
-        Args:
-            subpath: Canonical path-mode route.
-            subdomain: Logical service key registered in ``brand_tokens``.
-            subdomain_path: Optional path suffix when subdomain routing is active.
-
-        Returns:
-            Resolved href string safe for anchor tags.
-        """
-        # Pick the subdomain-relative path when subdomain routing is enabled.
         target = subdomain_path if subdomain_mode else subpath
         # Delegate to the single-source URL resolver so SSO bridges stay root-relative.
         return resolve_service_url(
@@ -179,8 +140,7 @@ def render_portal_html(
             None,
         ),
         (
-            # EduOSS Triage Kanban board scoped to admin and IR analysts.
-            "EduOSS Kanban",
+            "Frappe Kanban",
             "Scrumban WIP limits, steward queues & triage",
             svc_href("/kanban/", "helpdesk", "/kanban/"),
             # Kanban pill label, icon key, and authorized staff roles.
@@ -190,8 +150,7 @@ def render_portal_html(
             None,
         ),
         (
-            # EduOSS Hub Frappe analyst workspace scoped to Admin and IR Analysts.
-            "EduOSS Hub",
+            "Frappe Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
             svc_href("/hub/", "helpdesk", "/hub/"),
             # Hub pill label, icon key, and authorized staff roles.
@@ -271,16 +230,6 @@ def render_portal_html(
     }
 
     def _console_allowed(icon_key: str, allowed_roles: set[str]) -> bool:
-        """Determine whether the current principal may launch a given portal console.
-
-        Args:
-            icon_key: Portal icon identifier mapped to a canonical RBAC console key.
-            allowed_roles: Legacy fallback set of role slugs permitted for the console.
-
-        Returns:
-            ``True`` when the console is enabled and permitted for the active principal.
-        """
-        # Always suppress MLflow when the optional `--profile ml` service is inactive.
         if icon_key == "ml" and not ml_enabled:
             return False
         # Prefer explicit composable RBAC console access levels when supplied by caller.
@@ -292,12 +241,6 @@ def render_portal_html(
         return role in allowed_roles
 
     def _render_hero_cards() -> str:
-        """Render the top 2-column hero cards (EduAI & Superset) with role gating.
-
-        Returns:
-            Concatenated HTML markup for the two featured hero console cards.
-        """
-        # Accumulate HTML strings for each featured console in display order.
         out: list[str] = []
         for idx, (title, desc, href, tag, meta_note, icon_key, allowed_roles, _) in enumerate(featured_consoles):
             svg = icons.get(icon_key, "")
@@ -342,16 +285,6 @@ def render_portal_html(
         return "\n".join(out)
 
     def _render_list_rows(console_list: Sequence[tuple[str, str, str, str, str, set[str], tuple[str, str] | None]]) -> str:
-        """Render compact bento list rows for Workspace and Engineering modules.
-
-        Args:
-            console_list: Sequence of console descriptor tuples ``(title, desc,
-                href, tag, icon_key, allowed_roles, sub_action)``.
-
-        Returns:
-            Concatenated HTML markup for all rows in the bento card.
-        """
-        # Accumulate active or disabled `.app-row` elements for the given console group.
         out: list[str] = []
         for title, desc, href, tag, icon_key, allowed_roles, sub_action in console_list:
             svg = icons.get(icon_key, "")
@@ -467,15 +400,6 @@ def render_portal_html(
     ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
     def _fmt_short_range(start_s: str, end_s: str) -> str:
-        """Format ISO start/end dates into compact ``Mon D–D`` range labels.
-
-        Args:
-            start_s: ISO-8601 start date string.
-            end_s: ISO-8601 end date string.
-
-        Returns:
-            Compact display range string (e.g., ``"Oct 15"`` or ``"Oct 15–18"``).
-        """
         try:
             # Parse ISO start/end strings and collapse identical or same-month dates.
             sd = _date.fromisoformat(start_s)
@@ -491,16 +415,6 @@ def render_portal_html(
             return f"{start_s} .. {end_s}"
 
     def _rel_badge(start_s: str, end_s: str, is_active: bool) -> tuple[str, bool]:
-        """Return ``(badge_text, is_imminent_highlight)`` relative to ``ref_dt``.
-
-        Args:
-            start_s: ISO-8601 event start date.
-            end_s: ISO-8601 event end date.
-            is_active: Whether the event is currently active on ``ref_dt``.
-
-        Returns:
-            Tuple ``(badge_text, highlight_soon)``.
-        """
         try:
             # Parse ISO boundary dates to compute remaining or lead days vs `ref_dt`.
             sd = _date.fromisoformat(start_s)
@@ -540,17 +454,6 @@ def render_portal_html(
     }
 
     def _render_cal_chips(events_list: list[dict[str, object]], empty_msg: str, *, is_active: bool) -> str:
-        """Render up to 3 compact milestone rows for Active or Upcoming panes.
-
-        Args:
-            events_list: Ordered list of calendar event dictionaries.
-            empty_msg: Placeholder label when ``events_list`` is empty.
-            is_active: Controls whether badges count down to ``end_date`` or ``start_date``.
-
-        Returns:
-            HTML string containing formatted calendar rows or empty placeholder.
-        """
-        # Render muted empty-state text when no calendar milestones exist.
         if not events_list:
             return f'<span class="cal-empty">{html.escape(empty_msg)}</span>'
         items: list[str] = []

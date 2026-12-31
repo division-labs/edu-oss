@@ -26,20 +26,7 @@ def filter_provost_role_permissions(
     alpha_perm_ids: list[int],
     bi_db_name: str = "eduoss_duckdb_bi",
 ) -> list[int]:
-    """Scope ``EduOSS_Provost`` strictly to the L1/L2 BI database.
-
-    Strips wildcard ``all_database_access`` and ``all_datasource_access`` grants so
-    executive users cannot browse unit-record Analyst databases.
-
-    Args:
-        all_perms: Full list of Superset permission-resource records.
-        alpha_perm_ids: Baseline permission IDs inherited from the ``Alpha`` role.
-        bi_db_name: Superset database name permitted for executive BI queries.
-
-    Returns:
-        Sorted list of unique permission IDs assigned to ``EduOSS_Provost``.
-    """
-    # Collect wildcard database/datasource permission IDs to strip from Alpha.
+    """Scope EduOSS_Provost strictly to L1/L2 BI database (strip all_database_access / all_datasource_access)."""
     wildcard_perm_ids = {
         int(p["id"])
         for p in all_perms
@@ -65,19 +52,7 @@ def filter_analyst_role_permissions(
     allowed_db_names: tuple[str, ...] = ("eduoss_duckdb_bi", "eduoss_duckdb_analyst"),
     allow_csv: bool = True,
 ) -> list[int]:
-    """Grant ``EduOSS_IR_Analyst`` read-only SQL Lab and Virtual Dataset access.
-
-    Args:
-        all_perms: Full list of Superset permission-resource records.
-        alpha_perm_ids: Baseline permission IDs from the ``Alpha`` role.
-        sql_lab_perm_ids: SQL Lab permission IDs from the ``sql_lab`` role.
-        allowed_db_names: Database names explicitly permitted for IR Analyst queries.
-        allow_csv: Whether CSV download permissions remain enabled for analysts.
-
-    Returns:
-        Sorted list of unique permission IDs assigned to ``EduOSS_IR_Analyst``.
-    """
-    # Always strip wildcard DB grants and optionally strip CSV export permissions.
+    """Grant EduOSS_IR_Analyst explicit read-only SQL Lab & Virtual Dataset access on allowed DBs only."""
     disallowed = {"all_database_access", "all_datasource_access"}
     if not allow_csv:
         disallowed.update({"can_csv", "can_export_csv"})
@@ -105,20 +80,7 @@ def filter_dean_role_permissions(
     gamma_perm_ids: list[int],
     dean_allowed_ids: set[str],
 ) -> list[int]:
-    """Build ``EduOSS_Dean_ENG`` permissions from Gamma plus college-scoped datasets.
-
-    Strips CSV export permissions to reduce bulk data exfiltration risk for scoped
-    academic leadership personas.
-
-    Args:
-        all_perms: Full list of Superset permission-resource records.
-        gamma_perm_ids: Baseline permission IDs from the ``Gamma`` role.
-        dean_allowed_ids: Set of Superset dataset ID strings accessible to the Dean.
-
-    Returns:
-        Sorted list of unique permission IDs assigned to ``EduOSS_Dean_ENG``.
-    """
-    # Identify CSV export permissions so they are removed from the Gamma baseline.
+    """Build Dean_ENG permissions from Gamma + allowed datasources while stripping CSV export rights."""
     disallowed_perm_names = {"can_csv", "can_export_csv"}
     # Collect numeric permission IDs corresponding to CSV export actions.
     csv_perm_ids = {
@@ -144,33 +106,13 @@ def ensure_rls_personas(
     datasets: dict[str, int],
     dash_id: int | None = None,
 ) -> dict[str, int]:
-    """Seed institutional RBAC roles, Engineering Dean RLS filters, and dev demo users.
-
-    Args:
-        client: Authenticated ``SupersetClient`` instance.
-        datasets: Mapping of dataset short names to Superset numeric dataset IDs.
-        dash_id: Optional executive dashboard ID to bind to institutional roles.
-
-    Returns:
-        Summary dictionary with counts of synced ``roles``, created ``users``, and
-        upserted ``rls_rules``.
-    """
-    # Fetch existing Superset roles and return zero counts if security API is disabled.
+    """Seed EduOSS_Provost, EduOSS_IR_Analyst, and EduOSS_Dean_ENG roles, RLS filters, and dev-only demo users."""
     roles_resp = client.session.get(f"{client.base_url}/api/v1/security/roles/?q=(page_size:200)", timeout=15)
     if not roles_resp.ok:
         return {"roles": 0, "users": 0, "rls_rules": 0}
     roles_by_name = {r["name"]: int(r["id"]) for r in roles_resp.json().get("result", [])}
 
     def _role_perm_ids(role_id: int) -> list[int]:
-        """Fetch numeric permission-view-menu IDs currently attached to a Superset role.
-
-        Args:
-            role_id: Numeric Superset role identifier.
-
-        Returns:
-            List of integer permission IDs, or empty list on HTTP failure.
-        """
-        # Query role permissions endpoint and return numeric IDs for baseline cloning.
         pr = client.session.get(f"{client.base_url}/api/v1/security/roles/{role_id}/permissions/", timeout=15)
         if not pr.ok:
             return []
@@ -195,15 +137,20 @@ def ensure_rls_personas(
             break
         page += 1
 
-    # Scope Engineering Dean dataset access to enrollment, retention, bottlenecks, and risk.
+    from scripts.governance_manifest import load_governance_manifest
+
+    gov = load_governance_manifest()
+    college_scoped = gov.get_college_scoped_models()
+
     dean_allowed_ids = {
         str(datasets["sem_enrollment_kpis"]),
         str(datasets["mart_ipeds_retention"]),
         str(datasets["mart_course_bottlenecks"]),
     }
-    # Also include the risk-holds mart when materialized in the BI snapshot.
-    if "mart_student_risk_holds" in datasets:
-        dean_allowed_ids.add(str(datasets["mart_student_risk_holds"]))
+    for fq in college_scoped:
+        tbl = fq.split(".", maxsplit=1)[-1]
+        if tbl in datasets:
+            dean_allowed_ids.add(str(datasets[tbl]))
 
     # Load baseline Alpha, Gamma, and sql_lab permission sets plus active analyst DB policy.
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
@@ -307,12 +254,23 @@ def ensure_rls_personas(
         ("RLS_Dean_ENG_Retention", "Scope Engineering Dean to entry_college_code = 'ENG'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ENG"], "entry_college_code = 'ENG'"),
         ("RLS_Dean_ENG_Bottlenecks", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
     ]
-    # Add college-level RLS filter for the risk-holds mart when present in datasets.
-    if "mart_student_risk_holds" in datasets:
-        rls_specs.append(
-            ("RLS_Dean_ENG_Risk_Holds", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_student_risk_holds"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
-        )
-    # Upsert each RLS rule against Superset's rowlevelsecurity REST endpoint.
+    seen_rls_ds = {datasets["mart_ipeds_retention"], datasets["mart_course_bottlenecks"]}
+    for fq, rls_col in sorted(college_scoped.items()):
+        if not rls_col:
+            continue
+        tbl = fq.split(".", maxsplit=1)[-1]
+        ds_id = datasets.get(tbl)
+        if ds_id is not None and ds_id not in seen_rls_ds:
+            seen_rls_ds.add(ds_id)
+            rls_specs.append(
+                (
+                    f"RLS_Dean_ENG_{tbl}",
+                    f"Scope Engineering Dean on {tbl} to {rls_col} = 'ENG'",
+                    ds_id,
+                    roles_by_name["EduOSS_Dean_ENG"],
+                    f"{rls_col} = 'ENG'",
+                )
+            )
     for name, desc, tbl_id, role_id, clause in rls_specs:
         payload = {
             # Identify RLS filter name, description, and Regular filter mode.

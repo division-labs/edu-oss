@@ -18,7 +18,7 @@ sop_id: ONB-01
 
 - [ ] Complete institutional FERPA & GLBA privacy certification
 - [ ] Stand up local Docker Compose stack (Server 1 Postgres, Server 2 MinIO/DuckDB)
-- [ ] Review the Higher-Ed Business Glossary & orthogonal Sensitivity (`L1`–`L4`) + FERPA (`T1`–`T4`) tags in OpenMetadata
+- [ ] Review the Higher-Ed Business Glossary & independent Sensitivity (`L1`–`L4`) + FERPA (`T1`–`T4`) tags in OpenMetadata
 
 ## Days 31–60: Pipelines, Testing & PR Standards
 
