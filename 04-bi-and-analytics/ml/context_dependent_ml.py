@@ -26,13 +26,13 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-for _p in (REPO_ROOT / "04-bi-and-analytics" / "ml", REPO_ROOT / "02-elt-and-orchestration" / "ingestion"):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+_ML_PARENT = Path(__file__).resolve().parents[1]
+if str(_ML_PARENT) not in sys.path:
+    sys.path.insert(0, str(_ML_PARENT))
 
-from ml_common import (
+from ml.ml_common import (
     FAIRNESS_PARITY_ALERT_THRESHOLD,
+    REPO_ROOT as REPO_ROOT,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
     probe_mlflow_tracking_uri,

@@ -63,9 +63,18 @@ plt.rcParams.update(
     }
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-for _root_cand in (REPO_ROOT, Path("/app")):
-    if (_root_cand / "scripts").is_dir() and str(_root_cand) not in sys.path:
+_FILE_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = (
+    _FILE_ROOT
+    if (_FILE_ROOT / "scripts").is_dir()
+    else (Path("/app") if Path("/app/scripts").is_dir() else _FILE_ROOT)
+)
+for _root_cand in (
+    REPO_ROOT,
+    REPO_ROOT / "04-bi-and-analytics",
+    REPO_ROOT / "02-elt-and-orchestration" / "ingestion",
+):
+    if _root_cand.is_dir() and str(_root_cand) not in sys.path:
         sys.path.insert(0, str(_root_cand))
 
 from scripts.governance_manifest import (
