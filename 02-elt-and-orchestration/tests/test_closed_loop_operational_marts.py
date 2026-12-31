@@ -18,7 +18,7 @@ DBT_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 LAKEHOUSE_DB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 COL_CATALOG_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
 
-for _p in (REPO_ROOT, REPO_ROOT / "02-elt-and-orchestration"):
+for _p in (REPO_ROOT, REPO_ROOT / "02-elt-and-orchestration", REPO_ROOT / "modules" / "public-collector"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -54,12 +54,22 @@ def test_m060_03_scnc_space_transfer_and_program_review_end_to_end(tmp_path: Pat
     db_path = tmp_path / "lakehouse_m060_03.duckdb"
     shutil.copy(LAKEHOUSE_DB, db_path)
 
-    # 1. Build all #287 marts (including the 3 Accreditation Evidence Marts) via real dbt build + schema tests.
+    # 1. Seed verified L1_Public benchmarks and build all #287 marts + all 8 Program Review Gold marts.
+    from orchestration.assets_public_enrichment import load_verified_public_benchmarks_to_duckdb
+    from public_collector.collector import collect_public_enrichment
+    from public_collector.contracts import PublicCollectorConfig
+
+    bench_dir = tmp_path / "public_benchmarks"
+    collect_public_enrichment(PublicCollectorConfig(mode="cached", output_dir=bench_dir))
+    load_verified_public_benchmarks_to_duckdb(bench_dir, db_path)
+
     _run_dbt(
         db_path,
         "+fct_scnc_outreach_queue +mart_scnc_near_completers +mart_space_utilization "
         "+mart_transfer_articulation +mart_faculty_credentials_roster "
-        "+mart_slo_assessment_actions +mart_licensure_outcomes",
+        "+mart_slo_assessment_actions +mart_licensure_outcomes "
+        "+mart_program_portfolio_viability +mart_modality_parity "
+        "+mart_curricular_bottleneck_network +mart_ml_gateway_dfw_risk",
     )
 
     con = duckdb.connect(str(db_path), read_only=True)
@@ -201,6 +211,18 @@ def test_m060_03_scnc_space_transfer_and_program_review_end_to_end(tmp_path: Pat
             """
         ).fetchone()
         assert lic_check is not None and lic_check[0] >= 9 and lic_check[1] >= 8 and lic_check[2] >= 4
+
+        modality_check = con.execute(
+            """
+            SELECT count(*),
+                   sum(CASE WHEN abs((pass_rate_pct + dfw_rate_pct) - 100.0) > 0.05 THEN 1 ELSE 0 END),
+                   sum(CASE WHEN dfw_gap_vs_in_person_pp IS NOT NULL THEN 1 ELSE 0 END)
+            FROM main_gold.mart_modality_parity
+            """
+        ).fetchone()
+        assert modality_check is not None and modality_check[0] > 0
+        assert modality_check[1] == 0, "pass_rate_pct + dfw_rate_pct must equal 100.0%"
+        assert modality_check[2] > 0, "Expected non-null In-Person baseline gaps for INPR cohorts"
 
         # 6. Verify 100% column governance catalog coverage for all 7 touched Gold models.
         col_catalog = yaml.safe_load(COL_CATALOG_PATH.read_text(encoding="utf-8"))["columns"]

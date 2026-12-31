@@ -40,6 +40,12 @@ instructor_sections as (
         fa.tenure_status_code,
         fa.is_adjunct,
         fa.primary_dept_code,
+        coalesce(
+            fa.primary_dept_code is not NULL
+            and fa.primary_dept_code <> s.dept_code
+            and coalesce(fa.secondary_dept_code, '') <> s.dept_code,
+            FALSE
+        ) as is_cross_dept_assignment,
         coalesce(px.person_research_hash, sha256('faculty:' || cast(si.person_id as varchar)))
             as instructor_research_hash,
         coalesce(upper(trim(fa.highest_degree_code)), 'UNKN') as highest_degree,
@@ -52,7 +58,6 @@ instructor_sections as (
                             '{{ code }}'{% if not loop.last %}, {% endif %}
                         {% endfor %}
                     )
-                    and fa.primary_dept_code = s.dept_code
                     then 36
                 when
                     coalesce(upper(trim(fa.highest_degree_code)), '') in (
@@ -60,7 +65,6 @@ instructor_sections as (
                             '{{ code }}'{% if not loop.last %}, {% endif %}
                         {% endfor %}
                     )
-                    and fa.primary_dept_code = s.dept_code
                     then {{ min_grad_credits }}
                 else 0
             end
@@ -100,6 +104,7 @@ classified as (
         rank_code,
         tenure_status_code,
         is_adjunct,
+        is_cross_dept_assignment,
         highest_degree,
         in_discipline_grad_credits,
         tested_experience_approved,
@@ -149,6 +154,7 @@ select
     rank_code,
     tenure_status_code,
     is_adjunct,
+    is_cross_dept_assignment,
     highest_degree,
     in_discipline_grad_credits,
     tested_experience_approved,

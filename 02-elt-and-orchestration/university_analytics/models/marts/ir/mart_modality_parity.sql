@@ -34,7 +34,7 @@ grouped as (
         round(sum(credit_hours_billed), 2) as total_sch,
         sum(case when is_dfw then 1 else 0 end) as dfw_n,
         round(100.0 * avg(case when is_dfw then 1.0 else 0.0 end), 2) as dfw_rate_pct,
-        round(100.0 * avg(case when counts_as_earned then 1.0 else 0.0 end), 2) as pass_rate_pct,
+        round(100.0 * avg(case when not is_dfw then 1.0 else 0.0 end), 2) as pass_rate_pct,
         round(avg(case when counts_in_gpa then effective_grade_points end), 3) as avg_grade_points
     from enrolled
     group by 1, 2, 3, 4, 5
@@ -46,9 +46,12 @@ in_person_baseline as (
         college_code,
         course_level_code,
         round(100.0 * sum(dfw_n) / nullif(sum(enrollment_n), 0), 2) as in_person_dfw_rate_pct,
-        round(avg(avg_grade_points), 3) as in_person_avg_grade_points
+        round(
+            sum(avg_grade_points * enrollment_n) / nullif(sum(case when avg_grade_points is not null then enrollment_n else 0 end), 0),
+            3
+        ) as in_person_avg_grade_points
     from grouped
-    where delivery_mode in ('IN_PERSON', 'FACE_TO_FACE', 'F2F', 'TR', 'P')
+    where delivery_mode in ('INPR', 'IN_PERSON', 'FACE_TO_FACE', 'F2F', 'TR', 'P')
     group by 1, 2, 3
 )
 

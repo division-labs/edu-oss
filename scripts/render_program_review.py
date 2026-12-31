@@ -194,12 +194,15 @@ def _fmt_num(value: object, *, digits: int = 2, prefix: str = "", suffix: str = 
     if value is None:
         return "N/A"
     if isinstance(value, (int, float)):
-        return f"{prefix}{value:,.{digits}f}{suffix}"
-    try:
-        parsed = float(str(value))
-    except ValueError:
-        return html.escape(str(value))
-    return f"{prefix}{parsed:,.{digits}f}{suffix}"
+        num = float(value)
+    else:
+        try:
+            num = float(str(value))
+        except ValueError:
+            return html.escape(str(value))
+    if abs(num) < 0.5 * (10.0 ** (-digits)):
+        num = 0.0
+    return f"{prefix}{num:,.{digits}f}{suffix}"
 
 
 def discover_departments(
@@ -220,10 +223,6 @@ def discover_departments(
             (
                 "main_gold.mart_program_portfolio_viability",
                 "SELECT DISTINCT college_code, dept_code FROM main_gold.mart_program_portfolio_viability WHERE dept_code IS NOT NULL",
-            ),
-            (
-                "main_gold.mart_modality_parity",
-                "SELECT DISTINCT college_code, dept_code FROM main_gold.mart_modality_parity WHERE dept_code IS NOT NULL",
             ),
             (
                 "main_gold.mart_curricular_bottleneck_network",
@@ -341,15 +340,15 @@ def load_department_review_data(
             data.modality_rows = _fetch_dicts(
                 con,
                 """
-                SELECT term_code, class_campus_code, delivery_mode, course_level,
+                SELECT term_code, class_campus_code, delivery_mode, course_level_code,
                        enrollment_n_suppressed, pass_rate_pct, dfw_rate_pct,
                        dfw_gap_vs_in_person_pp, avg_grade_points, gpa_gap_vs_in_person
                 FROM main_gold.mart_modality_parity
-                WHERE UPPER(dept_code) = ?
-                ORDER BY term_code DESC, delivery_mode, course_level
-                LIMIT 30
+                WHERE UPPER(college_code) = ?
+                ORDER BY term_code DESC, delivery_mode, course_level_code
+                LIMIT 20
                 """,
-                [target.dept_code.upper()],
+                [target.college_code.upper()],
             )
 
         if "bottlenecks" in selected and "main_gold.mart_curricular_bottleneck_network" in tables:
@@ -450,6 +449,48 @@ def load_department_review_data(
     return data
 
 
+def _status_text(raw: object) -> str:
+    label = str(raw or "N/A").strip()
+    return f'<span class="status-text">{html.escape(label)}</span>'
+
+
+def _sum_int(rows: Sequence[Mapping[str, object]], key: str) -> int:
+    total = 0
+    for row in rows:
+        val = row.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            total += int(val)
+    return total
+
+
+def _render_kpi_strip(data: DepartmentReviewData, *, ferpa_threshold: int) -> str:
+    program_count = len(data.portfolio_rows)
+    total_hc = _sum_int(data.portfolio_rows, "headcount_n_suppressed")
+    total_sections = _sum_int(data.faculty_cred_rows, "sections_n")
+    compliant_sections = _sum_int(data.faculty_cred_rows, "compliant_sections_n")
+    cred_pct = f"{(100.0 * compliant_sections / total_sections):.1f}%" if total_sections > 0 else "N/A"
+    slo_total = len(data.slo_rows)
+    slo_closed = sum(
+        1 for r in data.slo_rows if str(r.get("action_status", "")).upper() in {"IMPLEMENTED", "VERIFIED_IMPROVED"}
+    )
+    slo_label = f"{slo_closed} / {slo_total}" if slo_total > 0 else "N/A"
+    cards = (
+        ("Active Programs", f"{program_count:,}" if program_count > 0 else "N/A"),
+        ("Reported Headcount", format_ferpa_count(total_hc, threshold=ferpa_threshold) if total_hc > 0 else "N/A"),
+        ("HLC 3.C Credential Compliance", cred_pct),
+        ("SLO Loops Closed", slo_label),
+    )
+    return (
+        '<div class="kpi-strip">'
+        + "".join(
+            f'<div class="kpi-card"><div class="kpi-label">{html.escape(lbl)}</div>'
+            f'<div class="kpi-value">{html.escape(val)}</div></div>'
+            for lbl, val in cards
+        )
+        + "</div>"
+    )
+
+
 def _render_table(headers: Sequence[str], rows: Sequence[Sequence[str]], empty_note: str) -> str:
     if not rows:
         return f'<p class="empty-note">{html.escape(empty_note)}</p>'
@@ -502,7 +543,7 @@ def render_program_review_html(
                     _fmt_num(r.get("dept_avg_dfw_rate_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("dept_sch_per_faculty_fte"), digits=1),
                     _fmt_num(r.get("bls_real_2025_median_wage"), digits=0, prefix="$"),
-                    html.escape(str(r.get("fvt_ge_status", "N/A"))),
+                    _status_text(r.get("fvt_ge_status", "N/A")),
                 ]
                 for r in data.portfolio_rows
             ]
@@ -528,7 +569,7 @@ def render_program_review_html(
                     html.escape(str(r.get("term_code", ""))),
                     html.escape(str(r.get("class_campus_code", ""))),
                     html.escape(str(r.get("delivery_mode", ""))),
-                    html.escape(str(r.get("course_level", ""))),
+                    html.escape(str(r.get("course_level_code", ""))),
                     format_ferpa_count(r.get("enrollment_n_suppressed"), threshold=ferpa_threshold),
                     _fmt_num(r.get("pass_rate_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("dfw_rate_pct"), digits=1, suffix="%"),
@@ -552,7 +593,7 @@ def render_program_review_html(
                     "GPA Gap",
                 ],
                 tbl_rows,
-                f"No modality parity rows found for department {data.target.dept_code}.",
+                f"No college modality parity rows found for college {data.target.college_code}.",
             )
         elif key == "bottlenecks":
             tbl_rows = [
@@ -648,7 +689,7 @@ def render_program_review_html(
                     format_ferpa_count(r.get("assessed_students_n_suppressed"), threshold=ferpa_threshold),
                     _fmt_num(r.get("attainment_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("target_attainment_pct"), digits=1, suffix="%"),
-                    html.escape(str(r.get("action_status", ""))),
+                    _status_text(r.get("action_status", "")),
                     html.escape(str(r.get("loop_closing_action", ""))),
                 ]
                 for r in data.slo_rows
@@ -679,7 +720,7 @@ def render_program_review_html(
                     _fmt_num(r.get("national_benchmark_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("institution_floor_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("aspirational_goal_pct"), digits=1, suffix="%"),
-                    html.escape(str(r.get("threshold_status", ""))),
+                    _status_text(r.get("threshold_status", "")),
                 ]
                 for r in data.licensure_rows
             ]
@@ -724,7 +765,7 @@ def render_program_review_html(
                     format_ferpa_count(r.get("enrollment_n"), threshold=ferpa_threshold),
                     _fmt_num(r.get("dfw_rate_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("predicted_high_dfw_prob"), digits=3),
-                    html.escape(str(r.get("risk_tier", ""))),
+                    _status_text(r.get("risk_tier", "")),
                     f"<code>{html.escape(str(r.get('top_shap_drivers', ''))[:64])}</code>",
                 ]
                 for r in data.ml_rows
@@ -788,35 +829,71 @@ def render_program_review_html(
       color: {BRAND_PALETTE['muted']};
     }}
     .review-section {{
-      margin-bottom: 18px;
-      page-break-inside: avoid;
+      margin-bottom: 16px;
     }}
     .section-header {{
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 6px;
+      break-after: avoid;
+      page-break-after: avoid;
     }}
+    .kpi-strip {{
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      padding: 8px 0 10px 0;
+      margin-bottom: 14px;
+      border-bottom: 1px solid {BRAND_PALETTE['border_strong']};
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .kpi-card {{
+      padding: 0 8px 0 0;
+      border-right: 1px solid {BRAND_PALETTE['border']};
+    }}
+    .kpi-card:last-child {{
+      border-right: none;
+    }}
+    .kpi-label {{
+      font-size: 8.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: {BRAND_PALETTE['muted']};
+      margin-bottom: 2px;
+    }}
+    .kpi-value {{
+      font-family: {FONT_DISPLAY};
+      font-size: 14px;
+      font-weight: 600;
+      color: {BRAND_PALETTE['ink']};
+      font-variant-numeric: tabular-nums;
+    }}
+    .badge {{
+      color: {BRAND_PALETTE['muted']};
+      font-size: 9px;
+      font-weight: 500;
+    }}
+    .status-text {{
+      font-family: {FONT_MONO};
+      font-size: 9px;
+      color: {BRAND_PALETTE['ink']};
+      white-space: nowrap;
+    }}
+    thead {{ display: table-header-group; }}
+    tr {{ break-inside: avoid; page-break-inside: avoid; }}
+    td {{ font-variant-numeric: tabular-nums; }}
     .section-header h2 {{
       margin: 0;
       font-family: {FONT_DISPLAY};
       font-size: 13px;
       color: {BRAND_PALETTE['ink']};
     }}
-    .badge {{
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: {BRAND_PALETTE['surface_subtle']};
-      border: 1px solid {BRAND_PALETTE['border_strong']};
-      color: {BRAND_PALETTE['accent']};
-      font-size: 9px;
-      font-weight: 600;
-    }}
     .callout {{
-      padding: 8px 10px;
+      padding: 6px 10px;
       margin-bottom: 8px;
-      border-left: 3px solid {BRAND_PALETTE['accent']};
+      border-left: 2px solid {BRAND_PALETTE['ink']};
       background: {BRAND_PALETTE['surface_subtle']};
       font-size: 10px;
     }}
@@ -872,6 +949,7 @@ def render_program_review_html(
       <div>Privacy Policy: FERPA Small-Cell Suppression (n &lt; {ferpa_threshold})</div>
     </div>
   </header>
+  {_render_kpi_strip(data, ferpa_threshold=ferpa_threshold)}
   {sections_html}
   <footer class="packet-footer">
     <div>Certified Read-Only Lakehouse Snapshot &middot; Open-Source EduOSS</div>

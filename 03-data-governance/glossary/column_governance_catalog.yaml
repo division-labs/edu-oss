@@ -4023,6 +4023,10 @@ columns:
     description: Purpose-compartmentalized salted SHA-256 instructor pseudonym enabling section-level qualification audits without direct PII.
     glossary_terms:
     - higher_ed_business_glossary.faculty_credential_qualification
+  is_cross_dept_assignment:
+    description: Boolean TRUE when an instructor teaches a section outside their primary and secondary appointed departments.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
   loop_closed_flag:
     description: Boolean TRUE when an SLO assessment cycle has a documented loop-closing action marked IMPLEMENTED or VERIFIED_IMPROVED.
     glossary_terms:
