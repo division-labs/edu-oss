@@ -54,6 +54,7 @@ from ml.ml_common import (
     generate_explainability_bundle,
     probe_mlflow_tracking_uri,
     register_model_alias_if_fair,
+    resolve_domain_owner,
     tune_and_fit_calibrated_xgb,
     upload_bytes_to_minio,
 )
@@ -434,13 +435,14 @@ def run_gateway_dfw_pipeline(
         finally:
             con_w.close()
 
+    domain_owner = resolve_domain_owner("mart_ml_gateway_dfw_risk", env_var="EDUOSS_ML_DOMAIN_OWNER")
     model_card = {
         "model_name": "gateway_dfw_risk_xgboost",
         "run_id": run_id,
         "scored_at_utc": scored_utc,
         "sensitivity_level": "L2_Internal",
         "ferpa_tier": "T2_Deidentified_Suppressed",
-        "domain_owner": "Provost_Academic_Affairs",
+        "domain_owner": domain_owner,
         "algorithm": "XGBoost QuantileDMatrix + Platt Calibration",
         "target_definition": f"dfw_rate_pct >= {HIGH_DFW_THRESHOLD_PCT}",
         "feature_columns": list(FEATURE_COLUMNS),
@@ -489,16 +491,18 @@ def run_gateway_dfw_pipeline(
     resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
+        exp_tags: dict[str, str] = {
+            "sensitivity_level": "L2_Internal",
+            "ferpa_tier": "T2_Deidentified_Suppressed",
+            "ml_family": "tabular_xgboost",
+        }
+        if domain_owner:
+            exp_tags["domain_owner"] = domain_owner
         ensure_mlflow_experiment(
             "eduoss-gateway-dfw-risk",
             tracking_uri=resolved_mlflow_uri,
             description="Calibrated XGBoost gateway course DFW bottleneck risk classifier with SHAP explainability & Fairlearn equity checks.",
-            tags={
-                "domain_owner": "Provost_Academic_Affairs",
-                "sensitivity_level": "L2_Internal",
-                "ferpa_tier": "T2_Deidentified_Suppressed",
-                "ml_family": "tabular_xgboost",
-            },
+            tags=exp_tags,
         )
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))
@@ -524,7 +528,8 @@ def run_gateway_dfw_pipeline(
             mlflow.set_tag("target", "high_dfw_risk")
             mlflow.set_tag("input_tables", "mart_course_bottlenecks,mart_ipeds_retention")
             mlflow.set_tag("output_table", "mart_ml_gateway_dfw_risk")
-            mlflow.set_tag("domain_owner", "Provost_Academic_Affairs")
+            if domain_owner:
+                mlflow.set_tag("domain_owner", domain_owner)
             mlflow_xgboost.log_model(
                 booster,
                 artifact_path="model",

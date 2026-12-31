@@ -15,6 +15,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from scripts.governance_manifest import resolve_domain_owner
 from scripts.runtime_env import resolve_duckdb_path, resolve_mlflow_tracking_uri
 
 if TYPE_CHECKING:
@@ -380,7 +381,11 @@ def discover_mlflow_champion_models_rest(
                     "description": str(ver.get("description") or rm.get("description") or "").strip(),
                     "input_tables": input_tables,
                     "output_table": output_table,
-                    "domain_owner": merged_tags.get("domain_owner") or "Provost_Academic_Affairs",
+                    "domain_owner": resolve_domain_owner(
+                        output_table,
+                        explicit_owner=merged_tags.get("domain_owner", ""),
+                        env_var="EDUOSS_ML_DOMAIN_OWNER",
+                    ),
                     "fairlearn_status": fairlearn_status,
                     "demographic_parity_diff": dp_diff,
                     "max_psi": run_metrics.get("max_psi"),

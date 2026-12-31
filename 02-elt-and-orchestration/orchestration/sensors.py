@@ -24,6 +24,7 @@ from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
 from runtime_secrets import get_secret
+from scripts.governance_manifest import resolve_domain_owner
 from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 from service_urls import resolve_service_url
 
@@ -722,16 +723,19 @@ def evaluate_ml_retention_drift(
             mlflow_logged = False
         else:
             try:
+                drift_tags: dict[str, str] = {
+                    "sensitivity_level": "L2_Internal",
+                    "ferpa_tier": "T2_Deidentified_Suppressed",
+                    "ml_family": "drift_monitoring",
+                }
+                drift_owner = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
+                if drift_owner:
+                    drift_tags["domain_owner"] = drift_owner
                 ensure_mlflow_experiment(
                     "eduoss-ml-drift-monitoring",
                     tracking_uri=uri,
                     description="Feature/score PSI drift and ECE calibration monitoring gates blocking unfair or drifted @champion promotion.",
-                    tags={
-                        "domain_owner": "Provost_Academic_Affairs",
-                        "sensitivity_level": "L2_Internal",
-                        "ferpa_tier": "T2_Deidentified_Suppressed",
-                        "ml_family": "drift_monitoring",
-                    },
+                    tags=drift_tags,
                 )
                 with mlflow.start_run(run_name=f"drift-check-{model_name}"):
                     metrics: dict[str, float] = {"max_psi": max_psi}

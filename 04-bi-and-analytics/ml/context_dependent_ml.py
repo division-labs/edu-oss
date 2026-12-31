@@ -37,6 +37,7 @@ from ml.ml_common import (
     compute_expected_calibration_error,
     ensure_mlflow_experiment,
     probe_mlflow_tracking_uri,
+    resolve_domain_owner,
     tune_and_fit_calibrated_xgb,
 )
 from pandera_contracts import validate_ml_feature_dataframe
@@ -192,16 +193,19 @@ def train_calibrated_binary_classifier(
     mlflow_logged = False
     uri = probe_mlflow_tracking_uri(mlflow_tracking_uri) if mlflow_tracking_uri else None
     if uri:
+        exp_tags: dict[str, str] = {
+            "sensitivity_level": "L2_Internal",
+            "ferpa_tier": "T2_Deidentified_Suppressed",
+            "ml_family": "tabular_xgboost",
+        }
+        ctx_owner = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
+        if ctx_owner:
+            exp_tags["domain_owner"] = ctx_owner
         ensure_mlflow_experiment(
             experiment_name,
             tracking_uri=uri,
             description="Calibrated Higher-Ed context-dependent binary classifier with Fairlearn equity audit.",
-            tags={
-                "domain_owner": "Provost_Academic_Affairs",
-                "sensitivity_level": "L2_Internal",
-                "ferpa_tier": "T2_Deidentified_Suppressed",
-                "ml_family": "tabular_xgboost",
-            },
+            tags=exp_tags,
         )
         metrics: dict[str, float] = {
             "roc_auc": auc,

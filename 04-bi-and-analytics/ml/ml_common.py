@@ -79,7 +79,7 @@ for _root_cand in (
 from scripts.governance_manifest import (
     BASELINE_DIRECT_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
 )
-from scripts.governance_manifest import load_governance_manifest
+from scripts.governance_manifest import load_governance_manifest, resolve_domain_owner
 from scripts.runtime_secrets import get_minio_client
 from scripts.service_clients import (
     ensure_mlflow_experiment,
@@ -1741,15 +1741,18 @@ def compute_longitudinal_term_metrics(
         )
 
     if tracking_uri and rows:
+        exp_tags: dict[str, str] = {
+            "sensitivity_level": "L2_Internal",
+            "ferpa_tier": "T2_Deidentified_Suppressed",
+        }
+        owner = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
+        if owner:
+            exp_tags["domain_owner"] = owner
         ensure_mlflow_experiment(
             experiment_name,
             tracking_uri=tracking_uri,
             description="Longitudinal calibration & Fairlearn parity backfill across realized academic term milestones.",
-            tags={
-                "domain_owner": "Provost_Academic_Affairs",
-                "sensitivity_level": "L2_Internal",
-                "ferpa_tier": "T2_Deidentified_Suppressed",
-            },
+            tags=exp_tags,
         )
         with mlflow.start_run(run_name="longitudinal-realized-backfill"):
             for item in rows:

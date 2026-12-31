@@ -18,11 +18,14 @@ import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+for _p in (str(REPO_ROOT), _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
 from runtime_secrets import get_pg_connect_kwargs
+from scripts.governance_manifest import resolve_domain_owner
+from scripts.runtime_env import resolve_mlflow_tracking_uri
 from structured_log import get_logger, log_event
 
 GOV_LOGGER = get_logger("eduoss.governance")
@@ -401,7 +404,11 @@ def discover_champion_mlflow_models(
                 "description": str(getattr(ver, "description", "") or getattr(rm, "description", "") or "").strip(),
                 "input_tables": input_tables,
                 "output_table": output_table,
-                "domain_owner": merged_tags.get("domain_owner") or "Provost_Academic_Affairs",
+                "domain_owner": resolve_domain_owner(
+                    output_table,
+                    explicit_owner=merged_tags.get("domain_owner", ""),
+                    env_var="EDUOSS_ML_DOMAIN_OWNER",
+                ),
                 "fairlearn_status": fairlearn_status,
                 "demographic_parity_diff": dp_diff,
                 "max_psi": run_metrics.get("max_psi"),
@@ -422,31 +429,34 @@ def load_ml_models(
     tracking_uri: str | None = None,
 ) -> str:
     """Register MLflow service and dynamically sync all `@champion` MLflow models into OpenMetadata `/mlmodels` (#288)."""
-    from scripts.runtime_env import resolve_mlflow_tracking_uri
-
     mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
     mlflow_internal = (resolve_mlflow_tracking_uri(tracking_uri) or "http://mlflow:5000/mlflow").rstrip("/")
-    put_fn(
-        headers,
-        "/services/mlmodelServices",
-        {
-            "name": "eduoss_mlflow",
-            "displayName": "edu-oss MLflow Registry",
-            "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
-            "serviceType": "Mlflow",
-            "owners": [owners["IR_Director"]],
-            "domain": "Institutional_Reporting",
-            "connection": {"config": {"type": "Mlflow", "trackingUri": mlflow_internal, "registryUri": mlflow_internal}},
-        },
-    )
+    svc_owner_key = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
+    svc_owner = owners.get(svc_owner_key) or next(iter(owners.values()), None)
+    svc_payload: dict[str, object] = {
+        "name": "eduoss_mlflow",
+        "displayName": "edu-oss MLflow Registry",
+        "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
+        "serviceType": "Mlflow",
+        "domain": "Institutional_Reporting",
+        "connection": {"config": {"type": "Mlflow", "trackingUri": mlflow_internal, "registryUri": mlflow_internal}},
+    }
+    if svc_owner is not None:
+        svc_payload["owners"] = [svc_owner]
+    put_fn(headers, "/services/mlmodelServices", svc_payload)
 
     champions = discover_champion_mlflow_models(mlflow_internal, mlflow_public_url=mlflow_public)
     registered_ids: dict[str, str] = {}
 
     for champ in champions:
         cname = str(champ["name"])
-        owner_key = str(champ["domain_owner"])
-        owner_ref = owners.get(owner_key) or owners["Provost_Academic_Affairs"]
+        out_tbl = str(champ["output_table"]).split(".")[-1] if champ["output_table"] else ""
+        owner_key = resolve_domain_owner(
+            out_tbl,
+            explicit_owner=str(champ["domain_owner"] or ""),
+            env_var="EDUOSS_ML_DOMAIN_OWNER",
+        )
+        owner_ref = owners.get(owner_key) or svc_owner
         hyperparams: list[dict[str, str]] = [
             {"name": "registry_alias", "value": "champion"},
             {"name": "registry_version", "value": str(champ["version"])},
@@ -465,27 +475,25 @@ def load_ml_models(
         desc = str(champ["description"]) or (
             f"MLflow @champion model `{cname}` (v{champ['version']}, Fairlearn={champ['fairlearn_status']})."
         )
-        res = put_fn(
-            headers,
-            "/mlmodels",
-            {
-                "name": cname,
-                "displayName": cname.replace("_", " ").title(),
-                "description": desc,
-                "algorithm": str(champ["algorithm"]),
-                "target": str(champ["target"]),
-                "mlHyperParameters": hyperparams,
-                "mlStore": {"storage": str(champ["storage"])},
-                "service": "eduoss_mlflow",
-                "domain": "Institutional_Reporting",
-                "owners": [owner_ref],
-                "tags": [
-                    {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
-                    {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
-                ],
-                "sourceUrl": str(champ["source_url"]),
-            },
-        )
+        ml_payload: dict[str, Any] = {
+            "name": cname,
+            "displayName": cname.replace("_", " ").title(),
+            "description": desc,
+            "algorithm": str(champ["algorithm"]),
+            "target": str(champ["target"]),
+            "mlHyperParameters": hyperparams,
+            "mlStore": {"storage": str(champ["storage"])},
+            "service": "eduoss_mlflow",
+            "domain": "Institutional_Reporting",
+            "tags": [
+                {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
+                {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
+            ],
+            "sourceUrl": str(champ["source_url"]),
+        }
+        if owner_ref is not None:
+            ml_payload["owners"] = [owner_ref]
+        res = put_fn(headers, "/mlmodels", ml_payload)
         mid = str(res["id"])
         registered_ids[cname] = mid
         raw_inputs = champ["input_tables"]

@@ -500,6 +500,26 @@ def test_mlflow_experiments_use_consistent_kebab_naming_and_metadata(tmp_path: P
         mlflow.set_tracking_uri(prev_uri)
 
 
+def test_domain_owner_resolution_is_configurable_and_never_baked_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify domain_owner resolves dynamically from explicit input, env override, or GovernanceManifest."""
+    from scripts.governance_manifest import resolve_domain_owner
+
+    monkeypatch.delenv("EDUOSS_DEFAULT_DOMAIN_OWNER", raising=False)
+    monkeypatch.delenv("EDUOSS_ML_DOMAIN_OWNER", raising=False)
+    monkeypatch.delenv("EDUOSS_GENAI_DOMAIN_OWNER", raising=False)
+
+    assert resolve_domain_owner("mart_ipeds_retention") == "IR_Director"
+    assert resolve_domain_owner("nonexistent_custom_model") == ""
+    assert resolve_domain_owner("mart_ipeds_retention", explicit_owner="Custom_Dean") == "Custom_Dean"
+
+    monkeypatch.setenv("EDUOSS_ML_DOMAIN_OWNER", "Campus_Analytics_Steward")
+    assert resolve_domain_owner("mart_ipeds_retention", env_var="EDUOSS_ML_DOMAIN_OWNER") == "Campus_Analytics_Steward"
+    monkeypatch.setenv("EDUOSS_DEFAULT_DOMAIN_OWNER", "Campus_Default_Steward")
+    assert resolve_domain_owner("nonexistent_custom_model") == "Campus_Default_Steward"
+
+
 def test_sql_guard_hardening_and_financial_ratios_null_missing_balance_sheet(tmp_path: Path) -> None:
     """Verify AST edge cases, DuckDB engine external-access lock, and NULL scores on missing balance sheet rows."""
     import eduai_engine

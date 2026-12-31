@@ -33,6 +33,7 @@ from audit_ledger import (
     strip_numbers_and_pii,
 )
 from prompt_registry import PromptRecipeCatalog, PromptRecipeSpec, PromptTask
+from scripts.governance_manifest import resolve_domain_owner
 from scripts.runtime_env import resolve_mlflow_tracking_uri
 from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 
@@ -135,16 +136,19 @@ def _ensure_tracking_uri(uri: str) -> None:
 
 def _ensure_genai_experiment(uri: str, experiment_name: str) -> Any:
     """Create or activate an EduAI GenAI experiment via shared `ensure_mlflow_experiment`."""
+    tags: dict[str, str] = {
+        "sensitivity_level": "L2_Internal",
+        "ferpa_tier": "T1_Non_FERPA",
+        "ml_family": "genai_prompts",
+    }
+    owner = resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER")
+    if owner:
+        tags["domain_owner"] = owner
     return ensure_mlflow_experiment(
         experiment_name,
         tracking_uri=uri,
         description="EduAI System-1 Decider, Text-to-SQL & Cookbook RAG prompt versions, agent traces, and user feedback telemetry.",
-        tags={
-            "domain_owner": "IR_Director",
-            "sensitivity_level": "L2_Internal",
-            "ferpa_tier": "T1_Non_FERPA",
-            "ml_family": "genai_prompts",
-        },
+        tags=tags,
     )
 
 
