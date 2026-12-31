@@ -15,7 +15,7 @@ Under OMB Circular A-94 (3.0% real discount rate), the platform avoids `$1,279,8
 
 ## 2. Three-Year Integrated Roadmap (Priority → Budget → Governance)
 
-- **Year 1 — Foundation, Workload Isolation & Top-Down Governance:** Stand up dual-server OLTP/OLAP separation, 10th-day frozen census snapshots (`snapshot_type = 'census'`, `snapshot_version`), Dagster overnight orchestration with failure alerts, OpenMetadata Business Glossary and dual-axis (`L1–L4 × T1–T4`) FERPA tagging, PostgreSQL/Superset RLS, and Central IT vs. IR RACI boundaries.
+- **Year 1 — Foundation, Workload Isolation & Top-Down Governance:** Stand up dual-server OLTP/OLAP separation, 10th-day frozen census snapshots (`snapshot_type = 'census'`, `snapshot_version`), Dagster overnight orchestration with failure alerts, OpenMetadata Business Glossary and independent Sensitivity (`L1–L4`) & FERPA (`T1–T4`) tagging, PostgreSQL/Superset RLS, and Central IT vs. IR RACI boundaries.
 - **Year 2 — Accessible Self-Service BI, Intake SLAs & Statutory Automation:** Certify the `EduOSS Executive Command Center` in Apache Superset (WCAG 2.1 AA / Okabe-Ito palettes, `n < 10` suppression), deploy zero-egress local EduAI, launch Frappe Helpdesk 4-tier SLAs and Data Cookbook KB deflection, and automate IPEDS (EF/GR/DCS), NCES ACTS, State SLDS, and Common Data Set pipelines.
 - **Year 3 — Integrated Planning, Accreditation & Continuous Assurance:** Operationalize 5-year SEM cohort-survival and Net Tuition Revenue (`UNRESTRICTED_OP` vs. `RESTRICTED_ENDOW`) planning, Evidence-as-Code accreditation matrices linked to institutional learning and budget cycles, and scheduled `make audit` plus quarterly privilege recertification.
 

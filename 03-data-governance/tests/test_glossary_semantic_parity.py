@@ -265,3 +265,50 @@ def test_openmetadata_native_dq_containers_pipelines_glossary_and_qa_table() -> 
     assert mixed_summary["max_sensitivity_level"] == "L4_Restricted"
     assert mixed_summary["max_ferpa_tier"] == "T4_FERPA_Record"
     assert mixed_summary["any_pii"] is True
+
+
+def test_all_dbt_and_glossary_tags_match_classification_taxonomy() -> None:
+    """Every dbt model/source/snapshot/seed and glossary tag must exist in ClassificationTaxonomy."""
+    from scripts.governance_manifest import load_classification_taxonomy
+
+    tax = load_classification_taxonomy()
+    valid_sens = {t.tag for t in tax.sensitivity_levels}
+    valid_ferpa = {t.tag for t in tax.privacy_tiers}
+    invalid: list[str] = []
+
+    dbt_root = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
+    for yml in sorted(dbt_root.rglob("*.yml")):
+        if "dbt_packages" in yml.parts or "target" in yml.parts:
+            continue
+        data = yaml.safe_load(yml.read_text(encoding="utf-8")) or {}
+        if not isinstance(data, dict):
+            continue
+        for section in ("models", "sources", "snapshots", "seeds"):
+            for item in data.get(section) or []:
+                if not isinstance(item, dict):
+                    continue
+                entries = [item] + [t for t in (item.get("tables") or []) if isinstance(t, dict)]
+                for entry in entries:
+                    meta = entry.get("meta") or (entry.get("config") or {}).get("meta") or {}
+                    if not isinstance(meta, dict):
+                        continue
+                    ename = str(entry.get("name", "?"))
+                    s_tag = meta.get("sensitivity_level") or meta.get("sensitivity")
+                    f_tag = meta.get("ferpa_tier")
+                    if s_tag and s_tag not in valid_sens:
+                        invalid.append(f"{yml.relative_to(REPO_ROOT)}:{ename} sensitivity={s_tag!r}")
+                    if f_tag and f_tag not in valid_ferpa:
+                        invalid.append(f"{yml.relative_to(REPO_ROOT)}:{ename} ferpa_tier={f_tag!r}")
+
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8")) or {}
+    for term in glossary.get("glossary", {}).get("terms", []) or []:
+        tid = str(term.get("id", "?"))
+        s_tag = term.get("sensitivity_level")
+        f_tag = term.get("ferpa_tier")
+        if s_tag and s_tag not in valid_sens:
+            invalid.append(f"glossary:{tid} sensitivity_level={s_tag!r}")
+        if f_tag and f_tag not in valid_ferpa:
+            invalid.append(f"glossary:{tid} ferpa_tier={f_tag!r}")
+
+    assert invalid == [], "Unknown Sensitivity or FERPA tags would fail OpenMetadata sync:\n" + "\n".join(invalid)
+

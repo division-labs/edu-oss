@@ -337,7 +337,7 @@ models:
 
   - name: dim_geo_catchment
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "L1_Public county and ZCTA socio-economic, rurality (USDA RUCA), CDC SVI, campus distance, and GeoJSON catchment dimension."
@@ -380,7 +380,7 @@ models:
 
   - name: dim_labor_market_cip
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "L1_Public BLS OEWS regional labor demand, 10-year growth, and real-dollar CPI-U wages mapped by 6-digit CIP and SOC."
@@ -405,7 +405,7 @@ models:
 
   - name: dim_peer_institutions
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "L1_Public College Scorecard and IPEDS institutional peer benchmark dimension."
@@ -430,7 +430,7 @@ models:
 
   - name: dim_program_earnings_benchmarks
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "L1_Public College Scorecard program-level median earnings, debt, and debt-to-earnings benchmarks by CIP and credential level."
@@ -456,7 +456,7 @@ models:
 
   - name: dim_feeder_high_schools
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "L1_Public NCES Common Core of Data (CCD) feeder high-school enrollments, Title I, FRL, and campus distance dimension."
@@ -483,7 +483,7 @@ models:
 
   - name: dim_state_higher_ed_benchmarks
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "L1_Public state-level FVT/GE high-school-graduate median earnings (ACS B20004_003E), HHS 150% Federal Poverty discretionary income thresholds, Federal Max Pell Grant, and WICHE 10-year HS graduate projections."
@@ -511,7 +511,7 @@ models:
 
   - name: dim_geocoded_addresses
     meta:
-      ferpa_tier: T1_Public
+      ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: IR_Director
     description: "Deduplicated de-identified address_hash -> Census Tract, Block Group, County FIPS, Lat/Lon, and campus distance cache populated via the official U.S. Census Batch Geocoder."

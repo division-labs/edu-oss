@@ -409,7 +409,7 @@ def generate_it_signoff_packet(
         },
         {
             "framework": "FERPA (34 CFR Part 99) & GLBA Safeguards Rule (16 CFR Part 314)",
-            "scope": "Dual-axis L1-L4 x T1-T4 classification, PostgreSQL NOBYPASSRLS, n < 10 suppression, hash-chained audit ledgers",
+            "scope": "Independent Sensitivity (L1-L4) and FERPA (T1-T4) tags, PostgreSQL NOBYPASSRLS, n < 10 suppression, hash-chained audit ledgers",
             "proof": "03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md, 01-oltp-olap-and-dba/sql/rls_policies.sql, audit_ledger.py",
         },
     ]

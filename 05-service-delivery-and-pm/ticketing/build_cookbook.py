@@ -160,7 +160,7 @@ def _render_business_glossary_markdown() -> str:
         lines.append("")
         lines.append(
             f"- **Owner:** `{term.domain_owner}` · **Snapshot Rule:** `{term.snapshot_rule}` · "
-            f"**Classification:** `{term.sensitivity_level}` × `{term.ferpa_tier}`"
+            f"**Classification:** `{term.sensitivity_level}` · `{term.ferpa_tier}`"
         )
         lines.append(f"- **Definition:** {term.definition}")
         if term.formula:
@@ -267,7 +267,7 @@ def _write_pages() -> int:
     )
 
     charter_md = (
-        "## Quick Reference: Orthogonal `Sensitivity` × `FERPA` & `n < 10` Suppression\n\n"
+        "## Quick Reference: Independent `Sensitivity` & `FERPA` Tags and `n < 10` Suppression\n\n"
         '!!! info "Statute-Agnostic Sensitivity (`L1`–`L4`) + Statutory FERPA (`T1`–`T4`)"\n'
         "    `Sensitivity` controls **where data can live and who can query it** (`L1`/`L2` enter BI & EduAI; `L3`/`L4` are blocked), while `FERPA` captures **legal classification under 34 CFR Part 99** (`T3_Directory_Info` + `has_ferpa_directory_opt_out`, `T4_FERPA_Record`).\n\n"
         '??? example "Illustrative Example: Primary + Complementary `n < 10` Suppression (`mart_ipeds_retention`)"\n\n'
@@ -308,7 +308,7 @@ def _write_pages() -> int:
 
     ---
 
-    Orthogonal `Sensitivity` (`L1`–`L4`) × `FERPA` (`T1`–`T4`), canonical metric variants, `n < 10` masking, and IRB rules.
+    Independent `Sensitivity` (`L1`–`L4`) and `FERPA` (`T1`–`T4`) tags, canonical metric variants, `n < 10` masking, and IRB rules.
 
     [Business Glossary & Variants](governance/business-glossary-and-metrics.md) · [Dual-Axis Classification](governance/data-classification-and-ferpa.md)
 
