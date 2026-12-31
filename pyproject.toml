@@ -119,6 +119,11 @@ include = [
   "modules/public-collector/public_collector",
 ]
 
+[tool.uv]
+# dice-ml 0.12 declares lightgbm in wheel metadata but never imports it;
+# exclude lightgbm to avoid CVE-2026-92786 (unfixed in 4.7.0) and package bloat.
+exclude-dependencies = ["lightgbm"]
+
 [tool.pytest.ini_options]
 testpaths = [
   "01-oltp-olap-and-dba/tests",
