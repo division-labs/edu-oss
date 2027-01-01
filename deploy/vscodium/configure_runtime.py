@@ -14,12 +14,74 @@ from eduoss.core.urls import resolve_installed_ollama_model, resolve_ollama_endp
 
 DEFAULT_MACHINE_SETTINGS = Path("/home/eduoss/.vscodium-server/data/Machine/settings.json")
 DEFAULT_USER_DATA_DIR = Path("/home/eduoss/.vscodium-server/data/User")
+DEFAULT_TWINNY_TEMPLATES_DIR = Path("/home/eduoss/.twinny/templates")
+DEFAULT_TEMPLATES_SOURCE_DIR = Path("/opt/eduoss-vscodium/templates")
 DEFAULT_EXTENSIONS_DIR = Path("/opt/eduoss-vscodium/extensions")
 TWINNY_EXTENSION_ID = "rjmacarthy.twinny"
 TWINNY_PROVIDERS_FILENAME = "twinny-providers.json"
 DEFAULT_CHAT_MODEL = DEFAULT_GEMMA_GPU_MODEL
 
 _MANAGED_PROVIDER_PREFIX = "eduoss-ollama-"
+
+
+def resolve_templates_source_dir(source_dir: Path | None = None) -> Path:
+    """Resolve the source directory holding declarative Twinny Handlebars (``.hbs``) templates.
+
+    Args:
+        source_dir: Optional explicit template source directory override.
+
+    Returns:
+        Resolved directory path containing ``*.hbs`` templates.
+    """
+    # Honor explicit caller override, then baked image path, then repo-relative fallback.
+    if source_dir is not None:
+        return source_dir
+    if DEFAULT_TEMPLATES_SOURCE_DIR.is_dir():
+        return DEFAULT_TEMPLATES_SOURCE_DIR
+    # Fall back to the local repository templates folder during local runs and tests.
+    return Path(__file__).resolve().parent / "templates"
+
+
+def seed_twinny_templates(
+    target_dir: Path = DEFAULT_TWINNY_TEMPLATES_DIR,
+    source_dir: Path | None = None,
+) -> list[str]:
+    """Seed missing EduOSS Handlebars templates into Twinny's template folder without clobbering user edits.
+
+    Args:
+        target_dir: Destination ``~/.twinny/templates`` directory.
+        source_dir: Optional override for source ``*.hbs`` directory.
+
+    Returns:
+        List of newly written destination template file paths.
+    """
+    # Discover declarative .hbs templates dynamically so new templates need zero code edits.
+    resolved_src = resolve_templates_source_dir(source_dir)
+    if not resolved_src.is_dir():
+        return []
+    # Create target directory if missing before iterating over source templates.
+    target_dir.mkdir(parents=True, exist_ok=True)
+    seeded: list[str] = []
+    # Skip non-file entries, symlinks, and pre-existing user templates cleanly.
+    for template_file in sorted(resolved_src.glob("*.hbs")):
+        if not template_file.is_file():
+            continue
+        dst = target_dir / template_file.name
+        # Skip symlinks and read source template text safely before exclusive create.
+        if dst.is_symlink():
+            continue
+        content = template_file.read_text(encoding="utf-8")
+        # Use exclusive create (O_CREAT|O_EXCL) matching Twinny's own TemplateProvider.init() custody.
+        try:
+            with dst.open("x", encoding="utf-8") as fh:
+                fh.write(content)
+        except FileExistsError:
+            continue
+        # Ensure container user and read-only viewers can read seeded templates cleanly.
+        if os.name != "nt":
+            os.chmod(dst, 0o644)
+        seeded.append(str(dst))
+    return seeded
 
 
 def _managed_provider_id(ptype: str, base_url: str, model_name: str) -> str:
@@ -127,17 +189,21 @@ def configure_vscodium_runtime(
     *,
     machine_settings_path: Path = DEFAULT_MACHINE_SETTINGS,
     user_data_dir: Path = DEFAULT_USER_DATA_DIR,
+    templates_dir: Path | None = None,
+    templates_source_dir: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
-    r"""Update VSCodium Machine settings and Twinny file-backed Ollama providers atomically.
+    r"""Update VSCodium Machine settings, Twinny file-backed Ollama providers, and templates atomically.
 
     Args:
         machine_settings_path: Path to VSCodium Machine ``settings.json``.
         user_data_dir: Root VSCodium user data directory containing ``globalStorage``.
+        templates_dir: Optional destination ``~/.twinny/templates`` override.
+        templates_source_dir: Optional source directory holding EduOSS ``*.hbs`` templates.
         env: Optional environment mapping overriding ``os.environ``.
 
     Returns:
-        Summary dictionary describing AI enablement, Ollama endpoint, and provider IDs.
+        Summary dictionary describing AI enablement, Ollama endpoint, templates, and provider IDs.
     """
     # Resolve endpoint, global AI kill-switch state, and optional FIM model.
     src = os.environ if env is None else env
@@ -207,14 +273,26 @@ def configure_vscodium_runtime(
     if os.name != "nt":
         os.chmod(providers_path, 0o600)
 
+    # Seed missing EduOSS Handlebars templates when AI is enabled without overwriting user edits.
+    eff_templates_dir = (
+        templates_dir
+        if templates_dir is not None
+        else (DEFAULT_TWINNY_TEMPLATES_DIR if user_data_dir == DEFAULT_USER_DATA_DIR else user_data_dir.parent / ".twinny" / "templates")
+    )
+    # Only seed Twinny templates when AI is enabled via kill switch.
+    seeded_templates = seed_twinny_templates(target_dir=eff_templates_dir, source_dir=templates_source_dir) if ai_enabled else []
+
     # Return structured configuration summary for container diagnostics and tests.
     return {
         "ai_enabled": ai_enabled,
         "ollama_endpoint": f"{protocol}://{hostname}:{port}",
-        # Include written settings/provider paths and sorted active IDs.
+        # Include written settings/provider paths, template seeding info, and sorted active IDs.
         "machine_settings_path": str(machine_settings_path),
         "providers_path": str(providers_path),
         "provider_ids": sorted(str(k) for k in merged_providers),
+        # Report resolved templates folder and any newly seeded filenames.
+        "templates_dir": str(eff_templates_dir),
+        "seeded_templates": seeded_templates,
     }
 
 

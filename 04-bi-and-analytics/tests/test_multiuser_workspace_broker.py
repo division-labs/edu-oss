@@ -764,6 +764,7 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     machine_cfg.parent.mkdir(parents=True, exist_ok=True)
     machine_cfg.write_text((REPO_ROOT / "deploy" / "vscodium" / "settings.json").read_text(encoding="utf-8"), encoding="utf-8")
     user_dir = tmp_path / "User"
+    templates_dir = tmp_path / ".twinny" / "templates"
     providers_file = user_dir / "globalStorage" / "rjmacarthy.twinny" / "twinny-providers.json"
     providers_file.parent.mkdir(parents=True, exist_ok=True)
     providers_file.write_text(json.dumps({"custom-local": {"id": "custom-local", "type": "chat"}}), encoding="utf-8")
@@ -771,6 +772,7 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     res = mod.configure_vscodium_runtime(
         machine_settings_path=machine_cfg,
         user_data_dir=user_dir,
+        templates_dir=templates_dir,
         env={
             "OLLAMA_HOST": "http://caddy:11434",
             "OLLAMA_MODEL": "gemma4:26b",
@@ -780,6 +782,14 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     )
     assert res["ai_enabled"] is True
     assert res["ollama_endpoint"] == "http://caddy:11434"
+    assert (templates_dir / "system.hbs").is_file()
+    assert (templates_dir / "review.hbs").is_file()
+    assert "small-cell suppression" in (templates_dir / "system.hbs").read_text(encoding="utf-8")
+    assert "{{{code}}}" in (templates_dir / "review.hbs").read_text(encoding="utf-8")
+    assert set(res["seeded_templates"]) == {str(templates_dir / "system.hbs"), str(templates_dir / "review.hbs")}
+
+    # Custom user edits to seeded Twinny templates are preserved across runtime reconfigures
+    (templates_dir / "system.hbs").write_text("custom campus system prompt", encoding="utf-8")
     cfg_out = json.loads(machine_cfg.read_text(encoding="utf-8"))
     assert cfg_out["twinny.enabled"] is True
     assert cfg_out["twinny.ollamaHostname"] == "caddy"
@@ -809,6 +819,7 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     res_fim = mod.configure_vscodium_runtime(
         machine_settings_path=machine_cfg,
         user_data_dir=user_dir,
+        templates_dir=templates_dir,
         env={
             "OLLAMA_HOST": "https://ollama.campus.edu",
             "EDUOSS_IDE_OLLAMA_HOST": "http://ollama-coder:11435",
@@ -816,6 +827,8 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
             "EDUOSS_IDE_FIM_MODEL": "qwen2.5-coder:1.5b-base",
         },
     )
+    assert res_fim["seeded_templates"] == []
+    assert (templates_dir / "system.hbs").read_text(encoding="utf-8") == "custom campus system prompt"
     assert res_fim["ollama_endpoint"] == "http://ollama-coder:11435"
     assert json.loads(machine_cfg.read_text(encoding="utf-8"))["twinny.autoSuggestEnabled"] is True
     fim_provs = json.loads(providers_file.read_text(encoding="utf-8"))
@@ -828,9 +841,12 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     res_off = mod.configure_vscodium_runtime(
         machine_settings_path=machine_cfg,
         user_data_dir=user_dir,
+        templates_dir=tmp_path / "disabled_twinny" / "templates",
         env={"EDUOSS_ENABLE_AI": "false"},
     )
     assert res_off["ai_enabled"] is False
+    assert res_off["seeded_templates"] == []
+    assert not (tmp_path / "disabled_twinny" / "templates").exists()
     assert json.loads(machine_cfg.read_text(encoding="utf-8"))["twinny.enabled"] is False
     assert list(json.loads(providers_file.read_text(encoding="utf-8")).keys()) == ["custom-local"]
     assert stat.S_IMODE(providers_file.stat().st_mode) == 0o600
