@@ -60,7 +60,7 @@ def _sample_candidate(chunk_id: str, score: float = 0.75) -> dict[str, Any]:
 
 
 def test_algorithm_sandbox_host_boundary_invariants_and_provenance_enforcement(tmp_path: Path) -> None:
-    """Verify plain-Python execution across all 4 stages and strict Pydantic/provenance rejection of malformed plugins."""
+    r"""Verify plain-Python execution across all 4 stages and strict Pydantic/provenance rejection of malformed plugins."""
     # 1. Starter templates in workspace/algorithms/ load cleanly and obey stage contracts.
     chunker = StagePluginBinding(
         stage="chunk",
@@ -294,6 +294,10 @@ def test_vscodium_container_mounts_internal_git_and_tabularis_parquet_handoff(tm
     assert 'PYTHONPATH="/app:/app/02-elt-and-orchestration:/app/02-elt-and-orchestration/ingestion:' in vsc_df
     assert "safe.directory" in vsc_df
     assert "git init --bare" in vsc_df
+    assert 'scratch_repo="/home/eduoss/workspace/scratch"' in vsc_df
+    vsc_settings = json.loads((REPO_ROOT / "deploy" / "vscodium" / "settings.json").read_text(encoding="utf-8"))
+    assert vsc_settings.get("git.autoRepositoryDetection") == "subFolders"
+    assert "/home/eduoss/workspace" in (vsc_settings.get("git.ignoredRepositories") or [])
 
     # Workspace SQL exports remain calendar- and ERP-term-code-neutral (no hardcoded Banner '3' suffixes).
     for sql_name in ("02_student_retention_lifecycle_to_parquet.sql", "08_higher_ed_assessment_to_parquet.sql"):
