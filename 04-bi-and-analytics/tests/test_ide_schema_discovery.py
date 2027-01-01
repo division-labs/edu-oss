@@ -21,7 +21,7 @@ from eduoss.core.schema_discovery import (
     discover_datasets_with_meta,
     render_static_schema_catalog,
 )
-from eduoss.ops.ide_schema_mcp import MCP_PROTOCOL_VERSION, build_mcp_tools, serve_stdio
+from eduoss.ops.ide_schema_mcp import MCP_PROTOCOL_VERSION, McpSurfaceMode, build_mcp_tools, serve_stdio
 from eduoss.verify.eval_ide_schema import run_ab_evaluation
 
 
@@ -75,6 +75,8 @@ def test_schema_discovery_metadata_only_confinement_and_zero_postgres(tmp_path: 
     pq_detail = describe_dataset(cfg, "dfw_scores.parquet")
     assert [c.name for c in pq_detail.columns] == ["student_key", "pred_prob"]
     assert pq_detail.columns[1].data_type == "DOUBLE"
+    pq_rel_detail = describe_dataset(cfg, "exports/dfw_scores.parquet")
+    assert pq_rel_detail.dataset.target == pq_detail.dataset.target
 
     duck_detail = describe_dataset(cfg, "main_gold.mart_course_bottlenecks")
     assert [c.name for c in duck_detail.columns] == ["term_code", "class_campus_code", "enrollment_n"]
@@ -102,7 +104,11 @@ def test_stdio_mcp_handshake_single_and_split_modes(tmp_path: Path) -> None:
     r"""Drive full Twinny JSON-RPC 2.0 stdio handshake and tool calls in both `single` and `split` modes."""
     cfg, _db_path, _exports_dir = _seed_lakehouse_workspace(tmp_path)
 
-    for mode, expected_names in (("single", ["discover_schema"]), ("split", ["list_datasets", "describe_schema"])):
+    mode_cases: tuple[tuple[McpSurfaceMode, list[str]], ...] = (
+        ("single", ["discover_schema"]),
+        ("split", ["list_datasets", "describe_schema"]),
+    )
+    for mode, expected_names in mode_cases:
         specs = build_mcp_tools(mode)
         assert [t["name"] for t in specs] == expected_names
         assert all(len(str(t["description"])) <= 200 for t in specs)

@@ -124,8 +124,16 @@ def _resolve_confined_parquet(path_str: str, roots: tuple[Path, ...]) -> Path:
     if not roots:
         raise PermissionError("No Parquet discovery roots are configured.")
     raw_path = Path(path_str)
-    candidates = [raw_path] if raw_path.is_absolute() else [root / raw_path for root in roots]
     resolved_roots = [r.resolve() for r in roots]
+    if raw_path.is_absolute():
+        candidates = [raw_path]
+    else:
+        candidates = []
+        for root in resolved_roots:
+            candidates.append(root / raw_path)
+            # Support workspace-relative prefixes like `exports/file.parquet` when `root.name == "exports"`.
+            if raw_path.parts and raw_path.parts[0] == root.name:
+                candidates.append(root.parent / raw_path)
     for cand in candidates:
         try:
             resolved = cand.resolve(strict=True)
