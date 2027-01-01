@@ -551,7 +551,7 @@ def render_projects_html(
     }}
     .scrim.open {{ opacity: 1; pointer-events: auto; }}
     .drawer {{
-      position: fixed; top: 0; right: 0; bottom: 0; width: min(500px, 96vw);
+      position: fixed; top: 0; right: 0; bottom: 0;
       background: var(--surface); border-left: 1px solid var(--border);
       box-shadow: -12px 0 36px rgba(15, 23, 42, 0.08); z-index: 50;
       transform: translateX(100%); transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -568,8 +568,7 @@ def render_projects_html(
       display: flex; flex-direction: column; gap: 14px;
     }}
     .drawer-foot {{
-      padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface-soft);
-      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+      border-top: 1px solid var(--border); background: var(--surface-soft);
     }}
     .drawer-sec {{
       border: 1px solid var(--border); border-radius: 10px; padding: 12px 13px;
@@ -614,18 +613,30 @@ def render_projects_html(
     .toast.show {{ opacity: 1; }}
     .empty-state {{ padding: 28px 18px; text-align: center; color: var(--ink-subtle); font-size: 0.82rem; }}
 
+    @container edu-workspace (min-width: 1520px) {{
+      .term-card-head, .term-row {{ grid-template-columns: 348px minmax(0, 1fr); }}
+    }}
     @media (max-width: 980px) {{
-      .va-main {{ padding: 22px 24px 16px; }}
       .term-card-head, .term-row {{ grid-template-columns: 230px minmax(0, 1fr); }}
       .kpi-row {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
       .two-col, .drill-panel {{ grid-template-columns: 1fr; }}
     }}
     @media (max-width: 820px) {{
-      .settings-shell {{ grid-template-columns: 1fr; }}
-      .settings-rail {{ display: none; }}
-      .va-main {{ padding: 16px 18px 14px; }}
       .epic-list-row {{ grid-template-columns: 1fr auto; }}
       .ms-strip {{ grid-template-columns: 1fr; row-gap: 4px; }}
+    }}
+    @container edu-workspace (max-width: 640px) {{
+      .list-card {{ overflow-x: auto; -webkit-overflow-scrolling: touch; }}
+      .term-card-head, .term-body {{ min-width: 680px; }}
+      .term-card-head, .term-row {{ grid-template-columns: 180px minmax(0, 1fr); }}
+      .term-head-l {{ position: sticky; left: 0; z-index: 5; background: var(--surface-soft); }}
+      .term-row-l {{ position: sticky; left: 0; z-index: 5; background: var(--surface); }}
+      .term-row:hover .term-row-l {{ background: #fafbfd; }}
+      .drill-panel {{
+        position: sticky; left: 0;
+        width: calc(100vw - 34px); max-width: calc(100vw - 34px);
+        padding: 10px 14px 12px 14px;
+      }}
     }}
     @media (max-width: 560px) {{
       .kpi-row {{ grid-template-columns: 1fr; }}
