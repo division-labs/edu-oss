@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
+from eduoss.contracts.schema_discovery import SchemaDiscoveryMode
 from eduoss.core.env import DEFAULT_EMBED_MODEL, DEFAULT_GEMMA_GPU_MODEL, uses_local_postgres_ods
 
 ProfileName = Literal["ods", "demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "multiuser", "ml", "gpu", "decider"]
@@ -48,6 +49,7 @@ class AiRuntimeConfig(BaseModel):
     ide_ollama_model: str = ""
     ide_num_parallel: int = Field(default=1, ge=1, le=32)
     ide_fim_model: str = ""
+    ide_schema_discovery_mode: SchemaDiscoveryMode = "mcp_single"
     embed_model: str = DEFAULT_EMBED_MODEL
     min_ram_per_parallel_slot_gb: float = Field(default=8.0, ge=2.0, le=128.0)
     max_concurrent_per_user: int = Field(default=2, ge=1, le=16)
@@ -990,6 +992,7 @@ def provision_to_env_overrides(
         "EDUOSS_IDE_OLLAMA_MODEL": cfg.runtime.ai.ide_ollama_model.strip(),
         "EDUOSS_IDE_OLLAMA_NUM_PARALLEL": str(cfg.runtime.ai.ide_num_parallel),
         "EDUOSS_IDE_FIM_MODEL": cfg.runtime.ai.ide_fim_model.strip(),
+        "EDUOSS_IDE_SCHEMA_DISCOVERY_MODE": cfg.runtime.ai.ide_schema_discovery_mode,
         "EDUOSS_RAG_EMBED_MODEL": cfg.runtime.ai.embed_model.strip() or DEFAULT_EMBED_MODEL,
         "EDUOSS_AI_USER_MAX_CONCURRENT": str(cfg.runtime.ai.max_concurrent_per_user),
         "EDUOSS_AI_USER_RPM": str(cfg.runtime.ai.rpm_per_user),

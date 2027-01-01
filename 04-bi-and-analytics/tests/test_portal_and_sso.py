@@ -85,6 +85,8 @@ def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     assert "configure_runtime.py --patch-extensions" in ide_dockerfile
     assert "COPY deploy/vscodium/templates /opt/eduoss-vscodium/templates" in ide_dockerfile
     assert "COPY deploy/vscodium/WORKSPACE_AGENTS.md /home/eduoss/workspace/AGENTS.md" in ide_dockerfile
+    assert "COPY eduoss/core/schema_discovery.py /opt/eduoss-vscodium/eduoss/core/schema_discovery.py" in ide_dockerfile
+    assert "COPY eduoss/ops/ide_schema_mcp.py /opt/eduoss-vscodium/eduoss/ops/ide_schema_mcp.py" in ide_dockerfile
     assert "secondarySidebar" in (REPO_ROOT / "deploy/vscodium/configure_runtime.py").read_text(encoding="utf-8")
 
     root_agents = (REPO_ROOT / "deploy/vscodium/WORKSPACE_AGENTS.md").read_text(encoding="utf-8")

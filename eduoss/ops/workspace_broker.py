@@ -51,7 +51,7 @@ from eduoss.core.http_security import (
     sanitize_request_target,
 )
 from eduoss.contracts.provision import OfficeWorkspaceSpec, UserQuotaConfig
-from eduoss.core.env import DEFAULT_EMBED_MODEL, DEFAULT_GEMMA_GPU_MODEL
+from eduoss.core.env import DEFAULT_EMBED_MODEL, is_ai_enabled, resolve_schema_discovery_mode, DEFAULT_GEMMA_GPU_MODEL
 from eduoss.core.secrets import get_secret
 from eduoss.core.logging import get_logger, log_event
 
@@ -535,6 +535,12 @@ def build_user_container_spec(
         "EDUOSS_IDE_OLLAMA_MODEL": os.getenv("EDUOSS_IDE_OLLAMA_MODEL", "").strip(),
         "EDUOSS_RAG_EMBED_MODEL": os.getenv("EDUOSS_RAG_EMBED_MODEL", DEFAULT_EMBED_MODEL).strip(),
         "EDUOSS_IDE_FIM_MODEL": os.getenv("EDUOSS_IDE_FIM_MODEL", "").strip(),
+        "EDUOSS_IDE_SCHEMA_DISCOVERY_MODE": resolve_schema_discovery_mode(ai_enabled=is_ai_enabled()),
+        "EDUOSS_IDE_ALLOWED_SCHEMAS": (
+            "gold,semantic,snapshots,silver"
+            if is_admin
+            else os.getenv("EDUOSS_IDE_ALLOWED_SCHEMAS", "gold,semantic,snapshots").strip()
+        ),
         "EDUOSS_EDUAI_ENABLED": os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip(),
         "EDUOSS_ENABLE_AI": os.getenv("EDUOSS_ENABLE_AI", "true").strip(),
         "MLFLOW_TRACKING_URI": cfg.mlflow_tracking_uri,
