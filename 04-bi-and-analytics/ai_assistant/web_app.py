@@ -212,8 +212,9 @@ def _load_oidc_group_role_map() -> dict[str, str]:
                 for off in offices:
                     if not isinstance(off, dict):
                         continue
-                    pg_role = str(off.get("pgbouncer_role") or "").strip().lower()
-                    target = "dean_eng_user" if "dean" in pg_role else "ir_analyst_user"
+                    target = str(
+                        off.get("role_id") or off.get("office_id") or off.get("pgbouncer_role") or "admin"
+                    ).strip().lower()
                     for grp in off.get("oidc_groups") or []:
                         cleaned = str(grp).strip().lower()
                         if cleaned and cleaned not in merged:

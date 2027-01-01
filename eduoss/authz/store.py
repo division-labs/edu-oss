@@ -53,18 +53,12 @@ _DUCKDB_SCHEMA_ORDER: tuple[DuckdbSchemaLayer, ...] = (
     "quarantine",
 )
 
+# Embedded Dex demo account mapping (applied ONLY when EDUOSS_ENV=demo during bootstrap).
 _DEMO_EMAIL_TO_ROLE: dict[str, str] = {
     "admin@eduoss.local": "admin",
     "ir_analyst@eduoss.local": "ir_analyst_user",
     "provost_user@eduoss.local": "provost_user",
     "dean_eng_user@eduoss.local": "dean_eng_user",
-}
-
-_DEFAULT_OIDC_GROUPS: dict[str, str] = {
-    "eduoss-admin": "admin",
-    "eduoss-ir-analyst": "ir_analyst_user",
-    "eduoss-provost": "provost_user",
-    "eduoss-dean-eng": "dean_eng_user",
 }
 
 _DOWNSTREAM_TARGETS: tuple[str, ...] = (
@@ -353,23 +347,13 @@ def _derive_legacy_role(
     permissions: PermissionMatrix,
     taxonomy: ClassificationTaxonomy | None = None,
 ) -> str:
-    """Derive canonical legacy role identifier for downstream Superset/EduAI compatibility."""
+    """Return `'admin'` for platform-admin roles, otherwise preserve the caller's first assigned `role_id`."""
+    del taxonomy
     if not role_ids:
         return ""
-    tax = taxonomy or load_classification_taxonomy()
     id_set = set(role_ids)
     if "admin" in id_set or permissions.consoles.settings == "admin":
         return "admin"
-    if "ir_analyst_user" in id_set or permissions.consoles.dagster in {"write_trigger", "admin"}:
-        return "ir_analyst_user"
-    if "provost_user" in id_set:
-        return "provost_user"
-    if "dean_eng_user" in id_set:
-        return "dean_eng_user"
-    if permissions.data_perimeter.rls_scope != "all":
-        return role_ids[0]
-    if tax.rank_sensitivity(permissions.data_perimeter.sensitivity_ceiling) >= 3:
-        return "ir_analyst_user"
     return role_ids[0]
 
 
@@ -589,28 +573,31 @@ class RbacPolicyStore:
                     else ("system_10_15_fte" if preset_raw == "system_10_15_fte" else "regional_6_fte")
                 )
                 roles = default_rbac_starter_templates(preset)
+                valid_role_ids = {r.role_id for r in roles}
                 assignments: list[PrincipalAssignment] = []
-                group_map = dict(_DEFAULT_OIDC_GROUPS)
+                group_map: dict[str, str] = {}
                 raw_oidc_map = (self.env.get("OIDC_ROLE_MAPPING_JSON") or "").strip()
                 if raw_oidc_map:
                     try:
                         parsed = json.loads(raw_oidc_map)
                         if isinstance(parsed, dict):
-                            legacy_targets = {
-                                "admin": "admin",
-                                "ir_analyst": "ir_analyst_user",
-                                "provost": "provost_user",
-                                "dean_eng": "dean_eng_user",
-                            }
                             for key, groups_val in parsed.items():
-                                target_role = legacy_targets.get(str(key).strip().lower(), str(key).strip().lower())
+                                clean_key = str(key).strip().lower()
+                                target_role = (
+                                    clean_key
+                                    if clean_key in valid_role_ids
+                                    else (f"{clean_key}_user" if f"{clean_key}_user" in valid_role_ids else clean_key)
+                                )
                                 if isinstance(groups_val, list):
                                     for g in groups_val:
                                         if str(g).strip():
                                             group_map[str(g).strip().lower()] = target_role
                     except json.JSONDecodeError:
                         pass
-                valid_role_ids = {r.role_id for r in roles}
+                if not group_map:
+                    for role_def in roles:
+                        slug = role_def.role_id.removesuffix("_user").replace("_", "-")
+                        group_map[f"eduoss-{slug}"] = role_def.role_id
                 for grp, r_id in sorted(group_map.items()):
                     if r_id in valid_role_ids:
                         assignments.append(
