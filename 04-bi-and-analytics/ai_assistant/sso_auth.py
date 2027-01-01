@@ -280,7 +280,16 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
     """Authenticate verified portal admin to OpenMetadata and hydrate `om-session` localStorage."""
     if not _allow_demo_bridge(handler, ctx):
         return
-    if role not in {"admin", "ir_analyst_user", "provost_user"}:
+    has_gov_access = role == "admin"
+    if not has_gov_access:
+        try:
+            from eduoss.authz.store import lookup_role_definition
+
+            rdef = lookup_role_definition(role)
+            has_gov_access = rdef is not None and rdef.permissions.consoles.governance != "none"
+        except (OSError, ValueError, RuntimeError):
+            has_gov_access = False
+    if not has_gov_access:
         handler.send_response(HTTPStatus.FORBIDDEN)
         handler.end_headers()
         return

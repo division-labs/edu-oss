@@ -283,7 +283,7 @@ def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: pytest.Monke
 
     mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
     monkeypatch.setattr(
-        mod["requests"],
+        mod["get_http_session"](),
         "get",
         lambda *a, **kw: SimpleNamespace(
             ok=True,

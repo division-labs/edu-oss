@@ -318,6 +318,7 @@ class ModelGovernanceSpec:
     glossary_terms: tuple[str, ...]
     columns: dict[str, ColumnSpec]
     primary_key: tuple[str, ...] = ()
+    data_domain: str = ""
 
 
 @dataclass(frozen=True)
@@ -386,11 +387,22 @@ class GovernanceManifest:
             ).keys()
         )
 
+    def _is_finance_restricted(self, spec: ModelGovernanceSpec) -> bool:
+        """Identify finance-domain marts via declarative `meta.data_domain: finance` or optional `EDUOSS_FINANCE_DOMAIN_OWNERS`."""
+        if spec.data_domain.strip().lower() == "finance":
+            return True
+        raw = os.getenv("EDUOSS_FINANCE_DOMAIN_OWNERS", "").strip()
+        if raw:
+            fin_owners = frozenset(v.strip() for v in raw.split(",") if v.strip())
+            if spec.domain_owner in fin_owners:
+                return True
+        return False
+
     def get_college_scoped_models(self) -> dict[str, str]:
         """Dynamically discover BI/AI-eligible models accessible to College Deans and their RLS column.
 
         Returns ``{fq_name: rls_col}`` where ``rls_col`` is ``"college_code"``, ``"entry_college_code"``,
-        or ``""`` for institution-wide KPI views (``sem_enrollment_kpis``). Excludes ``CFO_Budget`` finance marts.
+        or ``""`` for institution-wide KPI views (``sem_enrollment_kpis``). Excludes finance-domain marts.
         """
         scoped: dict[str, str] = {}
         allowed = load_classification_taxonomy().bi_allowed_sensitivity_tags()
@@ -399,7 +411,7 @@ class GovernanceManifest:
         for fq, spec in sorted(
             self.filter_models(schemas=BI_SCHEMAS, sensitivities=allowed).items()
         ):
-            if spec.domain_owner == "CFO_Budget":
+            if self._is_finance_restricted(spec):
                 continue
             col_names = set(spec.columns)
             if "college_code" in col_names:
@@ -409,11 +421,11 @@ class GovernanceManifest:
         return scoped
 
     def get_finance_restricted_models(self) -> frozenset[str]:
-        """Dynamically return Gold model names owned by ``CFO_Budget`` (restricted from College Dean roles)."""
+        """Dynamically return Gold model names in the finance data domain (restricted from College Dean roles)."""
         return frozenset(
             spec.name
             for spec in self.filter_models(schemas=("main_gold",)).values()
-            if spec.domain_owner == "CFO_Budget"
+            if self._is_finance_restricted(spec)
         )
 
     def get_openmetadata_model_meta(self, model_name: str) -> tuple[str, str, str, str, str] | None:
@@ -728,6 +740,7 @@ def load_governance_manifest(
                 glossary_terms=m_terms,
                 columns=cols,
                 primary_key=_extract_yaml_primary_key(mod),
+                data_domain=str(meta.get("data_domain") or ""),
             )
 
         for src in doc.get("sources") or []:
@@ -863,6 +876,7 @@ def load_governance_manifest(
                 glossary_terms=m_terms,
                 columns=merged_cols,
                 primary_key=eff_pk,
+                data_domain=str(meta.get("data_domain") or (existing.data_domain if existing else "")),
             )
 
     # 3. Build flat column descriptions & direct PII blocklist (excluding analytical quasi-identifiers)

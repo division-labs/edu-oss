@@ -448,11 +448,20 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
-    has_projects_access = (
-        console_levels.get("projects", "none") != "none"
-        if console_levels is not None
-        else role in {"admin", "ir_analyst_user"}
-    )
+    if console_levels is not None:
+        has_projects_access = console_levels.get("projects", "none") != "none"
+    elif role == "admin":
+        has_projects_access = True
+    else:
+        has_projects_access = False
+        try:
+            from eduoss.authz.store import lookup_role_definition
+
+            rdef = lookup_role_definition(role)
+            if rdef is not None:
+                has_projects_access = rdef.permissions.consoles.projects != "none"
+        except (OSError, ValueError, RuntimeError):
+            has_projects_access = False
     projects_corner_html = (
         f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

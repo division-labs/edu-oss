@@ -205,6 +205,7 @@ models:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L2_Internal
       domain_owner: CFO_Budget
+      data_domain: finance
       accreditation_standards: ["HLC_5A"]
     columns:
       - name: academic_year
@@ -439,6 +440,7 @@ models:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: CFO_Budget
+      data_domain: finance
       accreditation_standards: ["HLC_5B"]
     description: "Cross-list deduplicated classroom utilization (Weekly Room Hours, seat fill %, prime-time density) and deferred maintenance FCI."
     columns:
@@ -514,6 +516,7 @@ models:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
       domain_owner: CFO_Budget
+      data_domain: finance
       accreditation_standards: ["CDS_F1", "HLC_5A"]
     description: "Residence hall operational occupancy, auxiliary housing/meal revenue, and stratified on-campus vs commuter persistence (n < 10 suppressed)."
     columns:
@@ -551,6 +554,7 @@ models:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       domain_owner: CFO_Budget
+      data_domain: finance
       accreditation_standards: ["CAE_VSE"]
     description: "CAE Voluntary Support of Education (VSE) alumni participation rate, hard-credit cash giving, and new pledge commitments."
     columns:

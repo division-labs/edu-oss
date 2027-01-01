@@ -1334,3 +1334,31 @@ class RbacPolicyStore:
             "eduoss.local" if raw_domain in {"", "localhost", "127.0.0.1"} else raw_domain
         )
         return f"{clean_role or 'admin'}@{domain}"
+
+
+def lookup_role_definition(
+    role_id: str,
+    *,
+    db_path: Path | None = None,
+) -> RoleDefinition | None:
+    """Resolve a `RoleDefinition` from the persisted RBAC SQLite store (when present) or starter templates."""
+    clean = (role_id or "").strip()
+    if not clean:
+        return None
+    candidates = [clean]
+    if clean.endswith("_user"):
+        candidates.append(clean[: -len("_user")])
+    else:
+        candidates.append(f"{clean}_user")
+    target_db = db_path if db_path is not None else DEFAULT_RBAC_DB_PATH
+    if target_db.is_file():
+        store = RbacPolicyStore(target_db)
+        for cand in candidates:
+            found = store.get_role(cand)
+            if found is not None:
+                return found
+    starter_map = {r.role_id: r for r in default_rbac_starter_templates()}
+    for cand in candidates:
+        if cand in starter_map:
+            return starter_map[cand]
+    return None
