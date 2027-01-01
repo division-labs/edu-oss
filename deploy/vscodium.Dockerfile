@@ -51,9 +51,17 @@ COPY deploy/vscodium/templates /opt/eduoss-vscodium/templates
 COPY deploy/vscodium/WORKSPACE_AGENTS.md /home/eduoss/workspace/AGENTS.md
 COPY deploy/vscodium/configure_runtime.py /opt/eduoss-vscodium/configure_runtime.py
 COPY eduoss/__init__.py /opt/eduoss-vscodium/eduoss/__init__.py
+COPY eduoss/contracts/__init__.py /opt/eduoss-vscodium/eduoss/contracts/__init__.py
+COPY eduoss/contracts/api.py /opt/eduoss-vscodium/eduoss/contracts/api.py
+COPY eduoss/contracts/governance.py /opt/eduoss-vscodium/eduoss/contracts/governance.py
+COPY eduoss/contracts/schema_discovery.py /opt/eduoss-vscodium/eduoss/contracts/schema_discovery.py
 COPY eduoss/core/__init__.py /opt/eduoss-vscodium/eduoss/core/__init__.py
+COPY eduoss/core/clients.py /opt/eduoss-vscodium/eduoss/core/clients.py
 COPY eduoss/core/env.py /opt/eduoss-vscodium/eduoss/core/env.py
+COPY eduoss/core/schema_discovery.py /opt/eduoss-vscodium/eduoss/core/schema_discovery.py
 COPY eduoss/core/urls.py /opt/eduoss-vscodium/eduoss/core/urls.py
+COPY eduoss/ops/__init__.py /opt/eduoss-vscodium/eduoss/ops/__init__.py
+COPY eduoss/ops/ide_schema_mcp.py /opt/eduoss-vscodium/eduoss/ops/ide_schema_mcp.py
 RUN printf 'export PATH="/opt/eduoss-venv/bin:${PATH}"\nexport PYTHONPATH="/app:/app/02-elt-and-orchestration:/app/02-elt-and-orchestration/ingestion:/app/04-bi-and-analytics:/app/04-bi-and-analytics/ai_assistant:/app/04-bi-and-analytics/ml"\n' > /etc/profile.d/eduoss-venv.sh \
     && chmod 644 /etc/profile.d/eduoss-venv.sh \
     && chown 1000:1000 /home/eduoss/workspace/AGENTS.md \

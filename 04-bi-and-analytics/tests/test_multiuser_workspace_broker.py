@@ -762,7 +762,9 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     mod = load_python_module("_eduoss_vsc_cfg", REPO_ROOT / "deploy" / "vscodium" / "configure_runtime.py")
     machine_cfg = tmp_path / "Machine" / "settings.json"
     machine_cfg.parent.mkdir(parents=True, exist_ok=True)
-    machine_cfg.write_text((REPO_ROOT / "deploy" / "vscodium" / "settings.json").read_text(encoding="utf-8"), encoding="utf-8")
+    seed_settings = json.loads((REPO_ROOT / "deploy" / "vscodium" / "settings.json").read_text(encoding="utf-8"))
+    seed_settings["twinny.chatToolsMcpServers"] = {"custom-mcp": {"command": "echo", "args": ["ok"]}}
+    machine_cfg.write_text(json.dumps(seed_settings), encoding="utf-8")
     user_dir = tmp_path / "User"
     templates_dir = tmp_path / ".twinny" / "templates"
     providers_file = user_dir / "globalStorage" / "rjmacarthy.twinny" / "twinny-providers.json"
@@ -798,6 +800,11 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     assert cfg_out["twinny.secretShield"] == "always"
     assert cfg_out["twinny.chatToolsFetch"] is False
     assert cfg_out["twinny.autoSuggestEnabled"] is False
+    assert res["schema_discovery_mode"] == "mcp_single"
+    assert set(res["mcp_servers"]) == {"custom-mcp", "eduoss-schema"}
+    mcp_cfg = cfg_out["twinny.chatToolsMcpServers"]
+    assert mcp_cfg["custom-mcp"] == {"command": "echo", "args": ["ok"]}
+    assert mcp_cfg["eduoss-schema"]["args"] == ["-m", "eduoss.ops.ide_schema_mcp", "--mode", "single"]
 
     prov_out = json.loads(providers_file.read_text(encoding="utf-8"))
     assert "custom-local" in prov_out
@@ -847,6 +854,9 @@ def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
     assert res_off["ai_enabled"] is False
     assert res_off["seeded_templates"] == []
     assert not (tmp_path / "disabled_twinny" / "templates").exists()
+    assert res_off["schema_discovery_mode"] == "off"
+    assert res_off["mcp_servers"] == ["custom-mcp"]
+    assert "eduoss-schema" not in json.loads(machine_cfg.read_text(encoding="utf-8"))["twinny.chatToolsMcpServers"]
     assert json.loads(machine_cfg.read_text(encoding="utf-8"))["twinny.enabled"] is False
     assert list(json.loads(providers_file.read_text(encoding="utf-8")).keys()) == ["custom-local"]
     assert stat.S_IMODE(providers_file.stat().st_mode) == 0o600

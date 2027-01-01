@@ -12,7 +12,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import urlopen
@@ -578,3 +578,28 @@ def is_ai_enabled(env_map: Mapping[str, str] | None = None) -> bool:
         if raw in disabled_tokens:
             return False
     return True
+
+
+SchemaDiscoveryMode = Literal["off", "static_catalog", "mcp_single", "mcp_split"]
+DEFAULT_SCHEMA_DISCOVERY_MODE: SchemaDiscoveryMode = "mcp_single"
+_SCHEMA_DISCOVERY_MODE_MAP: dict[str, SchemaDiscoveryMode] = {
+    "off": "off",
+    "static_catalog": "static_catalog",
+    "mcp_single": "mcp_single",
+    "mcp_split": "mcp_split",
+}
+VALID_SCHEMA_DISCOVERY_MODES: tuple[SchemaDiscoveryMode, ...] = tuple(_SCHEMA_DISCOVERY_MODE_MAP.values())
+
+
+def resolve_schema_discovery_mode(
+    env_map: Mapping[str, str] | None = None,
+    *,
+    ai_enabled: bool | None = None,
+) -> SchemaDiscoveryMode:
+    """Resolve validated IDE schema-discovery mode (`mcp_single` default when AI is enabled, `off` when disabled)."""
+    effective_ai = is_ai_enabled(env_map) if ai_enabled is None else ai_enabled
+    if not effective_ai:
+        return "off"
+    src = os.environ if env_map is None else env_map
+    raw = str(src.get("EDUOSS_IDE_SCHEMA_DISCOVERY_MODE") or DEFAULT_SCHEMA_DISCOVERY_MODE).strip().lower()
+    return _SCHEMA_DISCOVERY_MODE_MAP.get(raw, DEFAULT_SCHEMA_DISCOVERY_MODE)
