@@ -51,6 +51,7 @@ from eduoss.core.http_security import (
     sanitize_request_target,
 )
 from eduoss.contracts.provision import OfficeWorkspaceSpec, UserQuotaConfig
+from eduoss.core.env import DEFAULT_EMBED_MODEL, DEFAULT_GEMMA_GPU_MODEL
 from eduoss.core.secrets import get_secret
 from eduoss.core.logging import get_logger, log_event
 
@@ -96,7 +97,7 @@ class BrokerConfig:
     mlflow_tracking_uri: str = "http://mlflow:5000/mlflow"
     minio_endpoint: str = "http://minio:9000"
     ollama_host: str = "http://caddy:11434"
-    ollama_model: str = "gemma4:26b"
+    ollama_model: str = DEFAULT_GEMMA_GPU_MODEL
     pgbouncer_host: str = "sis-pgbouncer"
     pgbouncer_port: int = 5432
     postgres_host: str = "sis-postgres"
@@ -194,7 +195,7 @@ class BrokerConfig:
             mlflow_tracking_uri=os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000/mlflow").strip(),
             minio_endpoint=os.getenv("MINIO_ENDPOINT", "http://minio:9000").strip(),
             ollama_host=os.getenv("OLLAMA_HOST", "http://caddy:11434").strip(),
-            ollama_model=os.getenv("OLLAMA_MODEL", "gemma4:26b").strip(),
+            ollama_model=os.getenv("OLLAMA_MODEL", DEFAULT_GEMMA_GPU_MODEL).strip(),
             pgbouncer_host=os.getenv("PGBOUNCER_HOST", "sis-pgbouncer").strip(),
             pgbouncer_port=int(os.getenv("PGBOUNCER_PORT", "5432")),
             postgres_host=os.getenv("SIS_POSTGRES_HOST", "sis-postgres").strip(),
@@ -230,7 +231,7 @@ class BrokerConfig:
 
 
 def derive_user_slug(email: str) -> str:
-    """Derive a collision-resistant, DNS/path-safe identifier from a verified OIDC email."""
+    r"""Derive a collision-resistant, DNS/path-safe identifier from a verified OIDC email."""
     normalized = email.strip().lower()
     if not normalized or "@" not in normalized:
         raise ValueError(f"Invalid verified user email: {email!r}")
@@ -241,7 +242,7 @@ def derive_user_slug(email: str) -> str:
 
 
 def parse_groups_header(raw_groups: str) -> tuple[str, ...]:
-    """Parse comma- or space-delimited OIDC group assertions into normalized lowercase tokens."""
+    r"""Parse comma- or space-delimited OIDC group assertions into normalized lowercase tokens."""
     out: list[str] = []
     for token in re.split(r"[\s,]+", raw_groups.strip()):
         cleaned = token.strip().lower()
@@ -530,6 +531,12 @@ def build_user_container_spec(
         "JUPYTER_RUNTIME_DIR": "/tmp/jupyter-runtime",
         "OLLAMA_HOST": cfg.ollama_host,
         "OLLAMA_MODEL": cfg.ollama_model,
+        "EDUOSS_IDE_OLLAMA_HOST": os.getenv("EDUOSS_IDE_OLLAMA_HOST", "").strip(),
+        "EDUOSS_IDE_OLLAMA_MODEL": os.getenv("EDUOSS_IDE_OLLAMA_MODEL", "").strip(),
+        "EDUOSS_RAG_EMBED_MODEL": os.getenv("EDUOSS_RAG_EMBED_MODEL", DEFAULT_EMBED_MODEL).strip(),
+        "EDUOSS_IDE_FIM_MODEL": os.getenv("EDUOSS_IDE_FIM_MODEL", "").strip(),
+        "EDUOSS_EDUAI_ENABLED": os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip(),
+        "EDUOSS_ENABLE_AI": os.getenv("EDUOSS_ENABLE_AI", "true").strip(),
         "MLFLOW_TRACKING_URI": cfg.mlflow_tracking_uri,
         "MLFLOW_S3_ENDPOINT_URL": cfg.minio_endpoint,
         "MINIO_ENDPOINT": cfg.minio_endpoint,
@@ -599,6 +606,7 @@ def build_user_container_spec(
                 "/home/eduoss/.local": "rw,nosuid,mode=1777",
                 "/home/eduoss/.cache": "rw,nosuid,mode=1777",
                 "/home/eduoss/.config": "rw,nosuid,mode=1777",
+                "/home/eduoss/.twinny": "rw,nosuid,mode=1777",
             },
             "RestartPolicy": {"Name": "no"},
         },

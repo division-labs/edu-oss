@@ -37,7 +37,8 @@ from cookbook_builder.metadata import (
 )
 from prompt_registry import get_prompt_catalog
 from eduoss.core.sqlite import open_sqlite
-from eduoss.core.urls import resolve_internal_service_url
+from eduoss.core.env import DEFAULT_EMBED_MODEL as _DEFAULT_EMBED_MODEL
+from eduoss.core.urls import resolve_internal_service_url, select_installed_ollama_model
 
 RagMode = Literal["fts5", "dense", "hybrid", "hybrid_rrf"]
 RerankMode = Literal["off", "systemone", "cross_encoder"]
@@ -49,7 +50,7 @@ _EMBED_MODEL_CACHE: dict[tuple[str, str], str] = {}
 DEFAULT_COOKBOOK_SOURCE_DIR = REPO_ROOT / "docs" / "cookbook"
 DEFAULT_AUDIT_DB_PATH = REPO_ROOT / "data" / "audit" / "cookbook_audit.db"
 DEFAULT_OLLAMA_URL = resolve_internal_service_url("ollama")
-DEFAULT_EMBED_MODEL = os.getenv("EDUOSS_RAG_EMBED_MODEL", "embeddinggemma-2:740m-mxfp8").strip()
+DEFAULT_EMBED_MODEL = os.getenv("EDUOSS_RAG_EMBED_MODEL", _DEFAULT_EMBED_MODEL).strip()
 EMBED_FORMAT_VERSION = "v2-asymmetric"
 
 # Transparent, glossary-grounded higher-ed synonym expansion for zero-dependency FTS5 recall.
@@ -670,19 +671,10 @@ def resolve_embedding_model(
     try:
         with urllib.request.urlopen(f"{base}/api/tags", timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        installed = [str(m.get("name", "")) for m in body.get("models", []) if m.get("name")]
+        raw_models = body.get("models", [])
     except (urllib.error.URLError, OSError, ValueError):
         return req_model
-    resolved = req_model
-    if req_model not in installed:
-        embed_models = [n for n in installed if any(k in n.lower() for k in ("embed", "bge", "minilm"))]
-        for pref in ("embeddinggemma", "nomic-embed", "mxbai-embed", "bge"):
-            match = next((c for c in embed_models if pref in c.lower()), None)
-            if match:
-                resolved = match
-                break
-        else:
-            resolved = embed_models[0] if embed_models else req_model
+    resolved = select_installed_ollama_model(req_model, raw_models, include_embedding=True)
     _EMBED_MODEL_CACHE[cache_key] = resolved
     return resolved
 
