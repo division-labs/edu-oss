@@ -21,6 +21,7 @@ from typing import Any, TypedDict
 from urllib.parse import urlparse
 
 import duckdb
+from eduoss.core.clients import connect_duckdb, get_http_session
 import requests
 import yaml
 from minio.error import S3Error
@@ -362,7 +363,7 @@ def check_data_and_ferpa(
             )
         )
     else:
-        con = duckdb.connect(str(bi_db), read_only=True)
+        con = connect_duckdb(bi_db, read_only=True)
         try:
             tables = [
                 f"{r[0]}.{r[1]}"
@@ -427,7 +428,7 @@ def check_data_and_ferpa(
         # Data Refresh Calendar SLA freshness check
         if "main_semantic.sem_data_refresh_calendar" in tables:
             try:
-                con_sla = duckdb.connect(str(bi_db), read_only=True)
+                con_sla = connect_duckdb(bi_db, read_only=True)
                 try:
                     sla_row = con_sla.execute(
                         "SELECT sla_max_latency_hours FROM main_semantic.sem_data_refresh_calendar "
@@ -602,7 +603,7 @@ def _default_http_get(url: str, verify_tls: bool = True) -> int | None:
         with warnings.catch_warnings():
             if not verify_tls:
                 warnings.simplefilter("ignore")
-            resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
+            resp = get_http_session().get(url, timeout=3, allow_redirects=False, verify=verify_tls)
         return resp.status_code
     except requests.RequestException:
         return None
@@ -676,7 +677,7 @@ def check_ingress_and_services(
     caddy_verify: bool | str = ca_verify if (http_getter is None and isinstance(ca_verify, str)) else (tls_mode != "internal")
     if http_getter is None:
         try:
-            caddy_resp = requests.get(f"{base_url}/caddy-healthz", timeout=3, allow_redirects=False, verify=caddy_verify)
+            caddy_resp = get_http_session().get(f"{base_url}/caddy-healthz", timeout=3, allow_redirects=False, verify=caddy_verify)
             caddy_code: int | None = caddy_resp.status_code
         except requests.RequestException:
             caddy_code = getter(f"{base_url}/caddy-healthz", False)
@@ -1030,13 +1031,13 @@ def _default_jwks_inspector(issuer: str, verify_tls: bool) -> tuple[bool, int, s
         with warnings.catch_warnings():
             if not verify_tls:
                 warnings.simplefilter("ignore")
-            disc = requests.get(disc_url, timeout=3, verify=verify_tls)
+            disc = get_http_session().get(disc_url, timeout=3, verify=verify_tls)
             if not disc.ok:
                 return False, 0, f"discovery HTTP {disc.status_code}"
             jwks_uri = str((disc.json() or {}).get("jwks_uri") or "").strip()
             if not jwks_uri:
                 return False, 0, "jwks_uri missing from discovery document"
-            jwks = requests.get(jwks_uri, timeout=3, verify=verify_tls)
+            jwks = get_http_session().get(jwks_uri, timeout=3, verify=verify_tls)
             if not jwks.ok:
                 return False, 0, f"jwks HTTP {jwks.status_code}"
             keys = (jwks.json() or {}).get("keys") or []
@@ -1278,7 +1279,7 @@ def emit_doctor_alert(
     ).strip()
     if failed and alert_mode != "shadow" and target_url.startswith(("http://", "https://")):
         poster = http_poster or (
-            lambda url, payload: requests.post(url, json=payload, timeout=5).status_code
+            lambda url, payload: get_http_session().post(url, json=payload, timeout=5).status_code
         )
         try:
             code = poster(target_url, event)

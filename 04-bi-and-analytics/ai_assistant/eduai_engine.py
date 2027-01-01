@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import duckdb
+from eduoss.core.clients import connect_duckdb, get_http_session
 import requests
 import sqlglot
 from dotenv import load_dotenv
@@ -394,7 +395,7 @@ def extract_role_scoped_metadata(
     gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=GLOSSARY_PATH, prefer_manifest=False)
     glossary = gov.glossary_terms
     try:
-        con = duckdb.connect(str(target_db), read_only=True)
+        con = connect_duckdb(target_db, read_only=True)
         table_columns = _load_schema_columns(con, allowed)
         try:
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
@@ -612,7 +613,7 @@ def validate_role_scoped_sql(
 def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:
     r"""Open an isolated in-memory DuckDB connection with read-only BI DB attached and RLS applied."""
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
-    con = duckdb.connect(":memory:")
+    con = connect_duckdb(":memory:")
     con.execute(f"ATTACH '{target_db}' AS bi (READ_ONLY)")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
@@ -807,7 +808,7 @@ def load_column_governance_rules(
 
     if duckdb_path.exists():
         try:
-            con = duckdb.connect(str(duckdb_path), read_only=True)
+            con = connect_duckdb(duckdb_path, read_only=True)
             try:
                 tbls = {
                     str(r[0]).lower()
@@ -994,10 +995,10 @@ def _ollama_generate_post(
     """POST to Ollama /api/generate with think=false (or optional bounded thinking trace)."""
     active_model = str(payload.get("model") or OLLAMA_MODEL)
     req_payload = {"think": _trace_thinking_enabled(), **payload, "model": active_model}
-    resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     if resp.status_code == 400 and "think" in req_payload:
         req_payload = {k: v for k, v in req_payload.items() if k != "think"}
-        resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+        resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     if resp.status_code == 404:
         resolved = resolve_ollama_model(active_model, target_url)
         if resolved != active_model:
@@ -1005,10 +1006,10 @@ def _ollama_generate_post(
             req_payload = {**req_payload, "model": active_model}
             if req_payload.get("keep_alive") == 0 and active_model == OLLAMA_MODEL:
                 req_payload.pop("keep_alive", None)
-            resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+            resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
             if resp.status_code == 400 and "think" in req_payload:
                 req_payload = {k: v for k, v in req_payload.items() if k != "think"}
-                resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+                resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     return resp, active_model
 
 
@@ -1034,7 +1035,7 @@ def evaluate_ollama_decider(
         "questions": recipe.render_systemone_questions(),
         "keep_alive": 0,
     }
-    sys1_resp = requests.post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
+    sys1_resp = get_http_session().post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
     if sys1_resp.status_code == 200:
         try:
             body = sys1_resp.json()
@@ -1249,7 +1250,7 @@ def resolve_ollama_model(
 ) -> str:
     r"""Resolve an installed Ollama tag matching `requested_model` (MLX on Apple Silicon, compact 4/2-bit GGUF on CPU)."""
     try:
-        tags_resp = requests.get(f"{ollama_url}/api/tags", timeout=5)
+        tags_resp = get_http_session().get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
             return requested_model
         raw_models = [
@@ -1710,7 +1711,7 @@ def generate_and_run_text_to_sql(
         effective_bi_path = duckdb_path if duckdb_path is not None else BI_DUCKDB_PATH
         target_db = effective_bi_path if effective_bi_path.exists() else FALLBACK_DUCKDB_PATH
         if target_db.exists():
-            meta_con = duckdb.connect(str(target_db), read_only=True)
+            meta_con = connect_duckdb(target_db, read_only=True)
             try:
                 table_columns = _load_schema_columns(meta_con, allowed_tables)
             finally:

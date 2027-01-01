@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, unquote, urlparse
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 from pydantic import ValidationError
 import requests
 
@@ -453,7 +454,7 @@ def load_calendar_milestones(ctx: ProjectsContext) -> list[dict[str, Any]]:
     milestones: list[dict[str, Any]] = []
     if ctx.bi_duckdb_path.is_file():
         try:
-            con = duckdb.connect(str(ctx.bi_duckdb_path), read_only=True)
+            con = connect_duckdb(ctx.bi_duckdb_path, read_only=True)
             try:
                 has_tbl = con.execute(
                     "SELECT COUNT(*) FROM information_schema.tables "

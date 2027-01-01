@@ -560,7 +560,7 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
     from types import SimpleNamespace
 
     monkeypatch.setattr(
-        eng_mod["requests"],
+        eng_mod["get_http_session"](),
         "get",
         lambda *a, **kw: SimpleNamespace(
             ok=True,
@@ -574,7 +574,7 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
     )
     assert eng_mod["resolve_ollama_model"]("gemma4:26b", prefer_mlx=True) == "gemma4:26b-mlx"
     monkeypatch.setattr(
-        eng_mod["requests"],
+        eng_mod["get_http_session"](),
         "get",
         lambda *a, **kw: SimpleNamespace(
             ok=True,

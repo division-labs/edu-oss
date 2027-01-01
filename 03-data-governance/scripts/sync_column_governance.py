@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
+from eduoss.core.clients import get_http_session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -87,7 +88,7 @@ def _collect_live_openmetadata_tags(om_base: str, headers: dict[str, str]) -> di
         params: dict[str, str | int] = {"fields": "tags,columns,owners,domain", "limit": 100}
         if after:
             params["after"] = after
-        resp = requests.get(f"{om_base}/tables", headers=headers, params=params, timeout=15)
+        resp = get_http_session().get(f"{om_base}/tables", headers=headers, params=params, timeout=15)
         resp.raise_for_status()
         body = resp.json()
         for tbl in body.get("data", []):

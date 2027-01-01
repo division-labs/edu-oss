@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
@@ -62,7 +63,7 @@ def export_all_reporting_packages(
 ) -> Path:
     r"""Export platform-ready IPEDS DCS and national survey deliverables with SHA-256 provenance."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     artifacts: list[dict[str, Any]] = []
 
     try:

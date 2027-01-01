@@ -8,12 +8,12 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
 import requests
 from dagster import AssetExecutionContext, AssetKey, asset
 from dagster_dbt import DagsterDbtTranslator, DagsterDbtTranslatorSettings, DbtCliResource, dbt_assets
 
 from orchestration.context import REPO_ROOT, _duckdb_path, _existing_gold_tables, dbt_project
+from eduoss.core.clients import connect_duckdb, get_http_session
 from eduoss.core.secrets import get_secret
 
 
@@ -86,7 +86,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
         client.make_bucket(bucket)
 
     exported = 0
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         for mart in sorted(available_gold):
             table = con.sql(f'SELECT * FROM main_gold."{mart}"').to_arrow_table()
@@ -187,7 +187,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
 
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
-        health = requests.get(f"{superset_url}/health", timeout=3)
+        health = get_http_session().get(f"{superset_url}/health", timeout=3)
         if health.ok:
             client = SupersetClient(
                 superset_url,
@@ -214,7 +214,7 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
     """Sync dbt manifest, lineage, Superset dashboards, and dbt test results to OpenMetadata."""
     om_url = os.getenv("OPENMETADATA_API_URL", "http://localhost:8585/api/v1").rstrip("/")
     try:
-        health = requests.get(f"{om_url}/system/version", timeout=5)
+        health = get_http_session().get(f"{om_url}/system/version", timeout=5)
         health.raise_for_status()
     except requests.RequestException as exc:
         if os.getenv("OM_STRICT_SYNC", "false").lower() == "true":

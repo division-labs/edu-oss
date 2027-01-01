@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 import pyarrow as pa
 import yaml
 from pydantic import BaseModel, Field
@@ -282,7 +283,7 @@ def _open_duckdb_readonly_safe(db_path: Path) -> Generator[duckdb.DuckDBPyConnec
     if not db_path.exists():
         raise FileNotFoundError(f"DuckDB database does not exist: {db_path}")
     try:
-        con = duckdb.connect(str(db_path), read_only=True)
+        con = connect_duckdb(db_path, read_only=True)
         try:
             yield con
         finally:
@@ -297,7 +298,7 @@ def _open_duckdb_readonly_safe(db_path: Path) -> Generator[duckdb.DuckDBPyConnec
         wal = db_path.with_name(f"{db_path.name}.wal")
         if wal.is_file():
             shutil.copy2(wal, Path(tmp_dir) / wal.name)
-        con = duckdb.connect(str(snap), read_only=True)
+        con = connect_duckdb(snap, read_only=True)
         try:
             yield con
         finally:

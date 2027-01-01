@@ -4,7 +4,7 @@ import os
 import sys
 from typing import Any
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 from dagster import AssetExecutionContext, asset
 
 from orchestration.context import REPO_ROOT
@@ -139,7 +139,7 @@ def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[
     policy = load_retention_policy()
     records: list[dict[str, Any]] = []
     if DEFAULT_ITSM_ARCHIVE_DB.is_file():
-        con = duckdb.connect(str(DEFAULT_ITSM_ARCHIVE_DB), read_only=True)
+        con = connect_duckdb(DEFAULT_ITSM_ARCHIVE_DB, read_only=True)
         try:
             rows = con.execute(
                 "SELECT ticket_id, retention_class, closed_at, academic_term, owner_office, legal_hold FROM archive_itsm.tickets"

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-import requests
+from eduoss.core.clients import get_http_session
 from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -158,14 +158,14 @@ def _check_ingress_oidc_and_remote_ws(
     with warnings.catch_warnings():
         if verify is False:
             warnings.simplefilter("ignore")
-        r = requests.get(f"{clean_base}/caddy-healthz", timeout=5, verify=verify, allow_redirects=False)
+        r = get_http_session().get(f"{clean_base}/caddy-healthz", timeout=5, verify=verify, allow_redirects=False)
         if r.status_code != 200:
             return "FAIL", tier, f"Caddy healthz returned HTTP {r.status_code} at {clean_base}/caddy-healthz"
 
         ws_routes = ("/ide/", "/helpdesk", "/dagster/")
         route_statuses: dict[str, int] = {}
         for route in ws_routes:
-            rr = requests.get(
+            rr = get_http_session().get(
                 f"{clean_base}{route}",
                 headers={"Connection": "Upgrade", "Upgrade": "websocket"},
                 timeout=5,
@@ -177,7 +177,7 @@ def _check_ingress_oidc_and_remote_ws(
                 return "FAIL", tier, f"Unexpected status on WebSocket route {route}: HTTP {rr.status_code}"
 
         issuer = (env_map.get("OIDC_ISSUER_URL") or f"{clean_base}/dex").rstrip("/")
-        disc_r = requests.get(f"{issuer}/.well-known/openid-configuration", timeout=5, verify=verify)
+        disc_r = get_http_session().get(f"{issuer}/.well-known/openid-configuration", timeout=5, verify=verify)
         if not disc_r.ok:
             return "FAIL", tier, f"OIDC discovery unreachable at {issuer}/.well-known/openid-configuration (HTTP {disc_r.status_code})"
         jwks_uri = str((disc_r.json() or {}).get("jwks_uri") or "").strip()

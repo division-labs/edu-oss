@@ -8,7 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -119,7 +119,7 @@ def build_bi_duckdb_snapshot(
         tmp_duckdb.unlink()
 
     exported: list[str] = []
-    conn = duckdb.connect(":memory:")
+    conn = connect_duckdb(":memory:")
     try:
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
         conn.execute(f"ATTACH '{tmp_duckdb}' AS bi (STORAGE_VERSION 'v1.4.0')")
@@ -240,7 +240,7 @@ def build_analyst_duckdb_snapshot(
 
     exported: list[str] = []
     redacted_records: list[tuple[str, str, str, str, str]] = []
-    conn = duckdb.connect(":memory:")
+    conn = connect_duckdb(":memory:")
     try:
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
         conn.execute(f"ATTACH '{tmp_duckdb}' AS anl (STORAGE_VERSION 'v1.4.0')")
@@ -410,7 +410,7 @@ def materialize_workspace_sql_exports(
     exports_dir.mkdir(parents=True, exist_ok=True)
     export_prefix = f"{exports_dir.resolve().as_posix()}/"
     exported: list[Path] = []
-    con = duckdb.connect(str(source_duckdb), read_only=True)
+    con = connect_duckdb(source_duckdb, read_only=True)
     try:
         for script_path in scripts:
             if not script_path.is_file():

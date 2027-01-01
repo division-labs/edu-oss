@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import runpy
@@ -13,10 +14,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import duckdb
-import psycopg2
 import requests
 from dotenv import load_dotenv
+
+from eduoss.core.clients import connect_duckdb, create_http_session
+from eduoss.core.urls import resolve_internal_service_url
+
+_psycopg2: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+except ImportError:
+    _psycopg2 = None
+psycopg2 = _psycopg2
 
 load_dotenv()
 
@@ -32,6 +41,8 @@ def inspect_postgres_roles_and_pgaudit() -> dict[str, object]:
     """Inspect pg_roles privilege posture and pgaudit/extension availability."""
     from eduoss.core.secrets import get_pg_connect_kwargs
 
+    if psycopg2 is None:
+        return {"status": "unavailable", "error": "psycopg2 not installed", "privileged_roles": [], "pgaudit_installed": False}
     try:
         conn = psycopg2.connect(**get_pg_connect_kwargs(), connect_timeout=4)
     except psycopg2.Error as exc:
@@ -71,7 +82,7 @@ def inspect_bi_perimeter(bi_duckdb_path: Path = BI_DUCKDB_PATH) -> dict[str, obj
     if not bi_duckdb_path.exists():
         return {"status": "missing_bi_db", "table_count": 0, "violations": []}
 
-    con = duckdb.connect(str(bi_duckdb_path), read_only=True)
+    con = connect_duckdb(bi_duckdb_path, read_only=True)
     try:
         tables = [
             f"{r[0]}.{r[1]}".lower()
@@ -92,9 +103,9 @@ def inspect_stale_superset_sandboxes(stale_days: int = 90) -> dict[str, object]:
     from eduoss.core.secrets import get_secret
     from eduoss.core.clients import login_superset
 
-    superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    superset_url = resolve_internal_service_url("superset")
     try:
-        sess = requests.Session()
+        sess = create_http_session()
         token = login_superset(
             superset_url,
             os.getenv("SUPERSET_USER", "admin"),

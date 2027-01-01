@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import requests
 
 from public_collector.contracts import validate_geocoder_input_row
 from public_collector.http_client import STATE_FIPS_TO_POSTAL, haversine_miles
@@ -94,7 +93,9 @@ def _default_post_batch_csv(
     form_fields: dict[str, str],
     timeout: float,
 ) -> str:
-    resp = requests.post(
+    from public_collector.http_client import _PUBLIC_HTTP_SESSION
+
+    resp = _PUBLIC_HTTP_SESSION.post(
         url,
         data=form_fields,
         files={"addressFile": ("addresses.csv", csv_body.encode("utf-8"), "text/csv")},

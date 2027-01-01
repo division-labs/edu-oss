@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 import sqlglot
 import yaml
 from sqlglot import errors as sqlglot_errors
@@ -457,7 +457,7 @@ def validate_bronze_schema_contract(
             raise BronzeSchemaContractError(report)
         return report
 
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         rows = con.execute(
             """
@@ -597,7 +597,7 @@ def probe_upstream_sources(
     else:
         db_target = duckdb_path or cfg.duckdb_path
         if db_target.exists():
-            con = duckdb.connect(str(db_target), read_only=True)
+            con = connect_duckdb(db_target, read_only=True)
             try:
                 rows = con.execute(
                     "SELECT LOWER(table_schema), LOWER(table_name), LOWER(column_name) FROM information_schema.columns"

@@ -8,7 +8,7 @@ import statistics
 from pathlib import Path
 from typing import TypedDict
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 from eduoss.core.env import resolve_duckdb_path
@@ -67,7 +67,7 @@ def profile_gold_and_semantic_drift(
 ) -> dict[str, object]:
     """Dynamically profile all Gold & Semantic tables for missingness, zero-spikes, and temporal drift."""
     target_db = duckdb_path if duckdb_path is not None else resolve_duckdb_path(REPO_ROOT)
-    con = duckdb.connect(str(target_db), read_only=True)
+    con = connect_duckdb(target_db, read_only=True)
     findings: list[DriftFinding] = []
     tables_profiled = 0
 

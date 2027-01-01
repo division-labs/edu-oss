@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from eduoss.core.clients import get_http_session
 from dotenv import load_dotenv
 
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -37,7 +38,7 @@ def fetch_oidc_discovery(issuer_url: str, *, timeout: int = 10) -> dict[str, str
     if not base.startswith("https://"):
         raise ValueError("OIDC issuer_url must use https://")
     disc_url = f"{base}/.well-known/openid-configuration"
-    resp = requests.get(disc_url, timeout=timeout)
+    resp = get_http_session().get(disc_url, timeout=timeout)
     resp.raise_for_status()
     doc = resp.json()
     return {

@@ -24,6 +24,7 @@ for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR):
         sys.path.insert(0, _p)
 
 from eduoss.contracts.governance import load_governance_manifest
+from eduoss.core.clients import get_http_session
 from eduoss.core.env import origin_for_prefixed_url, resolve_blueprint_path
 from om_http_client import (
     OM_BASE,
@@ -95,10 +96,10 @@ def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[st
 
 def ensure_table_custom_properties(headers: dict[str, str]) -> None:
     """Register institutional custom properties on OpenMetadata's `table` metadata type."""
-    tt = requests.get(f"{OM_BASE}/metadata/types/name/table?fields=customProperties", headers=headers, timeout=15)
+    tt = get_http_session().get(f"{OM_BASE}/metadata/types/name/table?fields=customProperties", headers=headers, timeout=15)
     tt.raise_for_status()
     table_type_id = tt.json()["id"]
-    str_type = requests.get(f"{OM_BASE}/metadata/types/name/string", headers=headers, timeout=15)
+    str_type = get_http_session().get(f"{OM_BASE}/metadata/types/name/string", headers=headers, timeout=15)
     str_type.raise_for_status()
     str_type_id = str_type.json()["id"]
 
@@ -249,10 +250,10 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
         },
     )
     for cls_name in ("FERPA", "Sensitivity"):
-        cls_obj = requests.get(f"{OM_BASE}/classifications/name/{cls_name}", headers=headers, timeout=15).json()
+        cls_obj = get_http_session().get(f"{OM_BASE}/classifications/name/{cls_name}", headers=headers, timeout=15).json()
         if cls_obj.get("mutuallyExclusive"):
             patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
-            requests.patch(
+            get_http_session().patch(
                 f"{OM_BASE}/classifications/{cls_obj['id']}",
                 headers=patch_hdr,
                 json=[{"op": "replace", "path": "/mutuallyExclusive", "value": False}],
@@ -1512,7 +1513,7 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
     if is_production_env():
         print("Skipping OpenMetadata demo persona users (EDUOSS_ENV=production).")
         return {}
-    roles_resp = requests.get(f"{OM_BASE}/roles", headers=headers, params={"limit": 50}, timeout=15)
+    roles_resp = get_http_session().get(f"{OM_BASE}/roles", headers=headers, params={"limit": 50}, timeout=15)
     roles_resp.raise_for_status()
     role_ids = {r["name"]: r["id"] for r in roles_resp.json().get("data", [])}
 
@@ -1539,13 +1540,13 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
 
 def reindex_search(headers: dict[str, str]) -> None:
     patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
-    requests.patch(
+    get_http_session().patch(
         f"{OM_BASE}/apps/name/SearchIndexingApplication",
         headers=patch_hdr,
         json=[{"op": "replace", "path": "/appConfiguration/recreateIndex", "value": True}],
         timeout=15,
     ).raise_for_status()
-    requests.post(
+    get_http_session().post(
         f"{OM_BASE}/apps/trigger/SearchIndexingApplication",
         headers=headers,
         json={},

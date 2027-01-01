@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BI_ROOT = Path(__file__).resolve().parents[1]
@@ -336,7 +337,7 @@ def _bi_has_non_null(schema_table: str, column: str, *, bi_duckdb: Path = BI_DUC
     if not bi_duckdb.is_file():
         return True
     try:
-        con = duckdb.connect(str(bi_duckdb), read_only=True)
+        con = connect_duckdb(bi_duckdb, read_only=True)
         try:
             row = con.execute(f"SELECT COUNT({column}) FROM {schema_table}").fetchone()
             return bool(row and int(row[0]) > 0)

@@ -26,7 +26,7 @@ from frappe_client import render_ticket_brief_html, render_ticket_brief_text, re
 from eduoss.core.secrets import get_secret
 from eduoss.contracts.api import MlflowExperimentSpec
 from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
-from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
+from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri, connect_duckdb, get_http_session
 from eduoss.core.urls import resolve_service_url
 
 
@@ -122,7 +122,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
     if webhook_url:
         try:
-            requests.post(
+            get_http_session().post(
                 webhook_url,
                 json={
                     "text": f"[edu-oss] Pipeline {job_name_str} (run {run_id_str[:8]}) needs review: {err_str[:400]}"
@@ -154,7 +154,7 @@ def evaluate_calendar_milestones(
     """Inspect `dim_institutional_calendar` (or `dim_academic_calendar`) for census/midterm/EOT/R2T4 milestones and breaks."""
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         has_inst = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -242,7 +242,7 @@ def evaluate_statutory_deadline_alerts(
     """Return statutory filing windows closing within `within_days` of `target_date` (or CURRENT_DATE)."""
     if not duckdb_path.exists():
         return []
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         has_ev = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -341,7 +341,7 @@ def evaluate_intraday_census_delta(
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         has_inst = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -411,7 +411,7 @@ def evaluate_quarantine_triage(
     if not duckdb_path.exists():
         return json.dumps(prev_counts, sort_keys=True), [], "Lakehouse DuckDB not initialized yet."
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     current_counts: dict[str, int] = {}
     try:
         for tbl, code in (

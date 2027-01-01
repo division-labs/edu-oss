@@ -16,6 +16,7 @@ from typing import TypedDict
 from urllib.parse import urlparse
 
 import requests
+from eduoss.core.clients import get_http_session
 
 
 class RemoteStepResult(TypedDict, total=False):
@@ -86,7 +87,7 @@ def check_remote_https_health(base_url: str, *, ca_cert: str | None = None, time
     """Verify strict TLS HTTPS reachability at `/caddy-healthz`."""
     resolved_ca = normalize_ca_cert_path(ca_cert)
     verify: bool | str = resolved_ca if resolved_ca else True
-    resp = requests.get(f"{base_url}/caddy-healthz", verify=verify, timeout=timeout)
+    resp = get_http_session().get(f"{base_url}/caddy-healthz", verify=verify, timeout=timeout)
     passed = resp.status_code == 200
     return {
         "check": "strict_https_healthz",
@@ -106,7 +107,7 @@ def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteSte
             "detail": f"Loopback host {host}; external LAN firewall check skipped.",
         }
     try:
-        resp = requests.get(f"http://{host}:11434/api/tags", timeout=timeout)
+        resp = get_http_session().get(f"http://{host}:11434/api/tags", timeout=timeout)
         return {
             "check": "ollama_port_blocked",
             "passed": False,

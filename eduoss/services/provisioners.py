@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-import duckdb
 import requests
 from minio import Minio
 from minio.commonconfig import ENABLED
@@ -24,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 from eduoss.core.env import is_production_env as is_production_env
 from eduoss.core.env import resolve_ods_topology
 from eduoss.core.secrets import get_secret as _resolve_secret
-from eduoss.core.clients import create_http_session
+from eduoss.core.clients import create_http_session, connect_duckdb, get_http_session
 
 MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
     "lakehouse-bronze",
@@ -88,7 +87,7 @@ def check_lakehouse_complete(duckdb_path: str = "/app/data/university_lakehouse.
     """Return True when the lakehouse DuckDB file contains all expected Bronze/Gold/Semantic tables."""
     if not Path(duckdb_path).is_file():
         return False
-    con = duckdb.connect(duckdb_path, read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         have = {
             (str(row[0]), str(row[1]))
@@ -105,7 +104,7 @@ _PROBE_TIMEOUT_S = 30
 def check_superset_ready() -> bool:
     """Return True when Superset login succeeds and the certified dashboard exists."""
     try:
-        resp = requests.post(
+        resp = get_http_session().post(
             "http://superset:8088/api/v1/security/login",
             json={
                 "username": os.getenv("SUPERSET_USER", "admin"),
@@ -119,7 +118,7 @@ def check_superset_ready() -> bool:
         tok = resp.json().get("access_token", "")
         if not tok:
             return False
-        dash = requests.get(
+        dash = get_http_session().get(
             "http://superset:8088/api/v1/dashboard/eduoss-executive-command-center",
             headers={"Authorization": f"Bearer {tok}"},
             timeout=_PROBE_TIMEOUT_S,
@@ -136,7 +135,7 @@ def check_openmetadata_ready() -> bool:
     tok = ""
     try:
         for email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
-            res = requests.post(
+            res = get_http_session().post(
                 "http://openmetadata-server:8585/api/v1/users/login",
                 json={"email": email, "password": pw},
                 timeout=_PROBE_TIMEOUT_S,
@@ -148,14 +147,14 @@ def check_openmetadata_ready() -> bool:
         if not tok:
             return False
         hdrs = {"Authorization": f"Bearer {tok}"}
-        tot = requests.get(
+        tot = get_http_session().get(
             "http://openmetadata-server:8585/api/v1/tables?limit=1",
             headers=hdrs,
             timeout=_PROBE_TIMEOUT_S,
         ).json()["paging"]["total"]
         if int(tot) < 50:
             return False
-        hits = requests.get(
+        hits = get_http_session().get(
             "http://openmetadata-server:8585/api/v1/search/query?q=*&index=table_search_index&from=0&size=1",
             headers=hdrs,
             timeout=_PROBE_TIMEOUT_S,

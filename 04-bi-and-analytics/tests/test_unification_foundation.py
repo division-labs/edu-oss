@@ -171,3 +171,42 @@ def test_eduoss_package_layout_and_zero_legacy_scripts_imports() -> None:
         if legacy_rx.search(text):
             offenders.append(str(py_file.relative_to(REPO_ROOT)))
     assert offenders == [], f"Legacy scripts/ imports remaining in production modules: {offenders}"
+
+
+def test_single_source_of_truth_for_sqlite_duckdb_http_and_internal_urls() -> None:
+    """Enforce centralized SQLite, DuckDB, pooled HTTP, and internal service endpoint resolution."""
+    from eduoss.core.urls import resolve_internal_service_url
+
+    assert resolve_internal_service_url("superset", env={}) == "http://127.0.0.1:8088"
+    assert resolve_internal_service_url("frappe", env={"FRAPPE_URL": "http://frappe-frontend:8080/"}) == "http://frappe-frontend:8080"
+    assert resolve_internal_service_url("openmetadata_api", env={"OPENMETADATA_HOST": "http://openmetadata-server:8585"}) == "http://openmetadata-server:8585/api/v1"
+
+    sqlite_offenders: list[str] = []
+    duckdb_offenders: list[str] = []
+    http_offenders: list[str] = []
+    raw_http_rx = re.compile(r"\brequests\.(?:get|post|put|patch|delete)\(")
+
+    for py_file in sorted(REPO_ROOT.rglob("*.py")):
+        parts = set(py_file.parts)
+        if ".venv" in parts or ".git" in parts or "tests" in parts or "dbt_packages" in parts:
+            continue
+        if py_file.name.startswith("test_"):
+            continue
+        rel = str(py_file.relative_to(REPO_ROOT))
+        text = py_file.read_text(encoding="utf-8", errors="ignore")
+        if "sqlite3.connect(" in text and rel != "eduoss/core/sqlite.py":
+            sqlite_offenders.append(rel)
+        if "duckdb.connect(" in text and rel != "eduoss/core/clients.py":
+            duckdb_offenders.append(rel)
+        if rel not in {"eduoss/core/clients.py", "eduoss/verify/live_seams.py", "eduoss/cli.py"}:
+            for line in text.splitlines():
+                stripped = line.lstrip()
+                if stripped.startswith(("#", '"', "'")) or "mailpit:8025" in line:
+                    continue
+                if raw_http_rx.search(line):
+                    http_offenders.append(f"{rel}: {stripped}")
+                    break
+
+    assert sqlite_offenders == [], f"Raw sqlite3.connect outside eduoss/core/sqlite.py: {sqlite_offenders}"
+    assert duckdb_offenders == [], f"Raw duckdb.connect outside eduoss/core/clients.py: {duckdb_offenders}"
+    assert http_offenders == [], "Raw requests.<verb> calls outside eduoss/core/clients.py:\n" + "\n".join(http_offenders)

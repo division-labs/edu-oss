@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import TypedDict
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
@@ -31,7 +31,7 @@ class ForecastYearRow(TypedDict):
 
 def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
     """Read latest official census headcount, retention, and NTR anchors from Gold marts."""
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         hc_row = con.execute(
             "SELECT COALESCE(SUM(unduplicated_headcount), 0) "
