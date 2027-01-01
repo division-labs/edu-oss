@@ -10,19 +10,19 @@ Follow `abstract · modular · consistent · adaptable` across every change.
 5. **Small Verified Slices:** Ship one cohesive vertical slice per short-lived branch and PR off `main`, keeping `make lint`, `make test`, `make iac CHECK=1`, and `dbt build` green before merge.
 
 ## Shared Single Sources of Truth
-- Secrets and PG/MinIO clients: `scripts/runtime_secrets.py` (`get_secret`, never raw `*_PASSWORD` env fallbacks).
-- Runtime paths and URLs: `scripts/runtime_env.py` (`origin_for_prefixed_url`, `resolve_duckdb_path`, `resolve_blueprint_path`).
-- SQLite WAL stores, online backup, and store registry: `scripts/sqlite_store.py` (`open_sqlite`, `register_sqlite_store`, `registered_sqlite_stores`, `checkpoint_sqlite`, `backup_sqlite_online`).
-- Pooled HTTP clients, PKI/egress session guard, and read-only DuckDB access: `scripts/service_clients.py` (`create_http_session`, `open_duckdb`, `resolve_analytics_duckdb_path`, `login_superset`, `login_openmetadata`).
-- API, manifest, export, and workspace contracts: `scripts/api_contracts.py` (Pydantic v2 models).
-- Composable RBAC and dual-mode custody: `scripts/rbac_store.py` + `scripts/authz_pdp.py` (`ui_managed` default + optional `gitops_locked`).
-- Governance, PII tiers, and model PKs: `scripts/governance_manifest.py` (`GovernanceManifest`, `BASELINE_DIRECT_PII_COLUMNS`).
+- Secrets and PG/MinIO clients: `eduoss/core/secrets.py` (`get_secret`, never raw `*_PASSWORD` env fallbacks).
+- Runtime paths and URLs: `eduoss/core/env.py` (`origin_for_prefixed_url`, `resolve_duckdb_path`, `resolve_blueprint_path`).
+- SQLite WAL stores, online backup, and store registry: `eduoss/core/sqlite.py` (`open_sqlite`, `register_sqlite_store`, `registered_sqlite_stores`, `checkpoint_sqlite`, `backup_sqlite_online`).
+- Pooled HTTP clients, PKI/egress session guard, and DuckDB access: `eduoss/core/clients.py` (`create_http_session`, `get_http_session`, `connect_duckdb`, `open_duckdb`, `resolve_analytics_duckdb_path`, `login_superset`, `login_openmetadata`).
+- API, manifest, export, and workspace contracts: `eduoss/contracts/api.py` (Pydantic v2 models).
+- Composable RBAC, dynamic RLS, and dual-mode custody: `eduoss/authz/store.py` + `eduoss/authz/pdp.py` + `eduoss/authz/rls.py` (`ui_managed` default + optional `gitops_locked`).
+- Governance, PII tiers, quarantine discovery, and SQL steward routing: `eduoss/contracts/governance.py` (`GovernanceManifest`, `ClassificationTaxonomy`, `discover_quarantine_tables`, `resolve_owner_for_sql`, `BASELINE_DIRECT_PII_COLUMNS`).
 - Bronze contracts and typed tier shims: `contracts/canonical_entities.yaml` + `02-elt-and-orchestration/ingestion/contract_registry.py`.
-- Reconciliation specs and parity checks: `contracts/reconciliation_specs.yaml` + `scripts/reconcile_engine.py`.
-- Statutory vault, Portal health, and campus clock: `scripts/statutory_vault.py` (`evaluate_platform_health`, `format_portal_refresh_line`, `format_campus_clock`).
-- Statutory retention and defensible disposition: `scripts/retention_engine.py` + `deploy/retention_policy.json` (Zero-PII certificates, Legal Holds).
-- Design tokens and shared UI shells: `scripts/brand_tokens.py` (`render_brand_css_vars`, `render_workspace_shell_css`, `render_health_dot_css`).
-- Service URL and ingress routing: `scripts/service_urls.py` (`resolve_service_url`, `SERVICE_ROUTES`).
+- Reconciliation specs and parity checks: `contracts/reconciliation_specs.yaml` + `eduoss/governance/reconcile.py`.
+- Statutory vault, Portal health, and campus clock: `eduoss/governance/statutory_vault.py` (`evaluate_platform_health`, `format_portal_refresh_line`, `format_campus_clock`).
+- Statutory retention and defensible disposition: `eduoss/governance/retention.py` + `deploy/retention_policy.json` (Zero-PII certificates, Legal Holds).
+- Design tokens and shared UI shells: `eduoss/core/brand_tokens.py` (`render_brand_css_vars`, `render_workspace_shell_css`, `render_health_dot_css`).
+- Service URL, internal endpoint defaults, and ingress routing: `eduoss/core/urls.py` (`resolve_service_url`, `resolve_internal_service_url`, `SERVICE_ROUTES`).
 
 ## Repository Invariants
 - **Core vs. Swappable Ports:** Keep canonical contracts, dbt Silver/Gold SQL, and governance/audit policies in the stable core, and keep the seven institutional ports strictly swappable behind thin contracts: upstream/external collectors, ODS/storage (`postgres_ods` default, `lakehouse` zero-Postgres alternate, or campus SQL Server/Oracle/Snowflake ODS + S3), OIDC IdPs, BI consumers, ITSM/alert sinks, optional local AI inference, and `EDUOSS_BLUEPRINT_DIR`/IaC deployment overlays.

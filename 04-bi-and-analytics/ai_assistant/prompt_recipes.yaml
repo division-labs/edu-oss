@@ -1,7 +1,7 @@
 version: 1
 # Canonical EduOSS AI Prompt & System-1 `noul` Recipe Registry (#268).
 # Override or add variants in `$EDUOSS_BLUEPRINT_DIR/overrides/prompt_recipes.yaml`
-# and compare them side-by-side in MLflow via `scripts/eval_cookbook_rag.py --mlflow`.
+# and compare them side-by-side in MLflow via `python -m eduoss.verify.eval_rag --mlflow`.
 
 active_recipes:
   decider: decider_v1_oneshot
