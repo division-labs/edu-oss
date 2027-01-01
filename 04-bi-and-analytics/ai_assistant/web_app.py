@@ -1195,63 +1195,22 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
 
 
 def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
-    r"""Map generated SQL to the owning Domain Steward & Frappe queue dynamically from GovernanceManifest."""
-    import sqlglot
-    from sqlglot import errors as sqlglot_errors
-    from sqlglot import exp
+    r"""Resolve the owning Domain Steward (GovernanceManifest) and ITSM queue (intake_schemas.yaml)."""
+    from eduoss.contracts.governance import resolve_owner_for_sql
+    from frappe_webhook_router import resolve_queue_for_steward
 
-    from eduoss.contracts.governance import load_governance_manifest
-    from frappe_webhook_router import load_intake_config
-
-    gov = load_governance_manifest()
-    by_short_name = {spec.name.lower(): spec for spec in gov.models.values()}
-    owner = ""
-    try:
-        parsed = sqlglot.parse_one(sql, read="duckdb")
-        for tbl in parsed.find_all(exp.Table):
-            tname = (tbl.name or "").strip().lower()
-            spec = by_short_name.get(tname)
-            if spec and spec.domain_owner:
-                owner = spec.domain_owner
-                break
-    except sqlglot_errors.SqlglotError:
-        s_low = sql.lower()
-        for tname, spec in by_short_name.items():
-            if tname in s_low and spec.domain_owner:
-                owner = spec.domain_owner
-                break
-
-    if not owner:
-        owner = "admin"
-
-    queue = "admin"
-    try:
-        intake_cfg = load_intake_config()
-        default_q = str(intake_cfg.get("default_queue") or "").strip()
-        if default_q:
-            queue = default_q
-        stewards = intake_cfg.get("steward_routing_by_domain", {})
-        if isinstance(stewards, dict):
-            for meta in stewards.values():
-                if isinstance(meta, dict) and str(meta.get("steward_role") or "").strip() == owner:
-                    q_val = str(meta.get("queue") or "").strip()
-                    if q_val:
-                        queue = q_val
-                        break
-    except (OSError, ValueError):
-        pass
-    return owner, queue
+    owner = resolve_owner_for_sql(sql)
+    return owner, resolve_queue_for_steward(owner)
 
 
-FRAPPE_ROLE_EMAILS: dict[str, str] = {
-    "admin": "admin@eduoss.local",
-    "provost_user": "provost_user@eduoss.local",
-    "dean_eng_user": "dean_eng_user@eduoss.local",
-    "ir_analyst_user": "ir_analyst@eduoss.local",
-}
-
-
-def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
+def _submit_to_frappe(
+    role: str,
+    question: str,
+    sql: str,
+    superset_url: str | None = None,
+    *,
+    caller_email: str = "",
+) -> tuple[str, str]:
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
     from eduoss.core.urls import resolve_service_url
@@ -1266,7 +1225,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     if superset_url:
         links.insert(0, ("Superset SQL Lab Draft", superset_url))
     q_snip = (question or "Sandbox Query")[:48]
-    raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    raised_by = _get_rbac_store().resolve_caller_email(role, caller_email=caller_email)
     description = render_ticket_brief_html(
         summary="An EduAI sandbox query was submitted for Domain Steward verification prior to distribution.",
         deliverable=(
@@ -1307,6 +1266,7 @@ def _submit_cookbook_cycle_to_frappe(
     sop_id: str | None = None,
 ) -> tuple[str, str]:
     """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
+    resolved_actor = _get_rbac_store().resolve_caller_email(role, caller_email=actor_email)
     return _cookbook_api.submit_cookbook_cycle_to_frappe(
         page_path,
         page_title,
@@ -1314,12 +1274,12 @@ def _submit_cookbook_cycle_to_frappe(
         items,
         template_sha256=template_sha256,
         template_revision=template_revision,
-        actor_email=actor_email,
+        actor_email=resolved_actor,
         role=role,
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
-        role_emails=FRAPPE_ROLE_EMAILS,
+        role_emails={role: resolved_actor},
         frappe_queue=frappe_queue,
         priority=priority,
         sop_id=sop_id,
@@ -1329,20 +1289,13 @@ def _submit_cookbook_cycle_to_frappe(
 def _projects_rbac_level(email: str, role: str) -> str:
     """Resolve effective `/projects/` console access level from live `RbacPolicyStore`."""
     try:
-        store = _get_rbac_store()
-        eff = store.resolve_effective_access(email=email or role, groups=[role] if role else [])
+        eff = _get_rbac_store().resolve_access_for_caller(email=email, role=role)
         lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
-        if lvl in {"none", "read", "write_trigger", "admin"} and (eff.role_ids or lvl != "none"):
+        if eff.is_active and lvl in {"none", "read", "write_trigger", "admin"}:
             return lvl
     except (OSError, ValueError, RuntimeError):
         pass
-    if role == "admin":
-        return "admin"
-    if role == "ir_analyst_user":
-        return "write_trigger"
-    if role == "internal_auditor":
-        return "read"
-    return "none"
+    return "admin" if role == "admin" else "none"
 
 
 def _projects_ctx() -> _projects_api.ProjectsContext:
@@ -1375,7 +1328,7 @@ def _cookbook_ctx() -> _cookbook_api.CookbookContext:
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
-        role_emails=FRAPPE_ROLE_EMAILS,
+        role_emails={},
         logger=LOGGER,
         calendar_provider=get_institutional_calendar_context,
         submit_cycle_fn=_submit_cookbook_cycle_to_frappe,
@@ -2412,9 +2365,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(json.dumps(_get_platform_status(), default=str).encode("utf-8"), "application/json")
             return
         if api_path == "/api/statutory-vault/status":
-            if role not in {"admin", "ir_analyst_user", "provost_user"}:
+            from eduoss.authz.store import check_permission
+
+            eff = _get_rbac_store().resolve_access_for_caller(email=self._resolve_user_email(), role=role)
+            can_dl = role == "admin" or check_permission(eff, "workflow:statutory_download")[0] or check_permission(eff, "workflow:statutory_approve")[0]
+            if not can_dl:
                 self._send_bytes(
-                    b'{"error":"Statutory filing vault requires admin, IR analyst, or executive access."}',
+                    b'{"error":"Statutory filing vault requires statutory_download, statutory_approve, or admin access."}',
                     "application/json",
                     HTTPStatus.FORBIDDEN,
                 )
@@ -2428,7 +2385,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
                 ),
                 "restatements": list_recent_restatements(ledger_path),
-                "can_dual_approve": role in {"admin", "ir_analyst_user"},
+                "can_dual_approve": role == "admin" or check_permission(eff, "workflow:restatement_dual_approve")[0],
             }
             self._send_bytes(json.dumps(vault_payload, default=str).encode("utf-8"), "application/json")
             return
@@ -2483,13 +2440,24 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return _cookbook_api.resolve_cookbook_target(COOKBOOK_SOURCE_DIR, rel_path)
 
     def _handle_api_escalate(self, role: str, payload: dict[str, object], question: str) -> None:
+        from eduoss.authz.store import check_permission
+
         sql = str(payload.get("sql", ""))
         mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
+        caller_email = self._resolve_user_email()
         try:
             mod["validate_role_scoped_sql"](sql, role=role)
             superset_url = _create_superset_sandbox_query(role, question, sql)
-            ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
-            ticket_prefix = "/helpdesk/tickets" if role in {"admin", "ir_analyst_user"} else "/help/my-tickets"
+            ticket_id, steward = _submit_to_frappe(
+                role,
+                question,
+                sql,
+                superset_url=superset_url,
+                caller_email=caller_email,
+            )
+            eff = _get_rbac_store().resolve_access_for_caller(email=caller_email, role=role)
+            is_agent = role == "admin" or check_permission(eff, "console:helpdesk:write_trigger")[0]
+            ticket_prefix = "/helpdesk/tickets" if is_agent else "/help/my-tickets"
             ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}{ticket_prefix}/{ticket_id}"
             out = json.dumps(
                 {
@@ -2674,9 +2642,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
         post_path = self.path.split("?", 1)[0]
         api_post_path = post_path[6:] if post_path.startswith("/eduai/api/") else post_path
         if api_post_path == "/api/restatement/approve":
-            if role not in {"admin", "ir_analyst_user"}:
+            from eduoss.authz.store import check_permission
+
+            eff = _get_rbac_store().resolve_access_for_caller(email=self._resolve_user_email(), role=role)
+            if role != "admin" and not check_permission(eff, "workflow:restatement_dual_approve")[0]:
                 self._send_bytes(
-                    b'{"error":"Dual-control restatement requires an authorized Data Steward or IR Analyst role."}',
+                    b'{"error":"Dual-control restatement requires restatement_dual_approve or admin access."}',
                     "application/json",
                     HTTPStatus.FORBIDDEN,
                 )

@@ -1302,3 +1302,35 @@ class RbacPolicyStore:
             overrides=self.list_overrides(),
         )
         return {"rbac": cfg.model_dump()}
+
+    def resolve_access_for_caller(self, email: str = "", role: str = "") -> EffectiveAccess:
+        """Resolve `EffectiveAccess` for an authenticated principal email, falling back to `role`."""
+        cleaned_email = (email or "").strip().lower()
+        clean_role = (role or "").strip()
+        if cleaned_email:
+            eff = self.resolve_effective_access(cleaned_email, [clean_role] if clean_role else [])
+            if eff.is_active or eff.status in {"paused", "revoked"}:
+                return eff
+        if clean_role:
+            return self.resolve_effective_access(cleaned_email, (), preview_role_id=clean_role)
+        return self.resolve_effective_access("", ())
+
+    def resolve_caller_email(self, role: str, caller_email: str = "") -> str:
+        """Resolve requester email from OIDC caller header, RBAC assignments, or configured domain."""
+        explicit = (caller_email or "").strip().lower()
+        if explicit and "@" in explicit:
+            return explicit
+        clean_role = (role or "").strip()
+        if clean_role:
+            for assignment in self.list_assignments():
+                if (
+                    assignment.principal_type == "user"
+                    and assignment.role_id == clean_role
+                    and "@" in assignment.principal_id
+                ):
+                    return assignment.principal_id.strip().lower()
+        raw_domain = os.getenv("EDUOSS_DOMAIN", "localhost").strip()
+        domain = os.getenv("EDUOSS_EMAIL_DOMAIN", "").strip() or (
+            "eduoss.local" if raw_domain in {"", "localhost", "127.0.0.1"} else raw_domain
+        )
+        return f"{clean_role or 'admin'}@{domain}"

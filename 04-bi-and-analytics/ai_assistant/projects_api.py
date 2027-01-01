@@ -79,17 +79,23 @@ def _is_gitops_locked() -> bool:
 
 
 def resolve_projects_access_level(ctx: ProjectsContext, email: str, role: str) -> str:
-    """Resolve effective `/projects/` console access (`none` | `read` | `write_trigger` | `admin`)."""
+    """Resolve effective `/projects/` console access (`none` | `read` | `write_trigger` | `admin`) via RBAC."""
     if ctx.rbac_level_resolver is not None:
         lvl = str(ctx.rbac_level_resolver(email, role) or "none").strip().lower()
         if lvl in {"none", "read", "write_trigger", "admin"}:
             return lvl
     if role == "admin":
         return "admin"
-    if role == "ir_analyst_user":
-        return "write_trigger"
-    if role == "internal_auditor":
-        return "read"
+    try:
+        from eduoss.authz.store import DEFAULT_RBAC_DB_PATH, RbacPolicyStore
+
+        if DEFAULT_RBAC_DB_PATH.is_file():
+            eff = RbacPolicyStore(DEFAULT_RBAC_DB_PATH).resolve_access_for_caller(email=email, role=role)
+            lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
+            if lvl in {"none", "read", "write_trigger", "admin"}:
+                return lvl
+    except (OSError, ValueError, RuntimeError):
+        pass
     return "none"
 
 

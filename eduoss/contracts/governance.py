@@ -920,6 +920,29 @@ def resolve_domain_owner(
     return ""
 
 
+def resolve_owner_for_sql(sql: str, *, repo_root: Path = REPO_ROOT) -> str:
+    """Resolve the owning Domain Steward for tables referenced in `sql` via `sqlglot` + `GovernanceManifest`."""
+    import sqlglot
+    from sqlglot import errors as sqlglot_errors
+    from sqlglot import exp
+
+    gov = load_governance_manifest(repo_root=repo_root)
+    by_short_name = {spec.name.lower(): spec for spec in gov.models.values()}
+    try:
+        parsed = sqlglot.parse_one(sql, read="duckdb")
+        for tbl in parsed.find_all(exp.Table):
+            tname = (tbl.name or "").strip().lower()
+            spec = by_short_name.get(tname)
+            if spec and spec.domain_owner:
+                return spec.domain_owner
+    except sqlglot_errors.SqlglotError:
+        s_low = sql.lower()
+        for tname, spec in by_short_name.items():
+            if tname in s_low and spec.domain_owner:
+                return spec.domain_owner
+    return "admin"
+
+
 def resolve_classification_tags(
     table_name: str = "",
     *,

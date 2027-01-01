@@ -42,7 +42,7 @@ def resolve_steward_title(role_code: str, config: dict[str, object] | None = Non
     """Resolve a human-readable steward title declaratively from `intake_schemas.yaml`."""
     cleaned = str(role_code or "").strip()
     if not cleaned:
-        return "Institutional Research"
+        return "Platform Admin"
     cfg = config or load_intake_config()
     stewards = cfg.get("steward_routing_by_domain", {})
     if isinstance(stewards, dict):
@@ -52,6 +52,27 @@ def resolve_steward_title(role_code: str, config: dict[str, object] | None = Non
                 if title:
                     return title
     return cleaned.replace("_", " ").strip()
+
+
+def resolve_queue_for_steward(steward_role: str, config: dict[str, object] | None = None) -> str:
+    """Resolve the ITSM agent queue for a Domain Steward declaratively from `intake_schemas.yaml`."""
+    cleaned = str(steward_role or "").strip()
+    queue = "admin"
+    try:
+        cfg = config or load_intake_config()
+        default_q = str(cfg.get("default_queue") or "").strip()
+        if default_q:
+            queue = default_q
+        stewards = cfg.get("steward_routing_by_domain", {})
+        if cleaned and isinstance(stewards, dict):
+            for meta in stewards.values():
+                if isinstance(meta, dict) and str(meta.get("steward_role") or "").strip() == cleaned:
+                    q_val = str(meta.get("queue") or "").strip()
+                    if q_val:
+                        return q_val
+    except (OSError, ValueError):
+        pass
+    return queue
 
 
 def route_quarantine_alert(
