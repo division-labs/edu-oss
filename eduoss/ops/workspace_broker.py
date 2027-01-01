@@ -51,6 +51,7 @@ from eduoss.core.http_security import (
     sanitize_request_target,
 )
 from eduoss.contracts.provision import OfficeWorkspaceSpec, UserQuotaConfig
+from eduoss.core.env import DEFAULT_EMBED_MODEL, DEFAULT_GEMMA_GPU_MODEL
 from eduoss.core.secrets import get_secret
 from eduoss.core.logging import get_logger, log_event
 
@@ -96,7 +97,7 @@ class BrokerConfig:
     mlflow_tracking_uri: str = "http://mlflow:5000/mlflow"
     minio_endpoint: str = "http://minio:9000"
     ollama_host: str = "http://caddy:11434"
-    ollama_model: str = "gemma4:26b"
+    ollama_model: str = DEFAULT_GEMMA_GPU_MODEL
     pgbouncer_host: str = "sis-pgbouncer"
     pgbouncer_port: int = 5432
     postgres_host: str = "sis-postgres"
@@ -218,7 +219,7 @@ class BrokerConfig:
             minio_endpoint=os.getenv("MINIO_ENDPOINT", "http://minio:9000").strip(),
             # Local LLM proxy and PgBouncer/PostgreSQL connection parameters.
             ollama_host=os.getenv("OLLAMA_HOST", "http://caddy:11434").strip(),
-            ollama_model=os.getenv("OLLAMA_MODEL", "gemma4:26b").strip(),
+            ollama_model=os.getenv("OLLAMA_MODEL", DEFAULT_GEMMA_GPU_MODEL).strip(),
             pgbouncer_host=os.getenv("PGBOUNCER_HOST", "sis-pgbouncer").strip(),
             pgbouncer_port=int(os.getenv("PGBOUNCER_PORT", "5432")),
             # Database credentials used to auto-provision role-scoped Tabularis connections.
@@ -705,6 +706,16 @@ def build_user_container_spec(
         # Route IDE AI and experiment tracking strictly to internal platform services.
         "OLLAMA_HOST": cfg.ollama_host,
         "OLLAMA_MODEL": cfg.ollama_model,
+        # Forward IDE coder pool overrides, embedding model, and AI kill-switch flags.
+        "EDUOSS_IDE_OLLAMA_HOST": os.getenv("EDUOSS_IDE_OLLAMA_HOST", "").strip(),
+        "EDUOSS_IDE_OLLAMA_MODEL": os.getenv("EDUOSS_IDE_OLLAMA_MODEL", "").strip(),
+        # Forward configured RAG embedding model into spawned IDE containers.
+        "EDUOSS_RAG_EMBED_MODEL": os.getenv("EDUOSS_RAG_EMBED_MODEL", DEFAULT_EMBED_MODEL).strip(),
+        # Forward optional FIM model and global AI enablement toggles into IDE container.
+        "EDUOSS_IDE_FIM_MODEL": os.getenv("EDUOSS_IDE_FIM_MODEL", "").strip(),
+        "EDUOSS_EDUAI_ENABLED": os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip(),
+        "EDUOSS_ENABLE_AI": os.getenv("EDUOSS_ENABLE_AI", "true").strip(),
+        # Expose MLflow tracking server and S3 artifact bucket URI.
         "MLFLOW_TRACKING_URI": cfg.mlflow_tracking_uri,
         "MLFLOW_S3_ENDPOINT_URL": cfg.minio_endpoint,
         # Expose MinIO endpoint, statutory filing bucket, and allowed office prefixes.
@@ -794,6 +805,8 @@ def build_user_container_spec(
                 "/home/eduoss/.local": "rw,nosuid,mode=1777",
                 "/home/eduoss/.cache": "rw,nosuid,mode=1777",
                 "/home/eduoss/.config": "rw,nosuid,mode=1777",
+                # Mount ephemeral writable tmpfs for Twinny prompt templates under read-only rootfs.
+                "/home/eduoss/.twinny": "rw,nosuid,mode=1777",
             },
             # Idle workspaces are reaped and lazily respawned rather than restarted by Docker.
             "RestartPolicy": {"Name": "no"},

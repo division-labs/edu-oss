@@ -7,7 +7,6 @@ import difflib
 import json
 import logging
 import os
-import platform
 import re
 import sqlite3
 import sys
@@ -69,6 +68,7 @@ from eduoss.contracts.governance import (
     load_governance_manifest,
 )
 from eduoss.core.logging import append_compact_trace, get_logger, log_event
+from eduoss.core.urls import select_installed_ollama_model
 
 LOGGER = get_logger("eduoss.eduai.engine")
 EDUAI_TRACE_PATH = Path(
@@ -1766,97 +1766,12 @@ def resolve_ollama_model(
         tags_resp = get_http_session().get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
             return requested_model
-        # Ignore embedding models (`nomic-embed-text`, etc.) unsuitable for Text-to-SQL.
-        raw_models = [
-            m
-            for m in tags_resp.json().get("models", [])
-            if m.get("name") and "embedding" not in str(m["name"]).lower()
-        ]
-    # Return requested tag unchanged if Ollama `/api/tags` fails or returns bad JSON.
+        raw_models = tags_resp.json().get("models", [])
+    # Fall back gracefully to requested_model when Ollama tags endpoint is unreachable.
     except (requests.RequestException, ValueError, KeyError):
         return requested_model
-
-    # Extract available tag strings and return verbatim tag if `/api/tags` is empty.
-    installed = [str(m["name"]) for m in raw_models]
-    if not installed:
-        return requested_model
-
-    # Prefer MLX/NVFP4 quantized 26B variants on Apple Silicon arm64 hosts.
-    use_mlx = (
-        # Auto-detect Apple Silicon macOS unless caller supplied explicit `prefer_mlx`.
-        (platform.system() == "Darwin" and platform.machine().lower() in {"arm64", "aarch64"})
-        if prefer_mlx is None
-        else prefer_mlx
-    )
-    if use_mlx and requested_model == "gemma4:26b":
-        # Prefer Apple Silicon MLX/NVFP4 quantization over GGUF when present.
-        for mlx_tag in ("gemma4:26b-mlx", "gemma4:26b-nvfp4"):
-            if mlx_tag in installed:
-                return mlx_tag
-
-    # Return requested tag unchanged if it is already installed verbatim.
-    if requested_model in installed:
-        return requested_model
-
-    def _fit_rank(m: dict[str, object]) -> tuple[int, int]:
-        """Rank Ollama model entries preferring compact quantizations over heavy weights.
-
-        Args:
-            m: Model metadata entry from `/api/tags`.
-
-        Returns:
-            Sort key `(is_heavy_int, size_bytes)`.
-        """
-        name = str(m.get("name", "")).lower()
-        size_bytes = int(str(m.get("size", 0) or 0))
-        is_heavy = 1 if ("q8" in name or "bf16" in name or "fp16" in name or size_bytes > 22_000_000_000) else 0
-        return (is_heavy, size_bytes)
-
-    # First check exact tag-prefix matches (e.g., `gemma4:26b` -> `gemma4:26b-it-q4_K_M`).
-    prefix = requested_model.split("-", maxsplit=1)[0].lower()
-    prefix_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(prefix)]
-    compact_prefix = [m for m in prefix_matches if _fit_rank(m)[0] == 0]
-    # Pick lightest compact prefix match first; otherwise lightest heavy match.
-    if compact_prefix:
-        compact_prefix.sort(key=_fit_rank)
-        return str(compact_prefix[0]["name"])
-    # Fall back to lightest heavy prefix match (`q8`/`fp16`) if no compact tag exists.
-    if prefix_matches:
-        prefix_matches.sort(key=_fit_rank)
-        return str(prefix_matches[0]["name"])
-
-    # Next fall back to MoE 26B variants (`26b-a4b` / `gemma-4-26b`) when `26b` was requested.
-    if "26b" in requested_model.lower():
-        # Search for community/custom 26B MoE tags (`26b-a4b` or `gemma-4-26b`).
-        moe_26b_matches = [
-            m
-            for m in raw_models
-            if ("26b-a4b" in str(m.get("name", "")).lower() or "gemma-4-26b" in str(m.get("name", "")).lower())
-        ]
-        # Partition matching 26B MoE models by compact vs heavy quantization.
-        compact_moe = [m for m in moe_26b_matches if _fit_rank(m)[0] == 0]
-        # Prefer compact 4-bit MoE tag ahead of full-precision weights.
-        if compact_moe:
-            compact_moe.sort(key=_fit_rank)
-            return str(compact_moe[0]["name"])
-        # Fall back to lightest heavy MoE tag when only large quantizations exist.
-        if moe_26b_matches:
-            moe_26b_matches.sort(key=_fit_rank)
-            return str(moe_26b_matches[0]["name"])
-
-    # Finally fall back to any compact tag sharing the same base model family (`gemma4:*`).
-    base_family = requested_model.split(":", maxsplit=1)[0].lower()
-    family_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(f"{base_family}:")]
-    compact_family = [m for m in family_matches if _fit_rank(m)[0] == 0]
-    # Prefer compact family tag before falling back to any family match.
-    if compact_family:
-        compact_family.sort(key=_fit_rank)
-        return str(compact_family[0]["name"])
-    # Return lightest remaining tag in the base family, or requested tag as last resort.
-    if family_matches:
-        family_matches.sort(key=_fit_rank)
-        return str(family_matches[0]["name"])
-    return requested_model
+    # Delegate tag ranking (MLX, compact prefix, 26b-a4b, family) to shared core helper.
+    return select_installed_ollama_model(requested_model, raw_models, prefer_mlx=prefer_mlx)
 
 
 _DIMENSION_COL_RE = re.compile(
@@ -2736,7 +2651,7 @@ def generate_and_run_text_to_sql(
 
 
 def _extractive_policy_fallback(hits: list[RagHit]) -> str:
-    """Build a concise deterministic summary directly from verified Cookbook hits when Ollama is unavailable.
+    r"""Build a concise deterministic summary directly from verified Cookbook hits when Ollama is unavailable.
 
     Args:
         hits: Verified Cookbook `RagHit` sections.

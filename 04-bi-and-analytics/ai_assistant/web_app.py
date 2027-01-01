@@ -288,8 +288,9 @@ def is_eduai_enabled_for_role(role: str) -> tuple[bool, str]:
     Returns:
         Tuple of `(is_enabled, disabled_reason_message)`.
     """
-    raw_enabled = os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip().lower()
-    if raw_enabled in {"0", "false", "no", "off"}:
+    from eduoss.core.env import is_ai_enabled
+
+    if not is_ai_enabled():
         return False, "EduAI is temporarily disabled by campus administrator (EDUOSS_EDUAI_ENABLED=false)."
     # Parse comma-separated disabled roles list into normalized lowercase role tokens.
     disabled_roles = {

@@ -1,8 +1,13 @@
 {
   "$defs": {
     "AiRuntimeConfig": {
-      "description": "Conservative single-residency AI defaults, scale-up gates, and 5-layer load throttling config.",
+      "description": "Conservative single-residency AI defaults, scale-up/down pool sizing, and 5-layer load throttling config.",
       "properties": {
+        "ai_enabled": {
+          "default": true,
+          "title": "Ai Enabled",
+          "type": "boolean"
+        },
         "residency_policy": {
           "default": "single_residency",
           "enum": [
@@ -21,9 +26,16 @@
         },
         "num_parallel": {
           "default": 1,
-          "maximum": 16,
+          "maximum": 32,
           "minimum": 1,
           "title": "Num Parallel",
+          "type": "integer"
+        },
+        "responder_max_workers": {
+          "default": 1,
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Responder Max Workers",
           "type": "integer"
         },
         "keep_alive": {
@@ -36,6 +48,40 @@
           "maximum": 1024.0,
           "minimum": 16.0,
           "title": "Min Ram For Pinned Gb",
+          "type": "number"
+        },
+        "ide_ollama_host": {
+          "default": "",
+          "title": "Ide Ollama Host",
+          "type": "string"
+        },
+        "ide_ollama_model": {
+          "default": "",
+          "title": "Ide Ollama Model",
+          "type": "string"
+        },
+        "ide_num_parallel": {
+          "default": 1,
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Ide Num Parallel",
+          "type": "integer"
+        },
+        "ide_fim_model": {
+          "default": "",
+          "title": "Ide Fim Model",
+          "type": "string"
+        },
+        "embed_model": {
+          "default": "embeddinggemma-2:740m-mxfp8",
+          "title": "Embed Model",
+          "type": "string"
+        },
+        "min_ram_per_parallel_slot_gb": {
+          "default": 8.0,
+          "maximum": 128.0,
+          "minimum": 2.0,
+          "title": "Min Ram Per Parallel Slot Gb",
           "type": "number"
         },
         "max_concurrent_per_user": {

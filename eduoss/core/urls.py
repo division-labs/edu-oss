@@ -6,10 +6,15 @@ wildcard subdomain mode, demo SSO bridges, and configurable campus link modes.
 
 from __future__ import annotations
 
+import json
 import os
+import platform
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
+from urllib.error import URLError
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 LinkContext = Literal["browser", "ticket", "email"]
 
@@ -67,7 +72,7 @@ _SERVICE_ALIASES: dict[str, str] = {
 def resolve_internal_service_url(
     service: str,
     *,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> str:
     """Resolve an internal service base URL from `SERVICE_ROUTES` env keys and default endpoint.
 
@@ -107,6 +112,199 @@ def resolve_internal_service_url(
         if val:
             return val.rstrip("/")
     return spec.default_internal_url.rstrip("/")
+
+
+def resolve_ollama_endpoint_parts(
+    *,
+    env: Mapping[str, str] | None = None,
+    prefer_ide_override: bool = False,
+) -> tuple[str, str, int, bool]:
+    """Parse active Ollama URL into ``(protocol, hostname, port, use_tls)``.
+
+    Args:
+        env: Optional environment mapping overriding ``os.environ``.
+        prefer_ide_override: Whether ``EDUOSS_IDE_OLLAMA_HOST`` takes precedence.
+
+    Returns:
+        Tuple ``(protocol, hostname, port, use_tls)``.
+    """
+    # Check optional IDE coder pool override before falling back to shared OLLAMA_HOST.
+    src = os.environ if env is None else env
+    ide_override = str(src.get("EDUOSS_IDE_OLLAMA_HOST") or "").strip() if prefer_ide_override else ""
+    raw = ide_override or resolve_internal_service_url("ollama", env=src)
+    candidate = raw if "://" in raw else f"http://{raw}"
+    # Parse scheme, host, and port while normalizing wildcard 0.0.0.0 bind addresses.
+    parsed = urlsplit(candidate)
+    protocol = "https" if parsed.scheme.lower() == "https" else "http"
+    hostname = (parsed.hostname or "127.0.0.1").strip() or "127.0.0.1"
+    # Replace wildcard listen address with loopback and default port by scheme.
+    if hostname == "0.0.0.0":
+        hostname = "127.0.0.1"
+    port = parsed.port if parsed.port is not None else (443 if protocol == "https" else 11434)
+    return protocol, hostname, int(port), protocol == "https"
+
+
+def select_installed_ollama_model(
+    requested_model: str,
+    raw_models: Sequence[Mapping[str, object]],
+    *,
+    prefer_mlx: bool | None = None,
+    include_embedding: bool = False,
+) -> str:
+    """Select the best matching installed Ollama tag for ``requested_model`` from ``/api/tags`` metadata.
+
+    Args:
+        requested_model: Requested model tag (for example ``gemma4:26b``).
+        raw_models: Sequence of model descriptor mappings returned by Ollama ``/api/tags``.
+        prefer_mlx: Optional override controlling Apple Silicon MLX tag preference.
+        include_embedding: Whether to match embedding-only tags instead of excluding them.
+
+    Returns:
+        Best matching installed model tag, or ``requested_model`` when unmatched.
+    """
+    # Filter candidate list to chat/code models unless explicitly resolving an embedding model.
+    filtered = [
+        m
+        for m in raw_models
+        if m.get("name") and (include_embedding or "embedding" not in str(m["name"]).lower())
+    ]
+    # Return requested_model unchanged when no candidate tags remain after filtering.
+    installed = [str(m["name"]) for m in filtered]
+    if not installed:
+        return requested_model
+
+    # Prefer MLX/NVFP4 tags on Apple Silicon when canonical gemma4:26b is requested.
+    use_mlx = (
+        (platform.system() == "Darwin" and platform.machine().lower() in {"arm64", "aarch64"})
+        if prefer_mlx is None
+        else prefer_mlx
+    )
+    # Match native MLX / NVFP4 variants first on Apple Silicon hosts.
+    if not include_embedding and use_mlx and requested_model == "gemma4:26b":
+        # Check MLX before NVFP4 for Apple Silicon unified memory bandwidth.
+        for mlx_tag in ("gemma4:26b-mlx", "gemma4:26b-nvfp4"):
+            if mlx_tag in installed:
+                return mlx_tag
+
+    # Return exact installed tag match immediately when present.
+    if requested_model in installed:
+        return requested_model
+
+    # Select preferred local embedding family when include_embedding is enabled.
+    if include_embedding:
+        embed_models = [n for n in installed if any(k in n.lower() for k in ("embed", "bge", "minilm"))]
+        # Check preferred embedding families in deterministic priority order.
+        for pref in ("embeddinggemma", "nomic-embed", "mxbai-embed", "bge"):
+            match = next((c for c in embed_models if pref in c.lower()), None)
+            if match:
+                return match
+        # Fall back to first discovered embedding tag or requested_model if none exist.
+        return embed_models[0] if embed_models else requested_model
+
+    def _fit_rank(m: Mapping[str, object]) -> tuple[int, int]:
+        """Rank candidate tags by avoiding oversized q8/fp16 weights first, then byte size.
+
+        Args:
+            m: Raw model descriptor dictionary from Ollama ``/api/tags``.
+
+        Returns:
+            Sort key tuple ``(is_heavy_flag, size_bytes)``.
+        """
+        name = str(m.get("name", "")).lower()
+        size_bytes = int(str(m.get("size", 0) or 0))
+        # Flag heavy 8-bit/16-bit quantizations or >22GB blobs so compact tags win.
+        is_heavy = 1 if ("q8" in name or "bf16" in name or "fp16" in name or size_bytes > 22_000_000_000) else 0
+        return (is_heavy, size_bytes)
+
+    # Try compact prefix matches before falling back to heavier tags of the same prefix.
+    prefix = requested_model.split("-", maxsplit=1)[0].lower()
+    prefix_matches = [m for m in filtered if str(m.get("name", "")).lower().startswith(prefix)]
+    compact_prefix = [m for m in prefix_matches if _fit_rank(m)[0] == 0]
+    # Prefer compact prefix quantizations over heavy q8/fp16 tags.
+    if compact_prefix:
+        compact_prefix.sort(key=_fit_rank)
+        return str(compact_prefix[0]["name"])
+    # Fall back to heaviest prefix match when no compact quantization is present.
+    if prefix_matches:
+        prefix_matches.sort(key=_fit_rank)
+        return str(prefix_matches[0]["name"])
+
+    # Match 26b-a4b or HuggingFace GGUF gemma-4-26b tags when 26b is requested.
+    if "26b" in requested_model.lower():
+        moe_26b_matches = [
+            m
+            for m in filtered
+            # Match canonical Ollama MoE tag or HuggingFace GGUF model naming.
+            if ("26b-a4b" in str(m.get("name", "")).lower() or "gemma-4-26b" in str(m.get("name", "")).lower())
+        ]
+        # Prefer compact 26B quantizations over q8/fp16 when available.
+        compact_moe = [m for m in moe_26b_matches if _fit_rank(m)[0] == 0]
+        # Return smallest compact 26B MoE variant before falling back to q8/fp16.
+        if compact_moe:
+            compact_moe.sort(key=_fit_rank)
+            return str(compact_moe[0]["name"])
+        # Fall back to heaviest 26B MoE match when only large quantizations exist.
+        if moe_26b_matches:
+            moe_26b_matches.sort(key=_fit_rank)
+            return str(moe_26b_matches[0]["name"])
+
+    # Fall back to any installed tag sharing the same base model family prefix.
+    base_family = requested_model.split(":", maxsplit=1)[0].lower()
+    family_matches = [m for m in filtered if str(m.get("name", "")).lower().startswith(f"{base_family}:")]
+    compact_family = [m for m in family_matches if _fit_rank(m)[0] == 0]
+    # Prefer compact family tags before falling back to large quantizations.
+    if compact_family:
+        compact_family.sort(key=_fit_rank)
+        return str(compact_family[0]["name"])
+    # Return remaining family match or literal requested_model when offline.
+    if family_matches:
+        family_matches.sort(key=_fit_rank)
+        return str(family_matches[0]["name"])
+    return requested_model
+
+
+def resolve_installed_ollama_model(
+    requested_model: str,
+    base_url: str,
+    *,
+    prefer_mlx: bool | None = None,
+    include_embedding: bool = False,
+    timeout: int = 4,
+) -> str:
+    """Query ``/api/tags`` on ``base_url`` and resolve an installed Ollama model tag cleanly.
+
+    Args:
+        requested_model: Requested model tag (for example ``gemma4:26b``).
+        base_url: Internal Ollama ``http://`` or ``https://`` base URL.
+        prefer_mlx: Optional override controlling Apple Silicon MLX tag preference.
+        include_embedding: Whether to match embedding-only tags.
+        timeout: HTTP timeout in seconds for the ``/api/tags`` probe.
+
+    Returns:
+        Resolved installed model tag, or ``requested_model`` if unreachable.
+    """
+    # Validate scheme before querying /api/tags via pure-stdlib urlopen.
+    clean_base = base_url.strip().rstrip("/")
+    if not clean_base.startswith(("http://", "https://")):
+        return requested_model
+    try:
+        with urlopen(f"{clean_base}/api/tags", timeout=timeout) as resp:  # nosec B310
+            payload = json.loads(resp.read().decode("utf-8"))
+        # Extract model list safely and delegate tag selection.
+        raw_models = payload.get("models", []) if isinstance(payload, dict) else []
+        if not isinstance(raw_models, list):
+            return requested_model
+        # Delegate tag selection to shared select_installed_ollama_model ranking helper.
+        return select_installed_ollama_model(
+            requested_model,
+            raw_models,
+            # Pass caller MLX/embedding flags straight through to the shared selector.
+            prefer_mlx=prefer_mlx,
+            include_embedding=include_embedding,
+        )
+    # Fall back cleanly to requested_model when Ollama is unreachable.
+    except (URLError, OSError, ValueError, TypeError):
+        return requested_model
 
 
 def _root_origin(origin: str) -> str:
