@@ -1285,8 +1285,12 @@ def log_report_to_mlflow(
     return run_ids
 
 
-def main() -> None:
-    """CLI entrypoint for running Cookbook RAG, plugin, and live LLM A/B benchmarks."""
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for running Cookbook RAG, plugin, and live LLM A/B benchmarks.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
+    """
     parser = argparse.ArgumentParser(description="Run Cookbook RAG, Algorithm Playground & Prompt A/B benchmark with optional MLflow logging.")
     parser.add_argument("--suite", "--suite-file", dest="suite_file", default=None, help="Optional custom rag_eval_suite.yaml path")
     parser.add_argument("--recipes", default=None, help="Optional draft prompt_recipes.yaml overlay evaluated offline against system_baseline")
@@ -1309,12 +1313,12 @@ def main() -> None:
     # Configure MLflow experiment tracking and machine-readable JSON output mode.
     parser.add_argument("--mlflow", action="store_true", help="Log all A/B runs and metrics to MLflow")
     parser.add_argument("--mlflow-uri", default=None, help="Override MLFLOW_TRACKING_URI")
+    # Allow overriding MLflow experiment name and emitting pure JSON output.
     parser.add_argument("--experiment", default=None, help="Override MLflow experiment name from suite YAML")
     parser.add_argument("--json", action="store_true", help="Emit JSON output only")
-    # Parse CLI arguments prior to resolving YAML suite defaults.
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    # Load the YAML suite and apply retrieval mode and chunking overrides over matrix defaults.
+    # Load RAG evaluation suite YAML and resolve matrix overrides.
     suite = load_eval_suite(Path(args.suite_file) if args.suite_file else None)
     eff_modes = tuple(args.modes) if args.modes else suite.default_ab_matrix.modes
     # Apply chunking mode CLI overrides or fall back to suite matrix defaults.

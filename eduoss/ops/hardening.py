@@ -388,15 +388,18 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
     return violations
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for auditing container hardening and network isolation.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         Exit code `0` when no violations are found, or `1` when violations exist.
     """
     parser = argparse.ArgumentParser(description="Audit CIS/NIST container hardening and network split.")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     violations = audit_compose_hardening()
     # Format results as JSON or line-oriented stderr diagnostics.
     if args.json:

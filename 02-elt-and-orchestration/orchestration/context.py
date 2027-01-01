@@ -16,11 +16,16 @@ if str(ELT_ROOT) not in sys.path:
     sys.path.insert(0, str(ELT_ROOT))
 
 REPO_ROOT = ELT_ROOT.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-_TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
-if _TICKETING_DIR not in sys.path:
-    sys.path.insert(0, _TICKETING_DIR)
+for _extra_dir in (
+    REPO_ROOT,
+    REPO_ROOT / "03-data-governance" / "scripts",
+    REPO_ROOT / "04-bi-and-analytics" / "ml",
+    REPO_ROOT / "05-service-delivery-and-pm" / "ticketing",
+    REPO_ROOT / "06-federal-reporting-accreditation-plan",
+):
+    _extra_s = str(_extra_dir)
+    if _extra_s not in sys.path:
+        sys.path.insert(0, _extra_s)
 
 from eduoss.core.clients import connect_duckdb
 from frappe_client import SharedFrappeClient

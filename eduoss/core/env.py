@@ -8,6 +8,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -798,6 +799,56 @@ def load_python_module(module_name: str, path: Path) -> Any:
         raise RuntimeError(f"Unable to load Python module spec from {path}")
     # Instantiate and execute the module in isolation without touching sys.path.
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
     spec.loader.exec_module(mod)
     return mod
 
+
+def resolve_git_sha(
+    repo_root: Path,
+    *,
+    short: int = 12,
+    fallback_to_image_tag: bool = False,
+    default: str = "unknown",
+) -> str:
+    """Resolve current commit provenance from ``EDUOSS_GIT_SHA``, host ``git``, or ``EDUOSS_IMAGE_TAG``.
+
+    Args:
+        repo_root: Repository root directory for optional ``git rev-parse`` execution.
+        short: Minimum short-SHA character length when invoking ``git``.
+        fallback_to_image_tag: Whether to fall back to ``EDUOSS_IMAGE_TAG`` if git is absent.
+        default: Fallback provenance string when no source resolves.
+
+    Returns:
+        Resolved commit SHA, image tag fallback, or ``default``.
+    """
+    # Prefer explicit build-time EDUOSS_GIT_SHA stamped into hardened containers.
+    env_sha = os.getenv("EDUOSS_GIT_SHA", "").strip()
+    if env_sha:
+        return env_sha[:40]
+    # Query host git CLI when running in a checked-out repository worktree.
+    try:
+        # Invoke git rev-parse with bounded timeout and non-interactive pager flags.
+        res = subprocess.run(
+            ["git", "--no-pager", "rev-parse", f"--short={max(4, short)}", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            # Read stdout as text with a 3-second timeout and non-throwing exit check.
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        # Return truncated commit hash on clean git exit.
+        out = res.stdout.strip()
+        if res.returncode == 0 and out:
+            return out
+    # Ignore missing git binary or subprocess errors in stripped runtime images.
+    except (OSError, subprocess.SubprocessError):
+        pass
+    # Optionally use EDUOSS_IMAGE_TAG when running inside a gitless container image.
+    if fallback_to_image_tag:
+        # Strip whitespace and return image tag when non-empty.
+        img_tag = os.getenv("EDUOSS_IMAGE_TAG", "").strip()
+        if img_tag:
+            return img_tag
+    return default

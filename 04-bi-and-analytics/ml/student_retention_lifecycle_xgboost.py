@@ -1106,8 +1106,11 @@ def write_daily_retention_scores_partition(
     return out_path
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint parsing inputs and running the retention lifecycle pipeline.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         Exit status code (``0`` on success).
@@ -1119,9 +1122,9 @@ def main() -> int:
     parser.add_argument("--export-dir", type=Path, default=None, help="Output directory for Parquet & model card")
     parser.add_argument("--tomek-links", action="store_true", help="Apply imbalanced-learn TomekLinks undersampling")
     parser.add_argument("--no-minio", action="store_true", help="Skip MinIO S3 artifact upload")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    # Auto-discover the default Tabularis Parquet handoff when no explicit input flag is passed.
+    # Default to Tabularis-exported Parquet when present and no override is supplied.
     default_pq = args.parquet
     if default_pq is None and args.duckdb is None and DEFAULT_RETENTION_PARQUET.is_file():
         default_pq = DEFAULT_RETENTION_PARQUET

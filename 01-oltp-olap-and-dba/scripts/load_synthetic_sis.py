@@ -358,14 +358,19 @@ def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
     return marker
 
 
-def main() -> None:
-    """CLI entrypoint seeding deterministic synthetic SIS OLTP data."""
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint seeding deterministic synthetic SIS OLTP data.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
+    """
+    # Parse seed scale and deterministic RNG seed before checking data markers.
     parser = argparse.ArgumentParser(description="Load deterministic synthetic SIS data.")
     parser.add_argument("--scale", choices=["ci", "full"], default="ci")
     parser.add_argument("--seed", type=int, default=42)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    # Abort immediately if `.campus_initialized` marker protects a live institution DB.
+    # Guard against overwriting an already initialized real campus directory.
     data_dir = Path(__file__).resolve().parents[2] / "data"
     assert_not_campus_initialized(data_dir)
 
@@ -1845,7 +1850,7 @@ def main() -> None:
                     g_weights = [34, 20, 18, 16, 6, 6] if is_covid_period else [24, 16, 18, 22, 10, 10]
                     f_grade = term_rng.choices(["A", "A-", "B+", "B", "C+", "C"], weights=g_weights)[0]
 
-                # Correlate midterm progress grades with final outcomes and Y1 stopout early-alert risk.
+                # Correlate midterm progress grade with final outcome / impending stopout (realistic early-alert signal)
                 if f_grade in ("D", "F") or reg_st == "WD":
                     mid_grade = term_rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
                 elif will_stopout_y1 and not has_bursar_hold_risk:

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from eduoss.core.clients import connect_duckdb
+from eduoss.core.env import resolve_git_sha
 
 import hashlib
 import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -184,24 +184,7 @@ def _resolve_git_sha() -> str:
     Returns:
         Short or full Git commit SHA string, or `"unknown"` if Git metadata is unavailable.
     """
-    # Prefer CI/container-injected SHA so immutable Docker builds without `.git` stay traceable.
-    env_sha = os.getenv("EDUOSS_GIT_SHA", "").strip()
-    if env_sha:
-        return env_sha[:40]
-    try:
-        # Query local Git repository with a tight timeout when running in a developer checkout.
-        out = subprocess.check_output(
-            ["git", "--no-pager", "rev-parse", "--short=12", "HEAD"],
-            cwd=str(REPO_ROOT),
-            text=True,
-            # Suppress Git stderr and bound execution time so degraded environments never stall.
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-        ).strip()
-        return out or "unknown"
-    # Fall back cleanly when Git is unavailable or the workspace has no commit history.
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
+    return resolve_git_sha(REPO_ROOT)
 
 
 def _clean_segment(val: str, field_name: str) -> str:
@@ -233,28 +216,31 @@ def load_reconciliation_proof(report_path: Path = DEFAULT_RECONCILE_REPORT_PATH)
     """
     # Degrade gracefully when no shadow reconciliation report has been emitted yet.
     if not report_path.is_file():
+        # Return default Unverified Baseline dictionary when file is absent.
         return {
             "status": "Unverified Baseline",
             "variance_zero": False,
-            # Report zero checked marts and an empty digest until a baseline run completes.
             "checked_marts": 0,
+            # Return empty mart list and blank digest when report is missing.
             "rows": [],
             "report_sha256": "",
         }
-    # Parse the JSON report and reject non-object payloads defensively.
+    # Parse JSON reconciliation report and guard against non-object payloads.
     raw = json.loads(report_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
+        # Fall back to Unverified Baseline when report payload is malformed.
         return {
             "status": "Unverified Baseline",
-            # Treat malformed report payloads identically to a missing baseline.
             "variance_zero": False,
             "checked_marts": 0,
+            # Return empty row list and blank digest for malformed report files.
             "rows": [],
             "report_sha256": "",
         }
-    # Normalize upstream status vocabulary into the three canonical badge states.
+    # Map overall reconciliation status token into canonical Portal badge state.
     raw_status = str(raw.get("overall_status") or raw.get("status") or "").strip().upper()
     if raw_status in {"PASS", "RECONCILED", "VERIFIED", "OK"}:
+        # Mark reconciled only when report reports a passing zero-variance status.
         badge: ReconciliationBadge = "Reconciled"
         var_zero = True
     # Flag any explicit reconciliation failure or detected variance so stewards investigate.
@@ -1152,4 +1138,3 @@ def list_recent_restatements(
     # Reverse chronological order and enforce the caller's result limit.
     entries.reverse()
     return entries[:limit]
-

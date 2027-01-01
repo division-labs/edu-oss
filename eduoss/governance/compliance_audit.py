@@ -7,7 +7,6 @@ import argparse
 import importlib
 import json
 import os
-import runpy
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -18,6 +17,7 @@ import requests
 from dotenv import load_dotenv
 
 from eduoss.core.clients import connect_duckdb, create_http_session
+from eduoss.core.env import load_python_module
 from eduoss.core.urls import resolve_internal_service_url
 
 _psycopg2: Any = None
@@ -203,10 +203,9 @@ def inspect_eduai_audit(audit_path: Path = AUDIT_PATH) -> dict[str, object]:
     Returns:
         Dictionary reporting chain validity, total entries, and blocked counts by role.
     """
-    # Validate cryptographic SHA-256/SHA3-256 hash chain across active + rotated logs.
-    web_mod = runpy.run_path(str(EDUAI_WEB_PATH))
-    chain_valid, total_entries = web_mod["verify_audit_chain"](audit_path)
-    retention_mode = str(web_mod["resolve_prompt_retention_mode"]())
+    web_mod = load_python_module("_eduoss_eduai_web", EDUAI_WEB_PATH)
+    chain_valid, total_entries = web_mod.verify_audit_chain(audit_path)
+    retention_mode = str(web_mod.resolve_prompt_retention_mode())
     retention_days = int(os.getenv("EDUOSS_AUDIT_RETENTION_DAYS", "365"))
 
     # Collect rotated archive JSONL shards in chronological order before active ledger.
@@ -671,8 +670,11 @@ def generate_it_signoff_packet(
     return json_path, md_path, packet
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry point for generating compliance, Central IT sign-off, or access review bundles.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         Subprocess or local execution exit code (``0`` on success).
@@ -684,9 +686,9 @@ def main() -> int:
     # Register stale sandbox age threshold and host-only execution override.
     parser.add_argument("--stale-days", type=int, default=90, help="Age threshold in days for stale Superset Sandboxes")
     parser.add_argument("--local", action="store_true", help="Force local host execution without delegating into Compose network")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    # Delegate into the active Compose internal network when run on the host so Postgres/Superset probes resolve.
+    # Delegate into active Compose app network when invoked on host without --local.
     if not args.local and not Path("/.dockerenv").exists():
         sys.path.insert(0, str(REPO_ROOT))
         from eduoss.core.env import detect_active_compose_project, run_in_app_network

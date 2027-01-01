@@ -611,12 +611,21 @@ def test_cookbook_yaml_frontmatter_typed_sop_specs_and_layered_overlays(
     )
     assert [it["step_id"] for it in onb1_items] == [f"ONB01-0{i}" for i in range(1, 10)]
     assert "vscodium-git-workflow.md" in onb1_raw
+    assert "../runbooks/dagster-sensors.md" in onb1_raw
+    assert "../runbooks/new-process-sensors.md" in onb1_raw
+    for spoke_rel in ("runbooks/dagster-sensors.md", "runbooks/new-process-sensors.md"):
+        spoke_fm, _, spoke_body = split_yaml_frontmatter((cookbook_root / spoke_rel).read_text(encoding="utf-8"))
+        assert spoke_fm is not None and spoke_fm.rag_eligible is False
+        assert "../onboarding/new-analytics-engineer.md" in spoke_body
+        assert "incident-quarantine-and-drift-triage.md" not in spoke_body
     vsc_git_src = (REPO_ROOT / "workspace" / "GIT_WORKFLOW.md").read_text(encoding="utf-8").strip()
     vsc_git_fm, _, vsc_git_body = split_yaml_frontmatter(
         (cookbook_root / "onboarding" / "vscodium-git-workflow.md").read_text(encoding="utf-8")
     )
     assert vsc_git_fm is not None and vsc_git_fm.rag_eligible is False
     assert vsc_git_body.strip() == vsc_git_src
+    cb_dockerfile = (REPO_ROOT / "deploy" / "cookbook.Dockerfile").read_text(encoding="utf-8")
+    assert "COPY workspace/GIT_WORKFLOW.md workspace/GIT_WORKFLOW.md" in cb_dockerfile
 
     # 4. Layered v1.0.0 blueprint pack overlays merge additively and override core specs cleanly
     bp_dir = tmp_path / "blueprint"

@@ -2376,8 +2376,11 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_
                     fpath.unlink()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for turnkey demo Portal `up`, `pull`, `down`, and `reset` actions.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         Exit code `0` on completion.
@@ -2419,10 +2422,9 @@ def main() -> int:
         action="store_true",
         help="With `reset`, also delete the persistent demo Root CA in ~/.eduoss/demo-tls",
     )
-    # Parse CLI arguments before dispatching action handler.
-    args = parser.parse_args()
+    # Parse CLI flags and dispatch requested stack lifecycle action.
+    args = parser.parse_args(argv)
 
-    # Split comma-separated `--profiles` and dispatch chosen lifecycle action.
     extra = tuple(p.strip() for p in args.profiles.split(",") if p.strip())
     if args.action == "up":
         # Enable optional `:ro` bootstrap script mounts via `--dev` or `EDUOSS_DEV_MOUNT=1`.

@@ -2,7 +2,6 @@
 
 import json
 import os
-import runpy
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +22,7 @@ from dagster import (
 from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
+from frappe_webhook_router import build_quarantine_table_alert_map, route_quarantine_alert
 from eduoss.core.secrets import get_secret
 from eduoss.contracts.api import MlflowExperimentSpec
 from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
@@ -166,16 +166,17 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
 
     # Open urgent Frappe Helpdesk ticket assigned to IR Core Analytics stewards.
     frappe_url = resolve_internal_service_url("frappe")
+    job_alert_code = f"JOB_FAILURE_{job_name_str.upper()}"
+    routed_fail = route_quarantine_alert(job_alert_code, err_str or f"Job {job_name_str} failed.")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         # Create Urgent Frappe HD Ticket summarizing the failed Dagster job.
         client.create_ticket(
-            subject=f"[P1_Critical] Dagster Failure: {job_name_str} ({run_id_str[:8]})",
-            # Render HTML ticket brief and route to ir-core-analytics queue.
+            subject=f"[{routed_fail['priority']}] Dagster Failure: {job_name_str} ({run_id_str[:8]})",
             description=render_ticket_brief_html(**brief_kwargs),
-            priority="Urgent",
-            # Assign IR Core Analytics queue and automated alert sender address.
-            agent_group="ir-core-analytics",
+            # Route failure severity and owning queue from intake_schemas.yaml.
+            priority="Urgent" if routed_fail["priority"] == "P1_Critical" else "High",
+            agent_group=str(routed_fail["queue"]),
             ticket_type="Dashboard Access or Bug",
             # Identify Dagster alert bot as ticket raiser.
             raised_by="dagster-alerts@eduoss.local",
@@ -559,25 +560,24 @@ def evaluate_quarantine_triage(
     # Open the lakehouse DuckDB read-only and map canonical quarantine views to alert codes.
     con = connect_duckdb(duckdb_path, read_only=True)
     current_counts: dict[str, int] = {}
-    # Provide human-friendly alert codes for known quarantine models; custom views default to uppercased names.
-    _known_alert_codes = {
-        "quarantine_unmapped_programs": "UNMAPPED_PROGRAM_CODE",
-        "quarantine_orphan_aid": "UNMAPPED_FUND_CODE",
-        "quarantine_unmapped_cip_codes": "UNMAPPED_CIP_CODE",
-    }
+    table_by_code: dict[str, str] = {}
+    # Load table-to-alert-code overrides dynamically from intake_schemas.yaml.
+    known_alert_codes = build_quarantine_table_alert_map()
     try:
-        # Query row counts for each canonical quarantine view if materialized.
         from eduoss.contracts.governance import discover_quarantine_tables
 
+        # Query every discovered quarantine table for non-zero row counts.
         for q_schema, q_table in discover_quarantine_tables(con):
-            code = _known_alert_codes.get(q_table.lower(), q_table.upper())
+            code = known_alert_codes.get(q_table.lower(), q_table.upper())
             try:
                 # Record non-zero quarantine counts keyed by triage rule code.
                 row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone()
                 cnt = int(row[0]) if row else 0
+                # Store non-zero row count and source quarantine table name.
                 if cnt > 0:
                     current_counts[code] = cnt
-            # Ignore missing quarantine tables when lower ingestion tiers are active.
+                    table_by_code[code] = q_table
+            # Skip any quarantine view that cannot be queried cleanly.
             except duckdb.Error:
                 continue
     finally:
@@ -588,22 +588,27 @@ def evaluate_quarantine_triage(
     if not current_counts:
         return next_cursor, [], "Zero quarantined rows in main_quarantine."
 
-    # Load quarantine steward router and build Frappe payloads for changed counts.
-    router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
-    route_alert = router_mod["route_quarantine_alert"]
-    # Deduplicate against already-open ticket subjects in Frappe Helpdesk.
+    # Deduplicate new triage tickets against already-open Frappe subjects.
     existing = open_subjects or set()
     tickets_to_create: list[dict[str, str]] = []
     for code, cnt in sorted(current_counts.items()):
         # Skip rules whose counts have not changed or already have an open ticket.
         if prev_counts.get(code) == cnt:
             continue
-        ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
-        # Skip creating duplicate ticket if an open ticket already shares this subject.
+        # Fall back to GovernanceManifest domain owner when no explicit rule matches.
+        fallback_owner = resolve_domain_owner(table_name=table_by_code.get(code, ""))
+        # Route alert code through intake_schemas.yaml with Domain Steward fallback.
+        ticket = route_quarantine_alert(
+            code,
+            f"Detected {cnt} quarantined records in DuckDB main_quarantine.",
+            # Pass Domain Steward fallback in case no explicit rule exists.
+            fallback_steward=fallback_owner,
+        )
         if ticket["subject"] in existing:
             continue
         # Resolve friendly steward title and render HTML ticket brief body.
         steward_name = str(ticket.get("steward_title") or resolve_steward_title(str(ticket.get("assigned_steward") or "")))
+        # Build HTML description summarizing impact without exposing student PII.
         friendly_desc = render_ticket_brief_html(
             # Summarize quarantine impact without leaking student PII.
             summary=(
@@ -720,14 +725,14 @@ def evaluate_intake_governance(
     Returns:
         List of comment payloads ready to post on flagged tickets.
     """
-    # Load FERPA email/attachment scanner and survey cooldown guard modules.
-    email_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "configure_email.py"))
-    survey_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"))
-    # Bind FERPA intake screening and survey window conflict check callables.
-    assess_ferpa = email_mod["assess_inbound_email_ferpa_risk"]
-    check_survey = survey_mod["check_survey_window_conflicts"]
+    # Import FERPA PII risk and survey calendar guard helpers directly.
+    from configure_email import assess_inbound_email_ferpa_risk
+    from survey_calendar_guard import check_survey_window_conflicts
 
-    # Initialize lookup defaults and accumulator for automated governance comments.
+    assess_ferpa = assess_inbound_email_ferpa_risk
+    check_survey = check_survey_window_conflicts
+
+    # Normalize optional ticket attachment, comment, and DuckDB path inputs.
     att_map = attachments_by_ticket or {}
     cmt_map = existing_comments_by_ticket or {}
     db_path = duckdb_path or _duckdb_path()
@@ -1142,13 +1147,18 @@ def ml_retention_drift_sensor(context: SensorEvaluationContext) -> SkipReason:
             return SkipReason(f"Open ML drift triage ticket already exists for {model_name}: {existing[0].get('name')}.")
         # Render HTML triage brief and open a High-priority HD Ticket.
         html_body = render_ticket_brief_html(**decision["ticket_brief_kwargs"])
+        # Resolve queue and steward routing for ML_RETENTION_DRIFT declaratively.
+        routed_drift = route_quarantine_alert(
+            "ML_RETENTION_DRIFT",
+            f"ML drift detected for {model_name} (max_psi={decision['max_psi']:.4f}).",
+        )
+        # Open High-priority drift triage ticket on the routed steward queue.
         client.create_ticket(
             subject=decision["ticket_subject"],
             # Render HTML brief and assign High priority to ir-core-analytics.
             description=html_body,
             priority="High",
-            # Route drift ticket to ir-core-analytics steward group.
-            agent_group="ir-core-analytics",
+            agent_group=str(routed_drift["queue"]),
             ticket_type="Dashboard Access or Bug",
             # Stamp Dagster automated alerts sender address.
             raised_by="dagster-alerts@eduoss.local",

@@ -1053,7 +1053,10 @@ sequenceDiagram
         "runbooks/sop-01-ipeds-fall-enrollment.md": (kb_dir / "SOP-01-IPEDS-Fall-Enrollment.md").read_text(encoding="utf-8"),
         "runbooks/sop-02-state-slds-and-nsc-exchange.md": slds_nsc_md,
         "runbooks/incident-quarantine-and-drift-triage.md": triage_md,
-        # SEM forecast, strategy TCO/HECVAT/calendar, and campus data-literacy guides.
+        # Load sensor overview and new-process sensor authoring guides from kb-sops.
+        "runbooks/dagster-sensors.md": (kb_dir / "Dagster-Sensors.md").read_text(encoding="utf-8"),
+        "runbooks/new-process-sensors.md": (kb_dir / "New-Process-Sensors.md").read_text(encoding="utf-8"),
+        # Add SEM forecast, modernization TCO, HECVAT 4, and reporting calendar pages.
         "runbooks/sem-forecast-and-accreditation.md": sem_accred_md,
         "strategy/modernization-and-tco.md": tco_md,
         "strategy/hecvat-4-rfp-rubric.md": hecvat_md,
@@ -1064,7 +1067,12 @@ sequenceDiagram
         # Static KB markdown pages loaded from `05-service-delivery-and-pm/kb-sops/`.
         "guides/faq-census-vs-live-data.md": (kb_dir / "FAQ-Census-vs-Live-Data.md").read_text(encoding="utf-8"),
         "guides/policy-data-request-prioritization.md": policy_md,
-        "onboarding/vscodium-git-workflow.md": (REPO_ROOT / "workspace" / "GIT_WORKFLOW.md").read_text(encoding="utf-8"),
+        # Prefer single-source workspace/GIT_WORKFLOW.md with COOKBOOK_SOURCE_DIR fallback.
+        "onboarding/vscodium-git-workflow.md": (
+            (REPO_ROOT / "workspace" / "GIT_WORKFLOW.md").read_text(encoding="utf-8")
+            if (REPO_ROOT / "workspace" / "GIT_WORKFLOW.md").is_file()
+            else (COOKBOOK_SOURCE_DIR / "onboarding" / "vscodium-git-workflow.md").read_text(encoding="utf-8")
+        ),
     }
 
     # Compile typed SOP YAML specifications one-way into Cookbook Markdown pages.

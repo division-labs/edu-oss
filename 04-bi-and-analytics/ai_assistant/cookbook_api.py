@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
 import os
 import re
-import runpy
 import shutil
 import sys
 import threading
@@ -140,14 +140,16 @@ class CookbookContext:
 
 
 def load_cached_module(mod_path: Path) -> dict[str, Any]:
-    """Load a hyphenated-path Python module via ``runpy.run_path`` with ``(path, mtime_ns)`` caching.
+    """Load a hyphenated-path Python module via ``load_python_module`` with ``(path, mtime_ns)`` caching.
 
     Args:
         mod_path: Filesystem path to the Python module to execute and cache.
 
     Returns:
-        Module global namespace dictionary returned by ``runpy.run_path``.
+        Module global namespace dictionary returned by ``load_python_module``.
     """
+    from eduoss.core.env import load_python_module
+
     # Compute cache key from resolved path and nanosecond mtime for automatic invalidation.
     resolved = mod_path.resolve()
     mtime_ns = resolved.stat().st_mtime_ns
@@ -157,8 +159,10 @@ def load_cached_module(mod_path: Path) -> dict[str, Any]:
         cached = _MODULE_CACHE.get(cache_key)
         if cached is not None:
             return cached
-    # Execute module once on cache miss and store under the module cache lock.
-    loaded = runpy.run_path(str(resolved))
+    # Execute module once on cache miss using a deterministic path-mtime module name.
+    cache_slug = hashlib.sha256(f"{resolved}:{mtime_ns}".encode("utf-8")).hexdigest()[:12]
+    loaded = vars(load_python_module(f"_eduoss_cached_{cache_slug}", resolved))
+    # Store loaded module globals safely under the module cache lock.
     with _MODULE_CACHE_LOCK:
         _MODULE_CACHE[cache_key] = loaded
     return loaded

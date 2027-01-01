@@ -414,8 +414,11 @@ def validate_environment(
     )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry point for validating ``.env`` secrets and OIDC preflight constraints.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         ``0`` when validation succeeds, ``1`` on validation failure.
@@ -423,7 +426,7 @@ def main() -> int:
     # Parse `--quiet` flag and load `.env` variables before running Pydantic validation.
     parser = argparse.ArgumentParser(description="Validate edu-oss environment secrets and OIDC preflight.")
     parser.add_argument("--quiet", action="store_true", help="Suppress OK status output")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     load_dotenv()
     # Run `validate_environment()` and print actionable failure diagnostics to stderr.
     try:

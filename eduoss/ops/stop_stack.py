@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import argparse
 import subprocess
-import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -41,10 +41,18 @@ def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> N
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-def main() -> None:
-    """Stop host processes and run Compose ``stop``, ``down``, or ``reset`` per CLI mode."""
-    # Parse optional positional action (`stop`, `down`, or `reset`).
-    mode = sys.argv[1] if len(sys.argv) > 1 else "stop"
+def main(argv: list[str] | None = None) -> None:
+    """Stop host processes and run Compose ``stop``, ``down``, or ``reset`` per CLI mode.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
+    """
+    # Parse optional lifecycle mode (stop, down, or reset).
+    parser = argparse.ArgumentParser(description="Gracefully stop or tear down unified edu-oss Docker Compose stacks.")
+    parser.add_argument("mode", nargs="?", default="stop", choices=("stop", "down", "reset"))
+    # Dispatch validated lifecycle action (stop, down, or reset).
+    args = parser.parse_args(argv)
+    mode = args.mode
     if mode == "stop":
         # Pause containers in place without removing named volumes.
         stop_compose_stacks(action="stop")
@@ -57,8 +65,6 @@ def main() -> None:
         # Destructive teardown wiping containers, networks, and named volumes.
         stop_compose_stacks(action="down", remove_volumes=True)
         print("All Compose volumes removed.")
-    else:
-        raise SystemExit(f"Unknown mode: {mode}")
 
 
 if __name__ == "__main__":

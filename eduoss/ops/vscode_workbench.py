@@ -245,8 +245,11 @@ def setup_workbench(
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry point for configuring VSCodium/VS Code extensions and ``~/.pgpass``.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         Exit status code ``0``.
@@ -258,9 +261,9 @@ def main() -> int:
     # Support skipping extension installs or `~/.pgpass` provisioning independently.
     parser.add_argument("--skip-extensions", action="store_true", help="Skip extension installation")
     parser.add_argument("--skip-pgpass", action="store_true", help="Skip writing local dev ~/.pgpass entries")
-    args = parser.parse_args()
+    # Parse CLI arguments before executing workbench extension and pgpass setup.
+    args = parser.parse_args(argv)
 
-    # Run setup workflow and emit JSON summary to stdout.
     result = setup_workbench(
         dry_run=args.dry_run,
         soft=args.soft,

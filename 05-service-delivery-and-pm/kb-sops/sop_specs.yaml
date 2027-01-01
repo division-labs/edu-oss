@@ -236,6 +236,8 @@ sops:
       | **VSCodium Git** | Daily | [VSCodium Git Workflow](vscodium-git-workflow.md) |
       | **Parquet Handoff** | Daily | See Tabularis to VSCodium / MLflow steps below |
       | **Quarantine Triage** | Daily | [Quarantine & Drift Triage](../runbooks/incident-quarantine-and-drift-triage.md) |
+      | **Dagster Sensors** | Reference | [Dagster Sensors](../runbooks/dagster-sensors.md) |
+      | **New Process Sensors** | Per New Process | [New Process Sensors](../runbooks/new-process-sensors.md) |
       | **Overnight ELT** | Daily | [Overnight ELT & Drift](../architecture/dagster-orchestration-and-drift.md) |
       | **Metric QA** | Per Request | [SQL Cookbook](../cookbook/index.md) and [Business Glossary](../governance/business-glossary-and-metrics.md) |
       | **Statutory Filings** | Term / Annual | [SOP-01: IPEDS](../runbooks/sop-01-ipeds-fall-enrollment.md) and [SOP-02: SLDS & NSC](../runbooks/sop-02-state-slds-and-nsc-exchange.md) |

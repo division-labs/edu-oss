@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
+
+from eduoss.core.env import resolve_git_sha
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "manifest.json"
@@ -94,8 +95,7 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     Returns:
         Markdown table wrapped in ``<!-- EVIDENCE_AS_CODE_START/END -->`` markers.
     """
-    # Capture short Git commit SHA alongside dbt invocation metadata.
-    sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
+    sha = resolve_git_sha(REPO_ROOT, short=7, fallback_to_image_tag=True, default="container")
     lines = [
         "<!-- EVIDENCE_AS_CODE_START -->",
         # Section heading for auto-generated dbt Evidence-as-Code table.
@@ -118,14 +118,30 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     return "\n".join(lines)
 
 
-def main(out_path: Path = OUT_PATH) -> None:
+def main(
+    out_path: Path = OUT_PATH,
+    *,
+    manifest_path: Path | None = None,
+    run_results_path: Path | None = None,
+    fallback_export_dir: Path | None = None,
+) -> Path:
     """Update ``Accreditation-Evidence-Matrix.md`` between provenance comment markers.
 
     Args:
         out_path: Destination Markdown file path (defaults to ``OUT_PATH``).
+        manifest_path: Optional override path to dbt ``manifest.json``.
+        run_results_path: Optional override path to dbt ``run_results.json``.
+        fallback_export_dir: Optional writable directory used when ``out_path`` is read-only.
+
+    Returns:
+        Path to the written accreditation evidence Markdown file.
     """
-    rows, provenance = build_evidence_table()
-    # In strict CI mode, fail fast if any accredited model did not pass its last build.
+    # Build live Gold model rows and dbt provenance metadata from target artifacts.
+    rows, provenance = build_evidence_table(
+        manifest_path=manifest_path if manifest_path is not None else MANIFEST_PATH,
+        run_results_path=run_results_path if run_results_path is not None else RUN_RESULTS_PATH,
+    )
+    # Fail closed in strict CI mode whenever any accredited model did not succeed.
     if os.getenv("EVIDENCE_STRICT", "false").lower() == "true":
         bad = [r["model"] for r in rows if r["build_status"] != "success"]
         if bad:
@@ -140,11 +156,24 @@ def main(out_path: Path = OUT_PATH) -> None:
     if start_tag in existing and end_tag in existing:
         before = existing.split(start_tag)[0]
         after = existing.split(end_tag, maxsplit=1)[1]
-        # Reassemble prefix, updated Evidence-as-Code table, and suffix.
-        out_path.write_text(f"{before}{block}{after}", encoding="utf-8")
+        rendered = f"{before}{block}{after}"
     else:
-        out_path.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")
-    print(f"Rendered {len(rows)} accredited Gold models -> {out_path}")
+        # Append or initialize the Evidence-as-Code block when markers are absent.
+        rendered = f"{existing.rstrip()}\n\n{block}\n" if existing.strip() else f"{block}\n"
+
+    # Write in place when writable; fall back to data/exports/ on read-only container mounts.
+    target = out_path
+    try:
+        target.write_text(rendered, encoding="utf-8")
+    except OSError:
+        # Redirect rendered matrix to writable export directory on read-only rootfs.
+        export_dir = fallback_export_dir if fallback_export_dir is not None else (REPO_ROOT / "data" / "exports")
+        export_dir.mkdir(parents=True, exist_ok=True)
+        # Write fallback copy under data/exports/ and print destination summary.
+        target = export_dir / out_path.name
+        target.write_text(rendered, encoding="utf-8")
+    print(f"Rendered {len(rows)} accredited Gold models -> {target}")
+    return target
 
 
 if __name__ == "__main__":

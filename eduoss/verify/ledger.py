@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import platform
-import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +19,7 @@ from typing import Any, Literal
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 from eduoss.contracts.api import VerificationLedgerEntry
-from eduoss.core.env import load_python_module
+from eduoss.core.env import load_python_module, resolve_git_sha
 DEFAULT_VERIFICATION_LEDGER = REPO_ROOT / "data" / "audit" / "verification_ledger.jsonl"
 
 AttestationStatus = Literal["PASS", "FAIL", "PROVISIONAL", "WAIVED"]
@@ -54,22 +53,7 @@ def _current_git_sha() -> str:
     Returns:
         Short Git SHA string for provenance tagging in ledger attestations.
     """
-    try:
-        # Query short HEAD SHA with a bounded timeout so offline/non-git hosts degrade gracefully.
-        res = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            # Capture UTF-8 stdout without raising when git is absent or outside a repo.
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        # Return trimmed commit hash only on zero exit status; otherwise fall back to "unknown".
-        return res.stdout.strip() if res.returncode == 0 else "unknown"
-    except (OSError, subprocess.SubprocessError):
-        # Fall back to "unknown" when git is not installed or subprocess execution fails.
-        return "unknown"
+    return resolve_git_sha(REPO_ROOT, short=7)
 
 
 def record_attestation(

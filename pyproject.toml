@@ -110,6 +110,7 @@ extraPaths = [
   "04-bi-and-analytics/ai_assistant",
   "04-bi-and-analytics/ml",
   "05-service-delivery-and-pm/ticketing",
+  "06-federal-reporting-accreditation-plan",
   "modules/public-collector",
 ]
 include = [

@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import runpy
 import signal
 import sys
 import threading
@@ -2532,11 +2531,12 @@ def get_institutional_calendar_context(
     # Fallback path when DuckDB is absent or unbuilt: compute events directly from
     # the deterministic calendar guard rules in `05-service-delivery-and-pm/ticketing/`.
     if SURVEY_GUARD_PATH.is_file():
-        # Execute `survey_calendar_guard.py` via `runpy` to load canonical holidays,
-        # census dates, and survey cooldown rules across `[year - 1, year + 1]`.
-        guard_mod = runpy.run_path(str(SURVEY_GUARD_PATH))
-        all_ev = guard_mod["load_planning_events_fallback"](min_year=resolved_dt.year - 1, max_year=resolved_dt.year + 1)
-        # Derive inclusive ISO `[q_start, q_end]` boundaries for quarter event filtering.
+        # Load survey calendar guard module cleanly without runpy side effects.
+        from eduoss.core.env import load_python_module
+
+        guard_mod = load_python_module("_eduoss_survey_guard", SURVEY_GUARD_PATH)
+        # Compute active quarter date bounds for fallback planning-event classification.
+        all_ev = guard_mod.load_planning_events_fallback(min_year=resolved_dt.year - 1, max_year=resolved_dt.year + 1)
         q_start = _date(resolved_dt.year, (cal_q - 1) * 3 + 1, 1).isoformat()
         q_end = (_date(resolved_dt.year + (1 if cal_q == 4 else 0), 1 if cal_q == 4 else cal_q * 3 + 1, 1) - timedelta(days=1)).isoformat()
         dt_s = resolved_dt.isoformat()
@@ -3477,14 +3477,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
             q_req = EduAiQueryRequest.model_validate(payload)
         except ValidationError as exc:
             # Return HTTP 400 when question text is missing, blank, or oversized.
+            # Serialize formatted validation diagnostic into JSON HTTP 400 body.
             self._send_bytes(
                 json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
                 "application/json",
                 HTTPStatus.BAD_REQUEST,
             )
-            # Abort query dispatch after emitting HTTP 400.
+            # Abort request handling after sending validation error payload.
             return
-        # Enqueue validated question and mode override for EduAI pre-flight and local Ollama processing.
         self._handle_eduai_query(role, q_req.question, force_mode=q_req.force_mode)
 
 

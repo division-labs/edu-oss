@@ -79,13 +79,12 @@ def build_iam_policies(
         # Dagster/dbt Gold publisher role (PutObject + GetObject without Delete).
         "gold-writer": {
             "Version": "2012-10-17",
-            # Allow Dagster/dbt publishing jobs to read and write Gold objects.
             "Statement": [
                 {
-                    # Permit bucket listing across both Gold and Statutory Filing Vault buckets.
+                    # Permit bucket listing across gold and statutory filing buckets.
                     "Effect": "Allow",
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
-                    # Scope bucket-level actions strictly to the configured Gold and Statutory buckets.
+                    # Scope bucket list permissions strictly to gold and statutory buckets.
                     "Resource": [
                         f"arn:aws:s3:::{gold_bucket}",
                         f"arn:aws:s3:::{statutory_bucket}",
@@ -148,12 +147,12 @@ def build_iam_policies(
         # ML pipeline read/write IAM role scoped to features and models buckets.
         "ml-pipeline-rw": {
             "Version": "2012-10-17",
-            # Scope MLflow/XGBoost pipelines to ML features and model artifact buckets.
             "Statement": [
                 {
+                    # Permit listing ML feature and model artifact buckets.
                     "Effect": "Allow",
-                    # Grant ListBucket and GetBucketLocation on ML feature & model buckets.
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                    # Scope bucket list permissions strictly to ML feature and model buckets.
                     "Resource": [
                         f"arn:aws:s3:::{ml_features_bucket}",
                         f"arn:aws:s3:::{ml_models_bucket}",
@@ -395,8 +394,11 @@ def provision_minio_service_accounts(
     return results
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Export MinIO IAM policy JSON files and optionally apply them to a live MinIO server.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
 
     Returns:
         Process exit code ``0``.
@@ -405,9 +407,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Write MinIO IAM policies and optionally apply live service accounts.")
     parser.add_argument("--out-dir", default="deploy/minio-iam", help="Directory for policy JSON files")
     parser.add_argument("--apply", action="store_true", help="Provision policies & service accounts on live MinIO")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    # Build least-privilege policies parameterized by configured bucket names.
+    # Resolve target policy directory and construct least-privilege bucket policies.
     out_dir = Path(args.out_dir)
     policies = build_iam_policies(
         bronze_bucket=os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),

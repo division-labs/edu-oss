@@ -36,7 +36,7 @@ except ImportError:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-from eduoss.core.env import resolve_ods_topology
+from eduoss.core.env import load_python_module, resolve_ods_topology
 from eduoss.ops.validate_env import validate_environment
 
 STATUS_PASS = "PASS"
@@ -146,7 +146,7 @@ def _detect_ram_gib() -> float | None:
             import ctypes
 
             class _MemoryStatusEx(ctypes.Structure):
-                """Win32 `MEMORYSTATUSEX` struct layout used to query physical host RAM."""
+                """Win32 ``MEMORYSTATUSEX`` ctypes struct for querying host physical RAM."""
 
                 _fields_ = [
                     ("dwLength", ctypes.c_ulong),
@@ -468,12 +468,11 @@ def check_data_and_ferpa(
                 # Explain why `.synthetic_initialized` blocks campus ingestion.
                 STATUS_FAIL,
                 "Synthetic marker (.synthetic_initialized) present while SOURCE_MODE=campus",
+                # Point operator to make purge-synthetic cleanup target.
                 "Run `make purge-synthetic` to wipe synthetic data cleanly.",
             )
         )
-    # Otherwise invoke caller-injected mock validator callback.
     else:
-        # Report active clean, synthetic, or campus marker label as PASS.
         state_lbl = "campus_initialized" if campus_m else ("synthetic_initialized" if synth_m else "clean/unmarked")
         results.append(CheckResult("data_ferpa", "campus_synthetic_hygiene", STATUS_PASS, f"Data perimeter state: {state_lbl}"))
 
@@ -521,15 +520,7 @@ def check_data_and_ferpa(
             snap_path = repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py"
             if snap_path.is_file():
                 try:
-                    # Resolve module spec directly from disk to avoid sys.path side effects.
-                    import importlib.util
-
-                    spec = importlib.util.spec_from_file_location("_eduoss_sup_snap", snap_path)
-                    if spec is None or spec.loader is None:
-                        raise RuntimeError(f"Could not load module spec for {snap_path}")
-                    # Execute module in isolation and diff BI snapshot tables against the allowlist.
-                    snap_mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(snap_mod)
+                    snap_mod = load_python_module("_eduoss_sup_snap", snap_path)
                     allowed = {f"{s}.{n}" for s, n in snap_mod.get_bi_eligible_models()}
                     # Collect any exported BI table missing from the certified L1/L2 allowlist.
                     bad = [t for t in tables if t not in allowed]
@@ -754,18 +745,13 @@ def check_data_and_ferpa(
     if audit_log.is_file():
         # Guard dynamic module loading so audit-chain verification errors report WARN.
         try:
-            import importlib.util
-
-            # Load `web_app.py` dynamically to invoke `verify_audit_chain`.
             wa_path = repo_root / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
             if not wa_path.is_file():
                 wa_path = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
-            wa_spec = importlib.util.spec_from_file_location("_eduoss_wa", wa_path)
-            # Execute `web_app.py` module spec and validate contiguous hash chain.
-            if wa_spec and wa_spec.loader:
-                wa_mod = importlib.util.module_from_spec(wa_spec)
-                wa_spec.loader.exec_module(wa_mod)
-                # Validate contiguous hash chain across all active and rotated ledger entries.
+            # Load web_app cleanly via shared importlib helper to verify hash-chain integrity.
+            if wa_path.is_file():
+                wa_mod = load_python_module("_eduoss_wa", wa_path)
+                # Verify EduAI audit log cryptographic chain and record doctor status.
                 ok_chain, total_entries = wa_mod.verify_audit_chain(audit_log)
                 if ok_chain:
                     results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))

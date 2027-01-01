@@ -493,6 +493,71 @@ class QuarantineAlertPayload(BaseModel):
         return cleaned
 
 
+class SlaTierConfig(BaseModel):
+    """SLA response/resolution policy definition inside `intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    first_response_hours: int = Field(..., ge=1)
+    target_resolution_hours: int | None = Field(default=None, ge=1)
+    escalation: list[str] = Field(default_factory=list)
+
+
+class StewardRoutingRule(BaseModel):
+    """Domain steward routing metadata inside `intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    openmetadata_domain: str = Field(..., min_length=1, max_length=120)
+    steward_role: str = Field(..., min_length=1, max_length=96)
+    steward_title: str = Field(default="", max_length=160)
+    queue: str = Field(..., min_length=1, max_length=96)
+
+
+class QuarantineWebhookRule(BaseModel):
+    """Declarative alert/quarantine/job-failure routing rule inside `intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    alert_code: str = Field(..., min_length=2, max_length=96)
+    quarantine_table: str = Field(default="", max_length=120)
+    default_sla: str = Field(..., min_length=2, max_length=48)
+    target_domain: str = Field(..., min_length=1, max_length=120)
+    steward_role: str = Field(..., min_length=1, max_length=96)
+    dual_control_required: bool = False
+    auto_attach_runbook: str = Field(default="", max_length=160)
+
+    @field_validator("alert_code")
+    @classmethod
+    def _validate_rule_code(cls, val: str) -> str:
+        """Normalize and validate alert rule identifier format.
+
+        Args:
+            val: Raw alert rule code string from ``intake_schemas.yaml``.
+
+        Returns:
+            Normalized uppercase alert code string.
+        """
+        cleaned = val.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,95}", cleaned):
+            raise ValueError(f"Invalid alert_code {val!r}.")
+        return cleaned
+
+
+class IntakeSchemasConfig(BaseModel):
+    """Validated root Pydantic contract for `05-service-delivery-and-pm/ticketing/intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    version: str = Field(default="1.0")
+    platform: str = Field(default="")
+    default_queue: str = Field(default="admin", min_length=1, max_length=96)
+    sla_tiers: dict[str, SlaTierConfig] = Field(default_factory=dict)
+    steward_routing_by_domain: dict[str, StewardRoutingRule] = Field(default_factory=dict)
+    quarantine_webhook_routing: list[QuarantineWebhookRule] = Field(default_factory=list)
+    intake_forms: list[dict[str, Any]] = Field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # 4. Persisted Verification Attestation Ledger Contract (`verification_ledger.py`)
 # ---------------------------------------------------------------------------

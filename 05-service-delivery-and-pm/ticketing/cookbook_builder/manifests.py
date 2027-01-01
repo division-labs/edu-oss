@@ -17,6 +17,8 @@ GENERATED_COOKBOOK_PAGES: tuple[str, ...] = (
     "governance/steward-directory-and-raci.md",
     "runbooks/sop-01-ipeds-fall-enrollment.md",
     "runbooks/sop-02-state-slds-and-nsc-exchange.md",
+    "runbooks/dagster-sensors.md",
+    "runbooks/new-process-sensors.md",
     "strategy/modernization-and-tco.md",
     "strategy/hecvat-4-rfp-rubric.md",
     "strategy/master-reporting-calendar.md",
@@ -48,6 +50,8 @@ EDITABLE_COOKBOOK_PAGES: tuple[str, ...] = (
     "runbooks/sop-01-ipeds-fall-enrollment.md",
     "runbooks/sop-02-state-slds-and-nsc-exchange.md",
     "runbooks/incident-quarantine-and-drift-triage.md",
+    "runbooks/dagster-sensors.md",
+    "runbooks/new-process-sensors.md",
     "runbooks/sem-forecast-and-accreditation.md",
     "strategy/modernization-and-tco.md",
     "strategy/hecvat-4-rfp-rubric.md",
@@ -57,7 +61,6 @@ EDITABLE_COOKBOOK_PAGES: tuple[str, ...] = (
     "guides/faq-census-vs-live-data.md",
     "guides/policy-data-request-prioritization.md",
     "onboarding/new-analytics-engineer.md",
-    "onboarding/vscodium-git-workflow.md",
 )
 
 ALLOWED_CUSTOM_SECTIONS = {
