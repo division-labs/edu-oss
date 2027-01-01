@@ -7,7 +7,6 @@ import argparse
 import importlib
 import json
 import os
-import runpy
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -18,6 +17,7 @@ import requests
 from dotenv import load_dotenv
 
 from eduoss.core.clients import connect_duckdb, create_http_session
+from eduoss.core.env import load_python_module
 from eduoss.core.urls import resolve_internal_service_url
 
 _psycopg2: Any = None
@@ -148,9 +148,9 @@ def inspect_stale_superset_sandboxes(stale_days: int = 90) -> dict[str, object]:
 
 def inspect_eduai_audit(audit_path: Path = AUDIT_PATH) -> dict[str, object]:
     """Verify hash-chain integrity and tally blocked PII/RBAC prompts across EduAI audit logs."""
-    web_mod = runpy.run_path(str(EDUAI_WEB_PATH))
-    chain_valid, total_entries = web_mod["verify_audit_chain"](audit_path)
-    retention_mode = str(web_mod["resolve_prompt_retention_mode"]())
+    web_mod = load_python_module("_eduoss_eduai_web", EDUAI_WEB_PATH)
+    chain_valid, total_entries = web_mod.verify_audit_chain(audit_path)
+    retention_mode = str(web_mod.resolve_prompt_retention_mode())
     retention_days = int(os.getenv("EDUOSS_AUDIT_RETENTION_DAYS", "365"))
 
     files = sorted(audit_path.parent.glob(f"{audit_path.stem}.*{audit_path.suffix}"))
@@ -491,13 +491,13 @@ def generate_it_signoff_packet(
     return json_path, md_path, packet
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate FERPA compliance, Central IT sign-off, or quarterly access review artifacts.")
     parser.add_argument("--mode", choices=("compliance", "signoff", "access-review"), default="compliance", help="Report bundle mode")
     parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="Output directory for JSON/MD audit artifacts")
     parser.add_argument("--stale-days", type=int, default=90, help="Age threshold in days for stale Superset Sandboxes")
     parser.add_argument("--local", action="store_true", help="Force local host execution without delegating into Compose network")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.local and not Path("/.dockerenv").exists():
         sys.path.insert(0, str(REPO_ROOT))

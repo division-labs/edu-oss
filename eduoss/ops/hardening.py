@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CIS Docker / NIST SP 800-190 hardening, network split, and credential isolation audit (#140)."""
+r"""CIS Docker / NIST SP 800-190 hardening, network split, and credential isolation audit (#140)."""
 
 from __future__ import annotations
 
@@ -305,10 +305,10 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
     return violations
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit CIS/NIST container hardening and network split.")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     violations = audit_compose_hardening()
     if args.json:
         print(json.dumps({"passed": not violations, "violations": violations}, indent=2))

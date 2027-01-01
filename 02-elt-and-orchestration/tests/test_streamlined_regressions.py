@@ -615,10 +615,12 @@ def test_render_accreditation_matrix_without_git_and_readonly_target(
     )
     monkeypatch.setenv("EDUOSS_IMAGE_TAG", "0.6.0")
 
-    def _missing_git(*_a: object, **_kw: object) -> str:
+    def _missing_git(*_a: object, **_kw: object) -> object:
         raise FileNotFoundError(2, "No such file or directory", "git")
 
-    monkeypatch.setattr(ram.subprocess, "check_output", _missing_git)
+    import eduoss.core.env as env_mod
+
+    monkeypatch.setattr(env_mod.subprocess, "run", _missing_git)
 
     unwritable_out = tmp_path / "ro_parent" / "Accreditation-Evidence-Matrix.md"
     fallback_dir = tmp_path / "exports"

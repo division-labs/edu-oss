@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import platform
-import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +19,7 @@ from typing import Any, Literal
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 from eduoss.contracts.api import VerificationLedgerEntry
-from eduoss.core.env import load_python_module
+from eduoss.core.env import load_python_module, resolve_git_sha
 DEFAULT_VERIFICATION_LEDGER = REPO_ROOT / "data" / "audit" / "verification_ledger.jsonl"
 
 AttestationStatus = Literal["PASS", "FAIL", "PROVISIONAL", "WAIVED"]
@@ -42,18 +41,7 @@ def _get_audit_ledger_module() -> Any:
 
 
 def _current_git_sha() -> str:
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        return res.stdout.strip() if res.returncode == 0 else "unknown"
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
+    return resolve_git_sha(REPO_ROOT, short=7)
 
 
 def record_attestation(
@@ -68,7 +56,7 @@ def record_attestation(
     evidence: dict[str, object] | None = None,
     ledger_path: Path = DEFAULT_VERIFICATION_LEDGER,
 ) -> dict[str, object]:
-    """Append a tamper-evident hash-chained verification attestation record."""
+    r"""Append a tamper-evident hash-chained verification attestation record."""
     if status not in VALID_STATUSES:
         raise ValueError(f"Invalid attestation status {status!r}; expected one of {sorted(VALID_STATUSES)}")
     if tier not in VALID_TIERS:

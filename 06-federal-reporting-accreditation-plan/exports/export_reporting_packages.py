@@ -161,7 +161,7 @@ def export_all_reporting_packages(
     return manifest_path
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Export IPEDS DCS and national reporting platform packages.")
     parser.add_argument("--duckdb-path", type=Path, default=DUCKDB_PATH)
     parser.add_argument("--out-dir", type=Path, default=EXPORT_DIR)
@@ -170,7 +170,7 @@ def main() -> None:
         action="store_true",
         help="Include L4_Restricted unit-record NSF Survey of Earned Doctorates doctoral roster.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     manifest = export_all_reporting_packages(
         duckdb_path=args.duckdb_path,
         out_dir=args.out_dir,

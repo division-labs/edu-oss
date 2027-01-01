@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
+
+from eduoss.core.env import resolve_git_sha
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "manifest.json"
@@ -61,10 +62,7 @@ def _escape_md_cell(val: object) -> str:
 
 def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> str:
     r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance."""
-    try:
-        sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
-    except (FileNotFoundError, subprocess.CalledProcessError, OSError):
-        sha = (os.getenv("EDUOSS_GIT_SHA") or os.getenv("EDUOSS_IMAGE_TAG") or "container").strip() or "container"
+    sha = resolve_git_sha(REPO_ROOT, short=7, fallback_to_image_tag=True, default="container")
     lines = [
         "<!-- EVIDENCE_AS_CODE_START -->",
         "## Live Evidence-as-Code Provenance (`dbt` `manifest.json` + `run_results.json`)",

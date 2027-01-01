@@ -177,7 +177,7 @@ class MilestoneEvaluation:
 
 @dataclass(frozen=True)
 class RetentionLifecycleReport:
-    """Full multi-milestone life-cycle retention report logged to MLflow & MinIO."""
+    r"""Full multi-milestone life-cycle retention report logged to MLflow & MinIO."""
 
     run_id: str
     source_kind: str
@@ -196,7 +196,7 @@ class RetentionLifecycleReport:
 
 
 def resolve_analyst_duckdb_path(explicit_path: Path | None = None) -> Path:
-    """Resolve the governed Analyst Silver/Snapshots DuckDB path."""
+    r"""Resolve the governed Analyst Silver/Snapshots DuckDB path."""
     if explicit_path is not None:
         return explicit_path.resolve()
     raw = os.getenv("ANALYST_DUCKDB_PATH", "").strip()
@@ -207,7 +207,7 @@ def resolve_analyst_duckdb_path(explicit_path: Path | None = None) -> Path:
 
 
 def _extract_select_from_copy_sql(sql_text: str) -> str:
-    """Extract the inner SELECT query from the canonical Tabularis `COPY (...) TO` SQL file."""
+    r"""Extract the inner SELECT query from the canonical Tabularis `COPY (...) TO` SQL file."""
     cleaned_lines = [ln for ln in sql_text.splitlines() if not ln.lstrip().startswith("--")]
     body = "\n".join(cleaned_lines).strip()
     upper = body.upper()
@@ -858,14 +858,14 @@ def write_daily_retention_scores_partition(
     return out_path
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run individual-level life-cycle student retention XGBoost pipeline.")
     parser.add_argument("--parquet", type=Path, default=None, help="Path to Tabularis-exported Parquet feature file")
     parser.add_argument("--duckdb", type=Path, default=None, help="Path to Analyst DuckDB snapshot")
     parser.add_argument("--export-dir", type=Path, default=None, help="Output directory for Parquet & model card")
     parser.add_argument("--tomek-links", action="store_true", help="Apply imbalanced-learn TomekLinks undersampling")
     parser.add_argument("--no-minio", action="store_true", help="Skip MinIO S3 artifact upload")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     default_pq = args.parquet
     if default_pq is None and args.duckdb is None and DEFAULT_RETENTION_PARQUET.is_file():

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
 import os
 import re
-import runpy
 import shutil
 import sys
 import threading
@@ -111,7 +111,9 @@ class CookbookContext:
 
 
 def load_cached_module(mod_path: Path) -> dict[str, Any]:
-    """Load a hyphenated-path Python module via `runpy.run_path` with `(path, mtime_ns)` caching."""
+    """Load a hyphenated-path Python module via `load_python_module` with `(path, mtime_ns)` caching."""
+    from eduoss.core.env import load_python_module
+
     resolved = mod_path.resolve()
     mtime_ns = resolved.stat().st_mtime_ns
     cache_key = (str(resolved), mtime_ns)
@@ -119,7 +121,8 @@ def load_cached_module(mod_path: Path) -> dict[str, Any]:
         cached = _MODULE_CACHE.get(cache_key)
         if cached is not None:
             return cached
-    loaded = runpy.run_path(str(resolved))
+    cache_slug = hashlib.sha256(f"{resolved}:{mtime_ns}".encode("utf-8")).hexdigest()[:12]
+    loaded = vars(load_python_module(f"_eduoss_cached_{cache_slug}", resolved))
     with _MODULE_CACHE_LOCK:
         _MODULE_CACHE[cache_key] = loaded
     return loaded
@@ -162,7 +165,7 @@ def office_id_for_path(source_dir: Path, rel_path: str) -> str:
 
 
 def desk_groups_for_path(source_dir: Path, rel_path: str, *, offices_json: str) -> set[str]:
-    """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON`."""
+    r"""Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON`."""
     owner_office = office_id_for_path(source_dir, rel_path)
     if not owner_office or not offices_json.strip():
         return set()
@@ -196,7 +199,7 @@ def submit_cookbook_cycle_to_frappe(
     priority: str | None = None,
     sop_id: str | None = None,
 ) -> tuple[str, str]:
-    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
+    r"""Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
     client = SharedFrappeClient(frappe_url, timeout=10)
 
     resolved_meta = resolve_page_metadata(page_path, f"# {page_title}\n")

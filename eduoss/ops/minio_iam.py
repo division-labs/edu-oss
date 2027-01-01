@@ -291,11 +291,11 @@ def provision_minio_service_accounts(
     return results
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write MinIO IAM policies and optionally apply live service accounts.")
     parser.add_argument("--out-dir", default="deploy/minio-iam", help="Directory for policy JSON files")
     parser.add_argument("--apply", action="store_true", help="Provision policies & service accounts on live MinIO")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     out_dir = Path(args.out_dir)
     policies = build_iam_policies(

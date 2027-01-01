@@ -52,33 +52,42 @@ def _alert_subject_prefix(alert_code: str) -> str:
     return "Automated Quarantine Alert"
 
 
-def resolve_steward_title(role_code: str, config: dict[str, object] | None = None) -> str:
-    """Resolve a human-readable steward title declaratively from `intake_schemas.yaml`."""
+def _resolve_steward_title_from_schema(role_code: str, schema: IntakeSchemasConfig) -> str:
     cleaned = str(role_code or "").strip()
     if not cleaned:
         return "Platform Admin"
-    schema = IntakeSchemasConfig.model_validate(config) if config is not None else load_intake_schema()
     for meta in schema.steward_routing_by_domain.values():
         if meta.steward_role.strip() == cleaned and meta.steward_title.strip():
             return meta.steward_title.strip()
     return cleaned.replace("_", " ").strip()
 
 
+def _resolve_queue_from_schema(steward_role: str, schema: IntakeSchemasConfig) -> str:
+    cleaned = str(steward_role or "").strip()
+    queue = schema.default_queue.strip() or "admin"
+    if cleaned:
+        for meta in schema.steward_routing_by_domain.values():
+            if meta.steward_role.strip() == cleaned and meta.queue.strip():
+                return meta.queue.strip()
+    return queue
+
+
+def resolve_steward_title(role_code: str, config: dict[str, object] | None = None) -> str:
+    """Resolve a human-readable steward title declaratively from `intake_schemas.yaml`."""
+    cleaned = str(role_code or "").strip()
+    if not cleaned:
+        return "Platform Admin"
+    schema = IntakeSchemasConfig.model_validate(config) if config is not None else load_intake_schema()
+    return _resolve_steward_title_from_schema(cleaned, schema)
+
+
 def resolve_queue_for_steward(steward_role: str, config: dict[str, object] | None = None) -> str:
     """Resolve the ITSM agent queue for a Domain Steward declaratively from `intake_schemas.yaml`."""
-    cleaned = str(steward_role or "").strip()
-    queue = "admin"
     try:
         schema = IntakeSchemasConfig.model_validate(config) if config is not None else load_intake_schema()
-        if schema.default_queue.strip():
-            queue = schema.default_queue.strip()
-        if cleaned:
-            for meta in schema.steward_routing_by_domain.values():
-                if meta.steward_role.strip() == cleaned and meta.queue.strip():
-                    return meta.queue.strip()
+        return _resolve_queue_from_schema(steward_role, schema)
     except (OSError, ValueError):
-        pass
-    return queue
+        return "admin"
 
 
 def build_quarantine_table_alert_map(config: dict[str, object] | None = None) -> dict[str, str]:
@@ -103,7 +112,6 @@ def route_quarantine_alert(
     alert_code = validated.alert_code
     details = validated.details
     schema = IntakeSchemasConfig.model_validate(config) if config is not None else load_intake_schema()
-    cfg_dict = config if config is not None else schema.model_dump()
 
     candidate_codes = [alert_code]
     if alert_code.startswith("JOB_FAILURE_") and "DAGSTER_JOB_FAILURE" not in candidate_codes:
@@ -119,7 +127,7 @@ def route_quarantine_alert(
                     priority=rule.default_sla,
                     domain=rule.target_domain,
                     assigned_steward=rule.steward_role,
-                    steward_title=resolve_steward_title(rule.steward_role, cfg_dict),
+                    steward_title=_resolve_steward_title_from_schema(rule.steward_role, schema),
                     queue=queue,
                     dual_control_required=rule.dual_control_required,
                     runbook=rule.auto_attach_runbook,
@@ -127,13 +135,13 @@ def route_quarantine_alert(
                 )
 
     eff_steward = str(fallback_steward or "").strip() or "admin"
-    eff_queue = resolve_queue_for_steward(eff_steward, cfg_dict)
+    eff_queue = _resolve_queue_from_schema(eff_steward, schema)
     return RoutedTicket(
         subject=f"[P2_Urgent] Unclassified Pipeline Alert: {alert_code}",
         priority="P2_Urgent",
         domain="Platform_Administration",
         assigned_steward=eff_steward,
-        steward_title=resolve_steward_title(eff_steward, cfg_dict),
+        steward_title=_resolve_steward_title_from_schema(eff_steward, schema),
         queue=eff_queue,
         dual_control_required=False,
         runbook="FAQ-Census-vs-Live-Data.md",

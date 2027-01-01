@@ -70,7 +70,7 @@ _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
 def resolve_lan_hostname() -> str:
-    """Resolve a lowercase RFC 3986 `.local` mDNS hostname for cross-device LAN development."""
+    r"""Resolve a lowercase RFC 3986 `.local` mDNS hostname for cross-device LAN development."""
     raw = ""
     if sys.platform == "darwin":
         res = subprocess.run(
@@ -88,7 +88,7 @@ def resolve_lan_hostname() -> str:
 
 
 def sync_demo_localhost_redirect(domain: str, *, tls_dir: Path | None = None) -> Path:
-    """Maintain a demo-only `localhost -> https://<domain>` redirect when bound to a non-loopback host."""
+    r"""Maintain a demo-only `localhost -> https://<domain>` redirect when bound to a non-loopback host."""
     target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
     sites_dir = target / "demo-sites"
     sites_dir.mkdir(parents=True, exist_ok=True)
@@ -1672,7 +1672,7 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_
                     fpath.unlink()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Manage the turnkey edu-oss Portal + Dex OIDC demo stack.")
     parser.add_argument("action", choices=("up", "pull", "down", "reset"), help="Lifecycle action")
     parser.add_argument("--config", type=Path, default=None, help="Path to declarative eduoss.provision.json")
@@ -1703,7 +1703,7 @@ def main() -> int:
         action="store_true",
         help="With `reset`, also delete the persistent demo Root CA in ~/.eduoss/demo-tls",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     extra = tuple(p.strip() for p in args.profiles.split(",") if p.strip())
     if args.action == "up":
