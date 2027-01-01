@@ -46,7 +46,8 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
         ntr_row = con.execute(
             "SELECT COALESCE(SUM(gross_tuition_fees), 0), "
             "COALESCE(SUM(unfunded_institutional_discount), 0), "
-            "COALESCE(SUM(endowed_aid_offset), 0) "
+            "COALESCE(SUM(endowed_aid_offset), 0), "
+            "MAX(academic_year) "
             "FROM main_gold.mart_net_tuition_aid "
             "WHERE academic_year = (SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid)"
         ).fetchone()
@@ -58,20 +59,27 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
     gross = float(ntr_row[0]) if ntr_row and ntr_row[0] else 120_000_000.0
     disc = float(ntr_row[1]) if ntr_row and ntr_row[1] else 4_500_000.0
     endow = float(ntr_row[2]) if ntr_row and ntr_row[2] else 500_000.0
+    latest_ay = float(ntr_row[3]) if ntr_row and ntr_row[3] is not None else 2025.0
     return {
         "base_headcount": base_hc,
         "base_retention_pct": base_ret,
         "tuition_per_student": gross / max(base_hc, 1.0),
         "discount_rate": disc / max(gross, 1.0),
         "endowed_aid_usd": endow,
+        "latest_academic_year": latest_ay,
     }
 
 
 def project_5yr_sem(
     anchors: dict[str, float],
-    start_year: int = 2026,
+    start_year: int | None = None,
 ) -> list[ForecastYearRow]:
     """Generate 5-year retention-coupled cohort-survival and NTR projections for Baseline, Target, and Downside."""
+    resolved_start = (
+        int(start_year)
+        if start_year is not None
+        else int(anchors.get("latest_academic_year", 2025.0)) + 1
+    )
     for key in ("base_headcount", "base_retention_pct", "tuition_per_student", "discount_rate", "endowed_aid_usd"):
         val = float(anchors[key])
         if not math.isfinite(val) or val < 0.0:
@@ -94,7 +102,7 @@ def project_5yr_sem(
         disc_rate = anchors["discount_rate"]
         endow = anchors["endowed_aid_usd"]
         for offset in range(5):
-            yr = start_year + offset
+            yr = resolved_start + offset
             prev_ret = max(ret, 1.0)
             ret = min(95.0, max(50.0, ret + params["ret_delta"]))
             # Couple continuing-cohort retention ratio into headcount alongside new-cohort growth.

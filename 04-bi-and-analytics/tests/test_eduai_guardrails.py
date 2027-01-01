@@ -357,11 +357,11 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: pytest.Monkey
     assert resp_body["ticket_id"] == "0099"
     assert resp_body["ticket_url"] == f"{web_app.FRAPPE_URL}/helpdesk/tickets/0099"
     assert resp_body["superset_url"] == "http://127.0.0.1:8088/sqllab/?savedQueryId=42"
-    assert resp_body["steward"] == "University_Registrar"
+    assert resp_body["steward"] == "IR_Director"
     assert posted
     posted_json = posted[0]["json"]
     assert isinstance(posted_json, dict)
-    assert posted_json["agent_group"] == "ir-steward-registrar"
+    assert posted_json["agent_group"] == "ir-core-analytics"
     assert posted_json["raised_by"] == "ir_analyst@eduoss.local"
 
     # /api/escalate must reject adversarial or unauthorized SQL via sqlglot AST validation

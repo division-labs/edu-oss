@@ -449,7 +449,7 @@ def test_duckdb_load_dbt_silver_dimensions_and_container_hardening(tmp_path: Pat
         sample_geojson = con.execute("SELECT geojson_point FROM main_silver.dim_geo_catchment LIMIT 1;").fetchone()
         assert sample_geojson is not None and json.loads(sample_geojson[0])["type"] == "Point"
         labor_cnt = con.execute(
-            "SELECT COUNT(*) FROM main_silver.dim_labor_market_cip WHERE real_2025_median_wage > 0 AND higher_ed_eci_index > 100;"
+            "SELECT COUNT(*) FROM main_silver.dim_labor_market_cip WHERE real_median_wage > 0 AND higher_ed_eci_index > 100;"
         ).fetchone()
         assert labor_cnt is not None and labor_cnt[0] >= 30
         peers_cnt = con.execute("SELECT COUNT(*) FROM main_silver.dim_peer_institutions WHERE is_carnegie_peer;").fetchone()
