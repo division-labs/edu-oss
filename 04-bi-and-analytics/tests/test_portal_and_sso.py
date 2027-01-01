@@ -80,9 +80,26 @@ def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     assert ide_settings["twinny.secretShield"] == "always"
     assert ide_settings["twinny.chatToolsFetch"] is False
     assert ide_settings["twinny.providerStorageLocation"] == "file"
+    assert "**/exports/**" in ide_settings["twinny.embeddingIgnoredGlobs"]
     assert ide_settings["workbench.secondarySideBar.defaultVisibility"] == "visible"
     assert "configure_runtime.py --patch-extensions" in ide_dockerfile
+    assert "COPY deploy/vscodium/templates /opt/eduoss-vscodium/templates" in ide_dockerfile
+    assert "COPY deploy/vscodium/WORKSPACE_AGENTS.md /home/eduoss/workspace/AGENTS.md" in ide_dockerfile
     assert "secondarySidebar" in (REPO_ROOT / "deploy/vscodium/configure_runtime.py").read_text(encoding="utf-8")
+
+    root_agents = (REPO_ROOT / "deploy/vscodium/WORKSPACE_AGENTS.md").read_text(encoding="utf-8")
+    assert len(root_agents) <= 8000
+    assert "Never write back to campus ERPs" in root_agents
+    assert "Do not add aggregate small-cell suppression" in root_agents
+    assert "from eduoss.core" not in root_agents
+    for sub_agents_rel in (
+        "workspace/AGENTS.md",
+        "04-bi-and-analytics/ml/AGENTS.md",
+        "02-elt-and-orchestration/university_analytics/AGENTS.md",
+    ):
+        sub_txt = (REPO_ROOT / sub_agents_rel).read_text(encoding="utf-8")
+        assert 0 < len(sub_txt) <= 4000
+        assert "from eduoss.core" not in sub_txt
 
     # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
     wb_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/vscode_workbench.py"))
