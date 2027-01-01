@@ -266,10 +266,12 @@ def render_workspace_shell_css() -> str:
     # Emit one `@container edu-workspace` breakpoint block per configured width tier.
     tiers_css = "\n".join(
         f"@container edu-workspace (min-width: {bp_px}px) {{\n"
+        # Step `.va-inner` max-width discretely at each workspace container width threshold.
         f"  .va-inner {{ --edu-stage-max: {stage_w}; }}\n"
         f"}}"
         for bp_px, stage_w in WORKSPACE_WIDTH_TIERS
     )
+    # Return shared workspace grid, stepped stage widths, unified drawer, and mobile navigation CSS.
     return f"""
 .settings-shell {{
   display: grid;
