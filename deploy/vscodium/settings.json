@@ -1,5 +1,6 @@
 {
   "workbench.colorTheme": "Default Light Modern",
+  "workbench.secondarySideBar.defaultVisibility": "visible",
   "security.workspace.trust.enabled": false,
   "python.defaultInterpreterPath": "/opt/eduoss-venv/bin/python",
   "python.terminal.activateEnvironment": true,
@@ -29,5 +30,24 @@
   "extensions.autoCheckUpdates": false,
   "extensions.autoUpdate": false,
   "update.mode": "none",
-  "telemetry.telemetryLevel": "off"
+  "telemetry.telemetryLevel": "off",
+  "twinny.enabled": true,
+  "twinny.providerStorageLocation": "file",
+  "twinny.secretShield": "always",
+  "twinny.chatToolsFetch": false,
+  "twinny.chatToolsEdits": "review",
+  "twinny.chatToolsCommands": "ask",
+  "twinny.enableLogging": true,
+  "twinny.warmUpModel": false,
+  "twinny.autoSuggestEnabled": false,
+  "twinny.keepAlive": "5m",
+  "twinny.embeddingIgnoredGlobs": [
+    "**/.env*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.crt",
+    "**/secrets/**",
+    "**/data/**",
+    "**/.git/**"
+  ]
 }

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
+import platform
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
+from urllib.error import URLError
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 LinkContext = Literal["browser", "ticket", "email"]
 
@@ -54,7 +59,7 @@ _SERVICE_ALIASES: dict[str, str] = {
 def resolve_internal_service_url(
     service: str,
     *,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> str:
     """Resolve an internal service base URL from `SERVICE_ROUTES` env keys and default endpoint."""
     src = os.environ if env is None else env
@@ -78,6 +83,133 @@ def resolve_internal_service_url(
         if val:
             return val.rstrip("/")
     return spec.default_internal_url.rstrip("/")
+
+
+def resolve_ollama_endpoint_parts(
+    *,
+    env: Mapping[str, str] | None = None,
+    prefer_ide_override: bool = False,
+) -> tuple[str, str, int, bool]:
+    """Parse active Ollama URL into ``(protocol, hostname, port, use_tls)``."""
+    src = os.environ if env is None else env
+    ide_override = str(src.get("EDUOSS_IDE_OLLAMA_HOST") or "").strip() if prefer_ide_override else ""
+    raw = ide_override or resolve_internal_service_url("ollama", env=src)
+    candidate = raw if "://" in raw else f"http://{raw}"
+    parsed = urlsplit(candidate)
+    protocol = "https" if parsed.scheme.lower() == "https" else "http"
+    hostname = (parsed.hostname or "127.0.0.1").strip() or "127.0.0.1"
+    if hostname == "0.0.0.0":
+        hostname = "127.0.0.1"
+    port = parsed.port if parsed.port is not None else (443 if protocol == "https" else 11434)
+    return protocol, hostname, int(port), protocol == "https"
+
+
+def select_installed_ollama_model(
+    requested_model: str,
+    raw_models: Sequence[Mapping[str, object]],
+    *,
+    prefer_mlx: bool | None = None,
+    include_embedding: bool = False,
+) -> str:
+    """Select the best matching installed Ollama tag for ``requested_model`` from ``/api/tags`` metadata."""
+    filtered = [
+        m
+        for m in raw_models
+        if m.get("name") and (include_embedding or "embedding" not in str(m["name"]).lower())
+    ]
+    installed = [str(m["name"]) for m in filtered]
+    if not installed:
+        return requested_model
+
+    use_mlx = (
+        (platform.system() == "Darwin" and platform.machine().lower() in {"arm64", "aarch64"})
+        if prefer_mlx is None
+        else prefer_mlx
+    )
+    if not include_embedding and use_mlx and requested_model == "gemma4:26b":
+        for mlx_tag in ("gemma4:26b-mlx", "gemma4:26b-nvfp4"):
+            if mlx_tag in installed:
+                return mlx_tag
+
+    if requested_model in installed:
+        return requested_model
+
+    if include_embedding:
+        embed_models = [n for n in installed if any(k in n.lower() for k in ("embed", "bge", "minilm"))]
+        for pref in ("embeddinggemma", "nomic-embed", "mxbai-embed", "bge"):
+            match = next((c for c in embed_models if pref in c.lower()), None)
+            if match:
+                return match
+        return embed_models[0] if embed_models else requested_model
+
+    def _fit_rank(m: Mapping[str, object]) -> tuple[int, int]:
+        name = str(m.get("name", "")).lower()
+        size_bytes = int(str(m.get("size", 0) or 0))
+        is_heavy = 1 if ("q8" in name or "bf16" in name or "fp16" in name or size_bytes > 22_000_000_000) else 0
+        return (is_heavy, size_bytes)
+
+    prefix = requested_model.split("-", maxsplit=1)[0].lower()
+    prefix_matches = [m for m in filtered if str(m.get("name", "")).lower().startswith(prefix)]
+    compact_prefix = [m for m in prefix_matches if _fit_rank(m)[0] == 0]
+    if compact_prefix:
+        compact_prefix.sort(key=_fit_rank)
+        return str(compact_prefix[0]["name"])
+    if prefix_matches:
+        prefix_matches.sort(key=_fit_rank)
+        return str(prefix_matches[0]["name"])
+
+    if "26b" in requested_model.lower():
+        moe_26b_matches = [
+            m
+            for m in filtered
+            if ("26b-a4b" in str(m.get("name", "")).lower() or "gemma-4-26b" in str(m.get("name", "")).lower())
+        ]
+        compact_moe = [m for m in moe_26b_matches if _fit_rank(m)[0] == 0]
+        if compact_moe:
+            compact_moe.sort(key=_fit_rank)
+            return str(compact_moe[0]["name"])
+        if moe_26b_matches:
+            moe_26b_matches.sort(key=_fit_rank)
+            return str(moe_26b_matches[0]["name"])
+
+    base_family = requested_model.split(":", maxsplit=1)[0].lower()
+    family_matches = [m for m in filtered if str(m.get("name", "")).lower().startswith(f"{base_family}:")]
+    compact_family = [m for m in family_matches if _fit_rank(m)[0] == 0]
+    if compact_family:
+        compact_family.sort(key=_fit_rank)
+        return str(compact_family[0]["name"])
+    if family_matches:
+        family_matches.sort(key=_fit_rank)
+        return str(family_matches[0]["name"])
+    return requested_model
+
+
+def resolve_installed_ollama_model(
+    requested_model: str,
+    base_url: str,
+    *,
+    prefer_mlx: bool | None = None,
+    include_embedding: bool = False,
+    timeout: int = 4,
+) -> str:
+    """Query ``/api/tags`` on ``base_url`` and resolve an installed Ollama model tag cleanly."""
+    clean_base = base_url.strip().rstrip("/")
+    if not clean_base.startswith(("http://", "https://")):
+        return requested_model
+    try:
+        with urlopen(f"{clean_base}/api/tags", timeout=timeout) as resp:  # nosec B310
+            payload = json.loads(resp.read().decode("utf-8"))
+        raw_models = payload.get("models", []) if isinstance(payload, dict) else []
+        if not isinstance(raw_models, list):
+            return requested_model
+        return select_installed_ollama_model(
+            requested_model,
+            raw_models,
+            prefer_mlx=prefer_mlx,
+            include_embedding=include_embedding,
+        )
+    except (URLError, OSError, ValueError, TypeError):
+        return requested_model
 
 
 def _root_origin(origin: str) -> str:

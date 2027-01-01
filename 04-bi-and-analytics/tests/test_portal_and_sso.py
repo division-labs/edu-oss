@@ -72,9 +72,17 @@ def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     assert "sha256sum -c -" in ide_dockerfile
     assert "sqlfluff.vscode-sqlfluff" in ide_dockerfile
     assert "chuckjonas.duckdb" not in ide_dockerfile
+    assert "rjmacarthy.twinny" in ide_dockerfile
+    assert "configure_runtime.py" in ide_dockerfile
 
     ide_settings = json.loads((REPO_ROOT / "deploy/vscodium/settings.json").read_text(encoding="utf-8"))
     assert ide_settings["sqlfluff.linter.run"] == "onSave"
+    assert ide_settings["twinny.secretShield"] == "always"
+    assert ide_settings["twinny.chatToolsFetch"] is False
+    assert ide_settings["twinny.providerStorageLocation"] == "file"
+    assert ide_settings["workbench.secondarySideBar.defaultVisibility"] == "visible"
+    assert "configure_runtime.py --patch-extensions" in ide_dockerfile
+    assert "secondarySidebar" in (REPO_ROOT / "deploy/vscodium/configure_runtime.py").read_text(encoding="utf-8")
 
     # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
     wb_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/vscode_workbench.py"))
@@ -614,7 +622,7 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
 
 
 def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> None:
-    """Superset and OpenMetadata share /api/v1, so routing must not depend on which page issued the request."""
+    r"""Superset and OpenMetadata share /api/v1, so routing must not depend on which page issued the request."""
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "header Referer" not in caddy and "header_regexp Referer" not in caddy
@@ -1019,4 +1027,3 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     assert derived.active_term_code == "20261"
     assert derived.active_term_label == "Spring 2026"
     assert derived.quarantine_count == 3
-

@@ -244,8 +244,9 @@ DEFAULT_STARTERS = [
 
 def is_eduai_enabled_for_role(role: str) -> tuple[bool, str]:
     """Enforce global and per-role EduAI incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)."""
-    raw_enabled = os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip().lower()
-    if raw_enabled in {"0", "false", "no", "off"}:
+    from eduoss.core.env import is_ai_enabled
+
+    if not is_ai_enabled():
         return False, "EduAI is temporarily disabled by campus administrator (EDUOSS_EDUAI_ENABLED=false)."
     disabled_roles = {
         r.strip().lower()

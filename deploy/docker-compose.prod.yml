@@ -1610,12 +1610,19 @@ services:
       - /home/eduoss/.dbt:mode=1777
       - /home/eduoss/.jupyter:mode=1777
       - /home/eduoss/.ipython:mode=1777
+      - /home/eduoss/.twinny:mode=1777
     environment:
       DUCKDB_PATH: /app/data/bi/university_lakehouse_bi.duckdb
       JUPYTER_PATH: /opt/eduoss-venv/share/jupyter
       JUPYTER_RUNTIME_DIR: /tmp/jupyter-runtime
       OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
+      EDUOSS_IDE_OLLAMA_HOST: ${EDUOSS_IDE_OLLAMA_HOST:-}
+      EDUOSS_IDE_OLLAMA_MODEL: ${EDUOSS_IDE_OLLAMA_MODEL:-}
+      EDUOSS_RAG_EMBED_MODEL: ${EDUOSS_RAG_EMBED_MODEL:-embeddinggemma-2:740m-mxfp8}
+      EDUOSS_IDE_FIM_MODEL: ${EDUOSS_IDE_FIM_MODEL:-}
+      EDUOSS_EDUAI_ENABLED: ${EDUOSS_EDUAI_ENABLED:-true}
+      EDUOSS_ENABLE_AI: ${EDUOSS_ENABLE_AI:-true}
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000/mlflow}
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       MINIO_ENDPOINT: http://minio:9000
@@ -1722,6 +1729,12 @@ services:
       MINIO_ENDPOINT: http://minio:9000
       OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
+      EDUOSS_IDE_OLLAMA_HOST: ${EDUOSS_IDE_OLLAMA_HOST:-}
+      EDUOSS_IDE_OLLAMA_MODEL: ${EDUOSS_IDE_OLLAMA_MODEL:-}
+      EDUOSS_RAG_EMBED_MODEL: ${EDUOSS_RAG_EMBED_MODEL:-embeddinggemma-2:740m-mxfp8}
+      EDUOSS_IDE_FIM_MODEL: ${EDUOSS_IDE_FIM_MODEL:-}
+      EDUOSS_EDUAI_ENABLED: ${EDUOSS_EDUAI_ENABLED:-true}
+      EDUOSS_ENABLE_AI: ${EDUOSS_ENABLE_AI:-true}
       PGBOUNCER_HOST: sis-pgbouncer
       PGBOUNCER_PORT: "5432"
       SIS_POSTGRES_HOST: sis-postgres

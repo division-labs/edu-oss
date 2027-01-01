@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
-from eduoss.core.env import uses_local_postgres_ods
+from eduoss.core.env import DEFAULT_EMBED_MODEL, DEFAULT_GEMMA_GPU_MODEL, uses_local_postgres_ods
 
 ProfileName = Literal["ods", "demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "multiuser", "ml", "gpu", "decider"]
 SecurityProfile = Literal["demo", "standup"]
@@ -35,13 +35,21 @@ def _validate_secret_ref(val: str) -> str:
 
 
 class AiRuntimeConfig(BaseModel):
-    """Conservative single-residency AI defaults, scale-up gates, and 5-layer load throttling config."""
+    """Conservative single-residency AI defaults, scale-up/down pool sizing, and 5-layer load throttling config."""
 
+    ai_enabled: bool = True
     residency_policy: Literal["single_residency", "pinned_warm"] = "single_residency"
     max_loaded_models: int = Field(default=1, ge=1, le=8)
-    num_parallel: int = Field(default=1, ge=1, le=16)
+    num_parallel: int = Field(default=1, ge=1, le=32)
+    responder_max_workers: int = Field(default=1, ge=1, le=16)
     keep_alive: str = "0"
     min_ram_for_pinned_gb: float = Field(default=48.0, ge=16.0, le=1024.0)
+    ide_ollama_host: str = ""
+    ide_ollama_model: str = ""
+    ide_num_parallel: int = Field(default=1, ge=1, le=32)
+    ide_fim_model: str = ""
+    embed_model: str = DEFAULT_EMBED_MODEL
+    min_ram_per_parallel_slot_gb: float = Field(default=8.0, ge=2.0, le=128.0)
     max_concurrent_per_user: int = Field(default=2, ge=1, le=16)
     rpm_per_user: int = Field(default=12, ge=1, le=600)
     daily_budget_per_user: int = Field(default=200, ge=1, le=10000)
@@ -67,7 +75,7 @@ class RuntimeSizingConfig(BaseModel):
     pull_policy: Literal["missing", "always", "never"] = "missing"
     ollama_host: str = "http://host.docker.internal:11434"
     ollama_upstream: str = ""
-    ollama_model: str = "gemma4:26b"
+    ollama_model: str = DEFAULT_GEMMA_GPU_MODEL
     allow_cpu_fallback: bool = True
     ai: AiRuntimeConfig = Field(default_factory=AiRuntimeConfig)
 
@@ -743,6 +751,19 @@ class EduossProvisionConfig(BaseModel):
                 f"runtime.ai.residency_policy='pinned_warm' requires runtime.memory_gb >= {self.runtime.ai.min_ram_for_pinned_gb} "
                 f"(got {self.runtime.memory_gb} GB)."
             )
+        ai = self.runtime.ai
+        total_slots = (
+            (ai.responder_max_workers + ai.ide_num_parallel)
+            if ai.ide_ollama_host.strip()
+            else max(ai.num_parallel, ai.responder_max_workers, ai.ide_num_parallel)
+        )
+        if ai.ai_enabled and total_slots > 1:
+            req_mem = round(total_slots * ai.min_ram_per_parallel_slot_gb, 1)
+            if self.runtime.memory_gb < req_mem:
+                raise ValueError(
+                    f"Concurrent AI slots ({total_slots}) require runtime.memory_gb >= {req_mem} GB "
+                    f"at {ai.min_ram_per_parallel_slot_gb} GB/slot (got {self.runtime.memory_gb} GB)."
+                )
         if self.source_mode == "campus":
             if not self.campuses:
                 raise ValueError("source_mode='campus' requires at least one entry in campuses[].")
@@ -750,6 +771,27 @@ class EduossProvisionConfig(BaseModel):
             if not active_sis:
                 raise ValueError("source_mode='campus' requires at least one enabled system with system_role='sis_erp'.")
         return self
+
+
+def recommend_ai_runtime_limits(
+    memory_gb: float,
+    *,
+    min_ram_per_slot_gb: float = 8.0,
+    min_ram_for_pinned_gb: float = 48.0,
+) -> dict[str, int | str]:
+    """Compute conservative hardware-backed AI concurrency ceilings for provisioning and `/settings/`."""
+    mem = max(0.0, float(memory_gb))
+    slot_ram = max(2.0, float(min_ram_per_slot_gb))
+    max_slots = max(1, min(32, int(mem // slot_ram) or 1))
+    pinned = mem >= float(min_ram_for_pinned_gb) and max_slots >= 2
+    responders = 1 if max_slots < 3 else min(4, max(2, max_slots // 3))
+    ide_coders = max(1, max_slots - responders) if max_slots >= 3 else 1
+    return {
+        "max_total_slots": max_slots,
+        "recommended_residency": "pinned_warm" if pinned else "single_residency",
+        "recommended_responders": responders,
+        "recommended_ide_coders": ide_coders,
+    }
 
 
 def load_provision_config(path: Path) -> EduossProvisionConfig:
@@ -933,14 +975,22 @@ def provision_to_env_overrides(
         "EDUOSS_USER_IDLE_TIMEOUT_MINUTES": str(cfg.user_quotas.idle_timeout_minutes),
         "EDUOSS_TOPOLOGY_MODE": cfg.iac.topology_mode,
         "EDUOSS_WORKSPACE_RUNTIME_CLASS": cfg.iac.workspace_runtime_class,
+        "EDUOSS_ENABLE_AI": "true" if cfg.runtime.ai.ai_enabled else "false",
+        "EDUOSS_EDUAI_ENABLED": "true" if cfg.runtime.ai.ai_enabled else "false",
         "EDUOSS_AI_RESIDENCY_POLICY": cfg.runtime.ai.residency_policy,
         "OLLAMA_MAX_LOADED_MODELS": str(
             1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.max_loaded_models)
         ),
         "OLLAMA_NUM_PARALLEL": str(
-            1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.num_parallel)
+            1 if cfg.runtime.ai.residency_policy == "single_residency" else max(1, cfg.runtime.ai.num_parallel)
         ),
         "OLLAMA_KEEP_ALIVE": "0" if cfg.runtime.ai.residency_policy == "single_residency" else cfg.runtime.ai.keep_alive,
+        "EDUOSS_AI_MAX_WORKERS": str(cfg.runtime.ai.responder_max_workers),
+        "EDUOSS_IDE_OLLAMA_HOST": cfg.runtime.ai.ide_ollama_host.strip(),
+        "EDUOSS_IDE_OLLAMA_MODEL": cfg.runtime.ai.ide_ollama_model.strip(),
+        "EDUOSS_IDE_OLLAMA_NUM_PARALLEL": str(cfg.runtime.ai.ide_num_parallel),
+        "EDUOSS_IDE_FIM_MODEL": cfg.runtime.ai.ide_fim_model.strip(),
+        "EDUOSS_RAG_EMBED_MODEL": cfg.runtime.ai.embed_model.strip() or DEFAULT_EMBED_MODEL,
         "EDUOSS_AI_USER_MAX_CONCURRENT": str(cfg.runtime.ai.max_concurrent_per_user),
         "EDUOSS_AI_USER_RPM": str(cfg.runtime.ai.rpm_per_user),
         "EDUOSS_AI_USER_DAILY_BUDGET": str(cfg.runtime.ai.daily_budget_per_user),

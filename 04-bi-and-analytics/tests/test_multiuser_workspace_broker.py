@@ -249,6 +249,7 @@ def test_two_analysts_isolated_ide_tabularis_office_rbac_quotas_and_idle_reap(tm
     assert hc["CapDrop"] == ["ALL"] and hc["CapAdd"] == []
     assert "no-new-privileges:true" in hc["SecurityOpt"]
     assert hc["NanoCpus"] == 1_500_000_000 and hc["Memory"] == 2 * 1024**3 and hc["PidsLimit"] == 192
+    assert "/home/eduoss/.twinny" in hc["Tmpfs"]
 
     alice_mounts = {m["Target"]: m for m in hc["Mounts"]}
     bob_mounts = {m["Target"]: m for m in bob_ide_spec["HostConfig"]["Mounts"]}
@@ -260,6 +261,11 @@ def test_two_analysts_isolated_ide_tabularis_office_rbac_quotas_and_idle_reap(tm
     assert "/home/eduoss/workspace/offices/engineering-dean" in bob_mounts
     assert "AWS_ACCESS_KEY_ID=office-ir-ak" in alice_ide_spec["Env"]
     assert not any("MINIO_ROOT_" in e for e in alice_ide_spec["Env"])
+    assert any(e.startswith("OLLAMA_HOST=http://caddy:11434") for e in alice_ide_spec["Env"])
+    assert any(e.startswith("EDUOSS_IDE_OLLAMA_HOST=") for e in alice_ide_spec["Env"])
+    assert any(e.startswith("EDUOSS_IDE_OLLAMA_MODEL=") for e in alice_ide_spec["Env"])
+    assert any(e.startswith("EDUOSS_RAG_EMBED_MODEL=") for e in alice_ide_spec["Env"])
+    assert any(e.startswith("EDUOSS_ENABLE_AI=") for e in alice_ide_spec["Env"])
 
     tab_mounts = {m["Target"]: m for m in alice_tab_spec["HostConfig"]["Mounts"]}
     assert alice_tab_spec["User"] == "10001:10001"
@@ -587,6 +593,47 @@ def test_http_response_splitting_defense_and_ai_load_throttling_drr(tmp_path: Pa
     warm_env = provision_to_env_overrides(warm_cfg)
     assert warm_env["OLLAMA_MAX_LOADED_MODELS"] == "2" and warm_env["OLLAMA_NUM_PARALLEL"] == "4"
 
+    # Hardware-bounded configurable AI coder + FIFO/DRR responder pool sizing
+    from eduoss.contracts.provision import recommend_ai_runtime_limits
+
+    assert recommend_ai_runtime_limits(16.0)["recommended_residency"] == "single_residency"
+    assert recommend_ai_runtime_limits(64.0)["recommended_residency"] == "pinned_warm"
+    with pytest.raises(ValueError, match="Concurrent AI slots"):
+        EduossProvisionConfig.model_validate(
+            {
+                "runtime": {
+                    "memory_gb": 16.0,
+                    "ai": {
+                        "ide_ollama_host": "http://ollama-coder:11435",
+                        "ide_num_parallel": 4,
+                        "responder_max_workers": 2,
+                    },
+                }
+            }
+        )
+    scaled_cfg = EduossProvisionConfig.model_validate(
+        {
+            "runtime": {
+                "memory_gb": 128.0,
+                "ai": {
+                    "residency_policy": "pinned_warm",
+                    "max_loaded_models": 2,
+                    "num_parallel": 2,
+                    "responder_max_workers": 2,
+                    "ide_ollama_host": "http://ollama-coder:11435",
+                    "ide_ollama_model": "qwen3-coder:30b",
+                    "ide_num_parallel": 4,
+                },
+            }
+        }
+    )
+    scaled_env = provision_to_env_overrides(scaled_cfg)
+    assert scaled_env["EDUOSS_AI_MAX_WORKERS"] == "2"
+    assert scaled_env["EDUOSS_IDE_OLLAMA_HOST"] == "http://ollama-coder:11435"
+    assert scaled_env["EDUOSS_IDE_OLLAMA_MODEL"] == "qwen3-coder:30b"
+    assert scaled_env["EDUOSS_IDE_OLLAMA_NUM_PARALLEL"] == "4"
+    assert scaled_env["EDUOSS_ENABLE_AI"] == "true"
+
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         assert "max_size 64KB" in (REPO_ROOT / cname).read_text(encoding="utf-8")
 
@@ -666,3 +713,136 @@ def test_http_response_splitting_defense_and_ai_load_throttling_drr(tmp_path: Pa
         gate.set()
         jq.shutdown()
 
+
+def test_vscodium_twinny_runtime_wires_ollama_safely_and_respects_kill_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify VSCodium Twinny configuration derives Ollama endpoints from EduOSS URLs with zero-egress guards."""
+    import io
+
+    from eduoss.core import urls as core_urls
+    from eduoss.core.env import load_python_module
+    from eduoss.core.urls import resolve_installed_ollama_model, resolve_ollama_endpoint_parts
+
+    assert resolve_ollama_endpoint_parts(env={}) == ("http", "127.0.0.1", 11434, False)
+    assert resolve_ollama_endpoint_parts(env={"OLLAMA_HOST": "http://caddy:11434"}) == ("http", "caddy", 11434, False)
+    assert resolve_ollama_endpoint_parts(env={"OLLAMA_BASE_URL": "https://gpu.university.edu:8443"}) == (
+        "https",
+        "gpu.university.edu",
+        8443,
+        True,
+    )
+    assert resolve_ollama_endpoint_parts(env={"OLLAMA_HOST": "http://0.0.0.0:11434"}) == ("http", "127.0.0.1", 11434, False)
+
+    # Verify live /api/tags tag matching resolves canonical gemma4:26b to installed tag
+    fake_tags = json.dumps(
+        {
+            "models": [
+                {"name": "gemma4:26b-a4b-it-q8_0", "size": 25_000_000_000},
+                {"name": "embeddinggemma-2:740m-mxfp8", "size": 800_000_000},
+            ]
+        }
+    ).encode("utf-8")
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    monkeypatch.setattr(core_urls, "urlopen", lambda *_a, **_kw: _FakeResp(fake_tags))
+    assert resolve_installed_ollama_model("gemma4:26b", "http://caddy:11434", prefer_mlx=False) == "gemma4:26b-a4b-it-q8_0"
+    assert (
+        resolve_installed_ollama_model("embeddinggemma-2:740m-mxfp8", "http://caddy:11434", include_embedding=True)
+        == "embeddinggemma-2:740m-mxfp8"
+    )
+    monkeypatch.undo()
+
+    mod = load_python_module("_eduoss_vsc_cfg", REPO_ROOT / "deploy" / "vscodium" / "configure_runtime.py")
+    machine_cfg = tmp_path / "Machine" / "settings.json"
+    machine_cfg.parent.mkdir(parents=True, exist_ok=True)
+    machine_cfg.write_text((REPO_ROOT / "deploy" / "vscodium" / "settings.json").read_text(encoding="utf-8"), encoding="utf-8")
+    user_dir = tmp_path / "User"
+    providers_file = user_dir / "globalStorage" / "rjmacarthy.twinny" / "twinny-providers.json"
+    providers_file.parent.mkdir(parents=True, exist_ok=True)
+    providers_file.write_text(json.dumps({"custom-local": {"id": "custom-local", "type": "chat"}}), encoding="utf-8")
+
+    res = mod.configure_vscodium_runtime(
+        machine_settings_path=machine_cfg,
+        user_data_dir=user_dir,
+        env={
+            "OLLAMA_HOST": "http://caddy:11434",
+            "OLLAMA_MODEL": "gemma4:26b",
+            "EDUOSS_RAG_EMBED_MODEL": "embeddinggemma-2:740m-mxfp8",
+            "EDUOSS_ENABLE_AI": "true",
+        },
+    )
+    assert res["ai_enabled"] is True
+    assert res["ollama_endpoint"] == "http://caddy:11434"
+    cfg_out = json.loads(machine_cfg.read_text(encoding="utf-8"))
+    assert cfg_out["twinny.enabled"] is True
+    assert cfg_out["twinny.ollamaHostname"] == "caddy"
+    assert cfg_out["twinny.ollamaApiPort"] == 11434
+    assert cfg_out["twinny.ollamaUseTls"] is False
+    assert cfg_out["twinny.secretShield"] == "always"
+    assert cfg_out["twinny.chatToolsFetch"] is False
+    assert cfg_out["twinny.autoSuggestEnabled"] is False
+
+    prov_out = json.loads(providers_file.read_text(encoding="utf-8"))
+    assert "custom-local" in prov_out
+    by_type = {v["type"]: v for k, v in prov_out.items() if str(k).startswith("eduoss-ollama-")}
+    assert by_type["chat"]["modelName"] == "gemma4:26b"
+    assert by_type["chat"]["apiHostname"] == "caddy"
+    assert by_type["chat"]["apiPath"] == "/v1"
+    assert by_type["embedding"]["modelName"] == "embeddinggemma-2:740m-mxfp8"
+    assert by_type["embedding"]["apiPath"] == "/api/embed"
+    assert "fim" not in by_type
+
+    # Dedicated IDE coder pool overrides (EDUOSS_IDE_OLLAMA_HOST / EDUOSS_IDE_OLLAMA_MODEL)
+    assert resolve_ollama_endpoint_parts(
+        env={"OLLAMA_HOST": "http://caddy:11434", "EDUOSS_IDE_OLLAMA_HOST": "http://ollama-coder:11435"},
+        prefer_ide_override=True,
+    ) == ("http", "ollama-coder", 11435, False)
+
+    # Enabling FIM model + IDE coder override + disabling AI kill switch updates runtime cleanly
+    res_fim = mod.configure_vscodium_runtime(
+        machine_settings_path=machine_cfg,
+        user_data_dir=user_dir,
+        env={
+            "OLLAMA_HOST": "https://ollama.campus.edu",
+            "EDUOSS_IDE_OLLAMA_HOST": "http://ollama-coder:11435",
+            "EDUOSS_IDE_OLLAMA_MODEL": "qwen3-coder:30b",
+            "EDUOSS_IDE_FIM_MODEL": "qwen2.5-coder:1.5b-base",
+        },
+    )
+    assert res_fim["ollama_endpoint"] == "http://ollama-coder:11435"
+    assert json.loads(machine_cfg.read_text(encoding="utf-8"))["twinny.autoSuggestEnabled"] is True
+    fim_provs = json.loads(providers_file.read_text(encoding="utf-8"))
+    fim_by_type = {v["type"]: v for k, v in fim_provs.items() if str(k).startswith("eduoss-ollama-")}
+    assert fim_by_type["chat"]["modelName"] == "qwen3-coder:30b"
+    assert fim_by_type["chat"]["apiHostname"] == "ollama-coder"
+    assert fim_by_type["chat"]["id"] != by_type["chat"]["id"]
+    assert fim_by_type["fim"]["fimTemplate"] == "automatic"
+
+    res_off = mod.configure_vscodium_runtime(
+        machine_settings_path=machine_cfg,
+        user_data_dir=user_dir,
+        env={"EDUOSS_ENABLE_AI": "false"},
+    )
+    assert res_off["ai_enabled"] is False
+    assert json.loads(machine_cfg.read_text(encoding="utf-8"))["twinny.enabled"] is False
+    assert list(json.loads(providers_file.read_text(encoding="utf-8")).keys()) == ["custom-local"]
+    assert stat.S_IMODE(providers_file.stat().st_mode) == 0o600
+
+    ext_dir = tmp_path / "exts" / "rjmacarthy.twinny-4.3.28-linux-arm64"
+    ext_dir.mkdir(parents=True)
+    manifest = ext_dir / "package.json"
+    manifest.write_text(
+        json.dumps({"contributes": {"viewsContainers": {"activitybar": [{"id": "twinny-sidebar-view"}]}}}),
+        encoding="utf-8",
+    )
+    patched = mod.patch_extension_layouts(tmp_path / "exts")
+    assert patched == [str(manifest)]
+    vc = json.loads(manifest.read_text(encoding="utf-8"))["contributes"]["viewsContainers"]
+    assert "activitybar" not in vc and vc["secondarySidebar"][0]["id"] == "twinny-sidebar-view"

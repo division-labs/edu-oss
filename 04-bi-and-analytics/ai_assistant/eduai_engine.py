@@ -7,7 +7,6 @@ import difflib
 import json
 import logging
 import os
-import platform
 import re
 import sqlite3
 import sys
@@ -69,6 +68,7 @@ from eduoss.contracts.governance import (
     load_governance_manifest,
 )
 from eduoss.core.logging import append_compact_trace, get_logger, log_event
+from eduoss.core.urls import select_installed_ollama_model
 
 LOGGER = get_logger("eduoss.eduai.engine")
 EDUAI_TRACE_PATH = Path(
@@ -1321,71 +1321,10 @@ def resolve_ollama_model(
         tags_resp = get_http_session().get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
             return requested_model
-        raw_models = [
-            m
-            for m in tags_resp.json().get("models", [])
-            if m.get("name") and "embedding" not in str(m["name"]).lower()
-        ]
+        raw_models = tags_resp.json().get("models", [])
     except (requests.RequestException, ValueError, KeyError):
         return requested_model
-
-    installed = [str(m["name"]) for m in raw_models]
-    if not installed:
-        return requested_model
-
-    use_mlx = (
-        (platform.system() == "Darwin" and platform.machine().lower() in {"arm64", "aarch64"})
-        if prefer_mlx is None
-        else prefer_mlx
-    )
-    if use_mlx and requested_model == "gemma4:26b":
-        for mlx_tag in ("gemma4:26b-mlx", "gemma4:26b-nvfp4"):
-            if mlx_tag in installed:
-                return mlx_tag
-
-    if requested_model in installed:
-        return requested_model
-
-    def _fit_rank(m: dict[str, object]) -> tuple[int, int]:
-        name = str(m.get("name", "")).lower()
-        size_bytes = int(str(m.get("size", 0) or 0))
-        is_heavy = 1 if ("q8" in name or "bf16" in name or "fp16" in name or size_bytes > 22_000_000_000) else 0
-        return (is_heavy, size_bytes)
-
-    prefix = requested_model.split("-", maxsplit=1)[0].lower()
-    prefix_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(prefix)]
-    compact_prefix = [m for m in prefix_matches if _fit_rank(m)[0] == 0]
-    if compact_prefix:
-        compact_prefix.sort(key=_fit_rank)
-        return str(compact_prefix[0]["name"])
-    if prefix_matches:
-        prefix_matches.sort(key=_fit_rank)
-        return str(prefix_matches[0]["name"])
-
-    if "26b" in requested_model.lower():
-        moe_26b_matches = [
-            m
-            for m in raw_models
-            if ("26b-a4b" in str(m.get("name", "")).lower() or "gemma-4-26b" in str(m.get("name", "")).lower())
-        ]
-        compact_moe = [m for m in moe_26b_matches if _fit_rank(m)[0] == 0]
-        if compact_moe:
-            compact_moe.sort(key=_fit_rank)
-            return str(compact_moe[0]["name"])
-        if moe_26b_matches:
-            moe_26b_matches.sort(key=_fit_rank)
-            return str(moe_26b_matches[0]["name"])
-
-    base_family = requested_model.split(":", maxsplit=1)[0].lower()
-    family_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(f"{base_family}:")]
-    compact_family = [m for m in family_matches if _fit_rank(m)[0] == 0]
-    if compact_family:
-        compact_family.sort(key=_fit_rank)
-        return str(compact_family[0]["name"])
-    if family_matches:
-        family_matches.sort(key=_fit_rank)
-        return str(family_matches[0]["name"])
-    return requested_model
+    return select_installed_ollama_model(requested_model, raw_models, prefer_mlx=prefer_mlx)
 
 
 _DIMENSION_COL_RE = re.compile(
@@ -1435,7 +1374,7 @@ def _collect_domain_bounds_for_tables(
     tables: list[str],
     max_distinct: int = 12,
 ) -> str:
-    """Inspect distinct dimension/filter values on role-scoped L1/L2 views for grounding & repair."""
+    r"""Inspect distinct dimension/filter values on role-scoped L1/L2 views for grounding & repair."""
     lines: list[str] = []
     for fq in tables[:6]:
         try:
@@ -2022,7 +1961,7 @@ def generate_and_run_text_to_sql(
 
 
 def _extractive_policy_fallback(hits: list[RagHit]) -> str:
-    """Build a concise deterministic summary directly from verified Cookbook hits when Ollama is unavailable."""
+    r"""Build a concise deterministic summary directly from verified Cookbook hits when Ollama is unavailable."""
     lines = ["Based on the EduOSS Data Cookbook:"]
     for hit in hits[:3]:
         lines.append(f"- **{hit.section_title}** ({hit.page_title}): {hit.snippet}")

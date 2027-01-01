@@ -104,6 +104,7 @@ def uses_local_postgres_ods(env_map: Mapping[str, str] | None = None) -> bool:
 DEFAULT_GEMMA_GPU_MODEL = "gemma4:26b"
 DEFAULT_GEMMA_MLX_MODEL = "gemma4:26b-mlx"
 DEFAULT_GEMMA_CPU_2BIT_MODEL = "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL"
+DEFAULT_EMBED_MODEL = "embeddinggemma-2:740m-mxfp8"
 
 
 def detect_host_ollama_reachable(url: str = "http://127.0.0.1:11434/api/tags", timeout_s: float = 1.0) -> bool:
@@ -566,3 +567,14 @@ def resolve_git_sha(
         if img_tag:
             return img_tag
     return default
+
+
+def is_ai_enabled(env_map: Mapping[str, str] | None = None) -> bool:
+    """Return False when either `EDUOSS_ENABLE_AI` or `EDUOSS_EDUAI_ENABLED` disables local AI."""
+    src = os.environ if env_map is None else env_map
+    disabled_tokens = {"0", "false", "no", "off"}
+    for key in ("EDUOSS_ENABLE_AI", "EDUOSS_EDUAI_ENABLED"):
+        raw = str(src.get(key) or "").strip().lower()
+        if raw in disabled_tokens:
+            return False
+    return True
