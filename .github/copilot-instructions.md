@@ -9,6 +9,11 @@ Follow `abstract · modular · consistent · adaptable` across every change.
 4. **Workflow-First Tests:** Test real end-to-end operator and user workflows in domain-scoped test modules, asserting behavioral invariants rather than internal counts or isolated mocks.
 5. **Small Verified Slices:** Ship one cohesive vertical slice per short-lived branch and PR off `main`, keeping `make lint`, `make test`, `make iac CHECK=1`, and `dbt build` green before merge.
 
+## Post-PR Consistency & Pydantic Audit (Run After Each PR)
+1. **Cross-Codebase Pattern & Anti-Pattern Audit:** After each PR, re-check whether new abstractions, helpers, URL/env resolvers, or CLI/API patterns apply more broadly across sibling modules without clobbering existing working behavior or `ui_managed` state, and eliminate emerging anti-patterns (duplicated helpers, brittle inline shells, raw untyped dicts, or hidden globals).
+2. **Pydantic v2 Config & Composability:** Use Pydantic v2 contracts and JSON Schema parity wherever higher-education institutional configurability, composability, or end-user UX boundaries create a practical need, keeping minimal runtime helpers (`eduoss/core/env.py`, `eduoss/core/urls.py`, `eduoss/core/brand_tokens.py`, `eduoss/core/http_security.py`, `eduoss/core/logging.py`) stdlib-only.
+3. **Milestone Harmonization:** Keep related GitHub issue bodies and comments aligned with the latest architectural decisions.
+
 ## Shared Single Sources of Truth
 - Secrets and PG/MinIO clients: `eduoss/core/secrets.py` (`get_secret`, never raw `*_PASSWORD` env fallbacks).
 - Runtime paths and URLs: `eduoss/core/env.py` (`origin_for_prefixed_url`, `resolve_duckdb_path`, `resolve_blueprint_path`).
