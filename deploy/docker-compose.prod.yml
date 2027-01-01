@@ -1655,7 +1655,7 @@ services:
       - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw
       - ../data/bi:/app/data/bi:ro
-      - ../scripts:/app/scripts:ro
+      - ../eduoss:/app/eduoss:ro
       - ../04-bi-and-analytics/ai_assistant:/app/04-bi-and-analytics/ai_assistant:ro
       - ../02-elt-and-orchestration/ingestion:/app/02-elt-and-orchestration/ingestion:ro
       - ../contracts:/app/contracts:ro
@@ -1698,7 +1698,7 @@ services:
       docker-socket-proxy:
         condition: service_started
     entrypoint: []
-    command: ["python", "scripts/workspace_broker.py"]
+    command: ["python", "-m", "eduoss.services.workspace_broker"]
     environment:
       DOCKER_HOST: tcp://docker-socket-proxy:2375
       WORKSPACE_BROKER_HOST: 0.0.0.0

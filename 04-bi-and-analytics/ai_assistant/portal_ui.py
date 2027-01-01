@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 
 import requests
 
-from scripts.brand_tokens import (
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FLAT_PILL_BUTTONS,
     FONT_SANS,
@@ -18,8 +18,8 @@ from scripts.brand_tokens import (
     render_corner_trigger_css,
     render_health_dot_css,
 )
-from scripts.service_urls import resolve_service_url
-from scripts.statutory_vault import (
+from eduoss.core.urls import resolve_service_url
+from eduoss.engines.statutory_vault import (
     evaluate_platform_health,
     format_campus_clock,
     format_portal_refresh_line,

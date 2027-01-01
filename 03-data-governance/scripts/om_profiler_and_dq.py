@@ -17,22 +17,21 @@ import psycopg2
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-for _p in (str(REPO_ROOT), _SCRIPTS_DIR):
+for _p in (str(REPO_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
-from runtime_secrets import get_pg_connect_kwargs
-from scripts.api_contracts import MlflowChampionModelRecord
-from scripts.governance_manifest import (
+from eduoss.core.secrets import get_pg_connect_kwargs
+from eduoss.contracts.api import MlflowChampionModelRecord
+from eduoss.contracts.governance import (
     load_classification_taxonomy,
     resolve_classification_tags,
     resolve_domain_owner,
 )
-from scripts.runtime_env import resolve_mlflow_tracking_uri
-from scripts.service_clients import discover_mlflow_champion_models_rest
-from structured_log import get_logger, log_event
+from eduoss.core.env import resolve_mlflow_tracking_uri
+from eduoss.core.clients import discover_mlflow_champion_models_rest
+from eduoss.core.logging import get_logger, log_event
 
 GOV_LOGGER = get_logger("eduoss.governance")
 

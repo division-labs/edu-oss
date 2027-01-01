@@ -15,7 +15,7 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 from superset.client import SupersetClient
 from superset.duckdb_snapshots import BI_DUCKDB, load_column_governance_descriptions
 

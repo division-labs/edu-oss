@@ -1,7 +1,7 @@
 """Thin, replaceable `/projects/` Epics, Roadmaps & Interactive Gantt workspace renderer (#301).
 
 Built strictly on the locked-in EduOSS Settings shell (`242px` left rail, fixed top-right `x` close
-trigger back to Portal, `.va-header`, `.edu-sub-tabs`, `.list-card`, and `scripts/brand_tokens.py`),
+trigger back to Portal, `.va-header`, `.edu-sub-tabs`, `.list-card`, and `eduoss/core/brand_tokens.py`),
 with Plane-inspired grouped navigation (`Roadmap`, `SOP Cycles`, `Work Report`, `Effort Scales`),
 date-aligned Term-Card Timeline with in-place ticket/SOP drill-down, and a 440px slide-over inspector.
 """
@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.brand_tokens import (
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FONT_MONO,
     FONT_SANS,

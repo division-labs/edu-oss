@@ -39,7 +39,7 @@ def compute_cookbook_build_hash(
         repo_root / "07-executive-strategy-and-tco" / "HECVAT-4-RFP-Rubric.md",
         repo_root / "06-federal-reporting-accreditation-plan" / "Master-Reporting-Calendar.md",
         repo_root / "01-oltp-olap-and-dba" / "ADR-001-Dual-Server-Lakehouse.md",
-        repo_root / "scripts" / "brand_tokens.py",
+        repo_root / "eduoss" / "core" / "brand_tokens.py",
         repo_root / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py",
     ]
     kb_sops = repo_root / "05-service-delivery-and-pm" / "kb-sops"

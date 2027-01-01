@@ -250,7 +250,7 @@ def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp
 
     import duckdb
 
-    ps_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    ps_mod = runpy.run_path(str(REPO_ROOT / "eduoss/contracts/provision.py"))
     cfg = ps_mod["EduossProvisionConfig"]()
     assert cfg.analyst_access.enable_superset_analyst_db is True
     assert cfg.analyst_access.allow_student_names_and_contact is True

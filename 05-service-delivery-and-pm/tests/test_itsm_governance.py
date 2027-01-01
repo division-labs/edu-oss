@@ -234,7 +234,7 @@ def test_m051_05_frappe_email_to_ticket_mailpit_and_campus_transition() -> None:
     assert "mail.{$EDUOSS_DOMAIN:eduoss.local}" in sub_caddy
 
     # 4. provision_schema & validate_env forbid mailpit_demo / mail-demo in production/standup
-    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    prov_mod = runpy.run_path(str(REPO_ROOT / "eduoss/contracts/provision.py"))
     with pytest.raises(ValidationError, match="mailpit_demo"):
         prov_mod["EduossProvisionConfig"](
             mode="sandbox",
@@ -244,7 +244,7 @@ def test_m051_05_frappe_email_to_ticket_mailpit_and_campus_transition() -> None:
             email={"mode": "mailpit_demo"},
         )
 
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     with pytest.raises(ValidationError, match="mailpit_demo"):
         val_mod["validate_environment"](
             {
@@ -273,8 +273,8 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
     """Verify #149 unified domain/subdomain URLs, platform SMTP relay, Mailpit purge & transition-standup."""
     import json
 
-    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
-    tr_mod = runpy.run_path(str(REPO_ROOT / "scripts/transition_standup.py"))
+    prov_mod = runpy.run_path(str(REPO_ROOT / "eduoss/contracts/provision.py"))
+    tr_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/transition_standup.py"))
 
     # 1. Subdomain & path routing derive all *_PUBLIC_URL, OIDC callbacks, Tabularis CORS & platform SMTP relay cleanly
     cfg_sub = prov_mod["EduossProvisionConfig"](
@@ -344,7 +344,7 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
     env_file.write_text("SOURCE_MODE=synthetic\nEDUOSS_DOMAIN=localhost\n", encoding="utf-8")
 
     # Also test purge_synthetic_data invokes mailpit_purger cleanly
-    init_mod = runpy.run_path(str(REPO_ROOT / "scripts/init_campus.py"))
+    init_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/init_campus.py"))
     purge_res = init_mod["purge_synthetic_data"](
         repo_root=tmp_path,
         dry_run=True,
@@ -699,7 +699,7 @@ def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(
     assert sum(1 for m, _ in calls if m == "PUT") == 3, "gitops_locked mode must PUT-sync KB, Saved Reply, and Ticket in place"
     assert not any(m == "DELETE" for m, _ in calls), "ensure_ticket must never DELETE existing tickets"
 
-    # Verify resolve_kb_placeholders() routes consistently via scripts/service_urls.py across demo, prod path, and subdomains
+    # Verify resolve_kb_placeholders() routes consistently via eduoss/core/urls.py across demo, prod path, and subdomains
     monkeypatch.setenv("EDUOSS_ENV", "demo")
     monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
     monkeypatch.setenv("EDUOSS_DOMAIN", "localhost")
@@ -721,8 +721,8 @@ def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(
     assert prod_sub_ph["COOKBOOK_PUBLIC_URL"] == "https://cookbook.data.university.edu"
     assert prod_sub_ph["OPENMETADATA_PUBLIC_URL"] == "https://governance.data.university.edu"
 
-    # Verify zero-fork Frappe Helpdesk brand CSS drop-in stays in exact parity with scripts/brand_tokens.py
-    from scripts.brand_tokens import render_frappe_help_brand_css
+    # Verify zero-fork Frappe Helpdesk brand CSS drop-in stays in exact parity with eduoss/core/brand_tokens.py
+    from eduoss.core.brand_tokens import render_frappe_help_brand_css
 
     frappe_brand_conf = (REPO_ROOT / "deploy/frappe-brand.conf").read_text(encoding="utf-8")
     assert render_frappe_help_brand_css() in frappe_brand_conf
@@ -787,7 +787,7 @@ def test_friendly_tiptap_ticket_brief_and_zero_pipe_wall_regression() -> None:
     assert "render_ticket_brief_html" in seed_src
 
     # Verify resolve_service_url() matrix across browser, ticket (demo/sandbox/prod + relative override), subdomain, and email contexts
-    from scripts.service_urls import resolve_service_url
+    from eduoss.core.urls import resolve_service_url
 
     # 1. Demo path mode (localhost / LAN stays root-relative by default under auto)
     assert (

@@ -12,8 +12,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.api_contracts import QuarantineAlertPayload
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.contracts.api import QuarantineAlertPayload
+from eduoss.core.env import resolve_blueprint_path
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "intake_schemas.yaml"
 

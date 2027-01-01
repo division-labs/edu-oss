@@ -36,7 +36,7 @@ from cookbook_builder.metadata import (
     split_yaml_frontmatter,
 )
 from prompt_registry import get_prompt_catalog
-from scripts.sqlite_store import open_sqlite
+from eduoss.core.sqlite import open_sqlite
 
 RagMode = Literal["fts5", "dense", "hybrid", "hybrid_rrf"]
 RerankMode = Literal["off", "systemone", "cross_encoder"]

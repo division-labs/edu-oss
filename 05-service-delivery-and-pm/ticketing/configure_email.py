@@ -74,7 +74,7 @@ def assess_inbound_email_ferpa_risk(
     banner = ""
     if flagged:
         from kb_desk_loader import render_ticket_brief_html
-        from service_urls import resolve_service_url
+        from eduoss.core.urls import resolve_service_url
 
         human_reasons = [
             f"attached {r.split(':', 1)[1]} file" if r.startswith("attachment_ext:") else r.replace("_", " ")

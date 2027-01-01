@@ -848,7 +848,7 @@ def test_retention_measurement_term_and_eduai_bounded_sql_repair(
     assert "'20253'" in repair_prompt_txt and "ARTS" not in repair_prompt_txt
 
     # 3. verify_portal_e2e.py exposes cross-platform browser/TLS/notebook plan options
-    e2e_mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_portal_e2e.py"))
+    e2e_mod = runpy.run_path(str(REPO_ROOT / "eduoss/verify/portal_e2e.py"))
     multi_plan = e2e_mod["build_e2e_plan"](
         "https://localhost",
         include_mlflow=True,
@@ -872,7 +872,7 @@ def test_modular_structured_logging_and_compact_eduai_traces(
 
     import duckdb
 
-    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    log_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/logging.py"))
     assert log_mod["get_request_id"]() == ""
     with log_mod["bound_request_id"]("req-trace-99"):
         assert log_mod["get_request_id"]() == "req-trace-99"
@@ -916,7 +916,7 @@ def test_modular_structured_logging_and_compact_eduai_traces(
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
-    from structured_log import bound_request_id
+    from eduoss.core.logging import bound_request_id
 
     eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
     edu_trace = tmp_path / "engine_traces.jsonl"
@@ -1099,8 +1099,8 @@ def test_eduai_prompt_retention_redaction_and_hash_only_workflows(
     import requests
 
     web_app = _load_web_app()
-    comp_mod = runpy.run_path(str(REPO_ROOT / "scripts/compliance_audit_report.py"))
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    comp_mod = runpy.run_path(str(REPO_ROOT / "eduoss/engines/compliance_audit.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
 
     # 1. redact_blocked (default): blocked PII prompt never persists verbatim; allowed prompt with PII strips digits & number words
     audit_rb = tmp_path / "rb_audit.jsonl"

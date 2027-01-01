@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import sys
 import time as time_mod
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -1424,10 +1423,7 @@ def get_table_specs_for_erp(
 
 def build_sql_erp_connection_uri(source_erp: SqlErpName) -> str:
     """Resolve SQLAlchemy connection URI for `source_erp` from env / `_FILE` secrets."""
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_secret
+    from eduoss.core.secrets import get_secret
 
     explicit_uri = get_secret("CAMPUS_SQL_URI", "")
     if explicit_uri:

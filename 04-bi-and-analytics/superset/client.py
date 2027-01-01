@@ -11,11 +11,11 @@ from typing import Any
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts")):
+for _p in (str(REPO_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.service_clients import login_superset
+from eduoss.core.clients import login_superset
 
 
 class SupersetClient:

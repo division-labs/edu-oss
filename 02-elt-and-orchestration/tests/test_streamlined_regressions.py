@@ -85,7 +85,7 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
 
     from cryptography import x509
 
-    import scripts.demo_stack as ds
+    import eduoss.ops.stack as ds
 
     tls_dir = tmp_path / "demo-tls"
     ca1 = ds.ensure_demo_local_ca(tls_dir)
@@ -383,7 +383,7 @@ def test_demo_stack_stage_overlap_and_parallel_bootstrap_barrier(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify <10GiB Stage A isolation, >=10GiB overlap, and concurrent _bootstrap_consoles error propagation."""
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "stack.py"))
     stage_fn = demo_mod["_stage_a_services"]
 
     low_ram = stage_fn(("demo-auth", "admin", "ide", "ml"), mem_gib=8.0)
@@ -432,15 +432,15 @@ def test_remote_validation_skips_local_compose_and_works_without_psycopg2(
 
     monkeypatch.setitem(sys.modules, "psycopg2", None)
     import importlib
-    import scripts.doctor as doc_mod
+    import eduoss.ops.doctor as doc_mod
 
     doc_mod = importlib.reload(doc_mod)
     assert doc_mod._psycopg2 is None
     assert doc_mod.check_backup_readiness({"EDUOSS_ENV": "demo"})
 
-    import scripts.verify_diamond_e2e as vd
-    import scripts.security_redteam as sr
-    from scripts.runtime_env import detect_active_compose_project, is_remote_target
+    import eduoss.verify.diamond_e2e as vd
+    import eduoss.verify.redteam as sr
+    from eduoss.core.env import detect_active_compose_project, is_remote_target
 
     assert is_remote_target("https://center-node.local") is True
     assert is_remote_target("https://localhost") is False
@@ -464,7 +464,7 @@ def test_remote_validation_skips_local_compose_and_works_without_psycopg2(
 
 def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path) -> None:
     """Verify check_lakehouse_complete and sync_tabularis_instance against real DuckDB & RPC state."""
-    from scripts.console_provisioners import check_lakehouse_complete, sync_tabularis_instance
+    from eduoss.services.provisioners import check_lakehouse_complete, sync_tabularis_instance
 
     db = tmp_path / "lh.duckdb"
     con = duckdb.connect(str(db))
@@ -542,7 +542,7 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
     import requests
     import yaml
 
-    import scripts.console_provisioners as cp
+    import eduoss.services.provisioners as cp
 
     assert cp._PROBE_TIMEOUT_S >= 30
     seen_timeouts: list[object] = []
@@ -584,7 +584,7 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
 
 def test_backup_rollback_batched_inspect_and_dry_run_skips_docker(tmp_path: Path) -> None:
     r"""Verify collect_runtime_fingerprint batches image inspect and dry_run checkpoint avoids Docker CLI."""
-    from scripts.backup_rollback import capture_upgrade_checkpoint, collect_runtime_fingerprint
+    from eduoss.ops.backup_rollback import capture_upgrade_checkpoint, collect_runtime_fingerprint
 
     seen_cmds: list[list[str]] = []
 
@@ -623,7 +623,7 @@ def test_backup_rollback_batched_inspect_and_dry_run_skips_docker(tmp_path: Path
 
 def test_demo_reset_cleans_stale_dlt_staging_and_duckdb(tmp_path: Path) -> None:
     """Verify _clean_demo_data_artifacts clears all regenerable data/ state (including data/cookbook) while preserving docs/cookbook."""
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "stack.py"))
     d_dir = tmp_path / "data"
     (d_dir / ".dlt-staging" / "pipelines").mkdir(parents=True)
     (d_dir / ".dlt-staging" / "pipelines" / "stale.json").write_text("{}", encoding="utf-8")
@@ -651,7 +651,7 @@ def test_demo_reset_cleans_stale_dlt_staging_and_duckdb(tmp_path: Path) -> None:
 
 def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None:
     """Verify TabularisCapabilities rejects analyst OLTP write and demo_up probes base_url over strict TLS."""
-    from scripts.console_provisioners import TabularisCapabilities, build_tabularis_connection_specs
+    from eduoss.services.provisioners import TabularisCapabilities, build_tabularis_connection_specs
 
     adm = build_tabularis_connection_specs("admin", pg_db="sis_oltp", pg_pw="pw")
     ana = build_tabularis_connection_specs("analyst", pg_db="sis_oltp")
@@ -668,7 +668,7 @@ def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None
             capabilities=TabularisCapabilities(allow_oltp_write=True),
         )
 
-    demo_src = (REPO_ROOT / "scripts" / "demo_stack.py").read_text(encoding="utf-8")
+    demo_src = (REPO_ROOT / "eduoss" / "ops" / "stack.py").read_text(encoding="utf-8")
     assert 'f"{base_url}/caddy-healthz"' in demo_src
     assert 'f"{base_url}/dex/.well-known/openid-configuration"' in demo_src
     assert "https://127.0.0.1/caddy-healthz" not in demo_src
@@ -676,7 +676,7 @@ def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None
 
 def test_makefile_streamlined_grammar_and_distclean_safety(tmp_path: Path) -> None:
     """Verify streamlined Makefile sections, 7 GHCR images, complete runtime cleanup, and safe distclean dry-run."""
-    from scripts.eduoss_cli import clean_runtime_data, cmd_clean, cmd_distclean
+    from eduoss.cli import clean_runtime_data, cmd_clean, cmd_distclean
 
     mk = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     for img in (
@@ -736,8 +736,8 @@ def test_bootstrap_rollover_layers_and_dev_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify 3-layer production rollover gating, EDUOSS_BLUEPRINT_DIR overrides, and ephemeral bootstrap dev mount."""
-    from scripts.console_provisioners import should_skip_synthetic_sis
-    from scripts.runtime_env import resolve_blueprint_path
+    from eduoss.services.provisioners import should_skip_synthetic_sis
+    from eduoss.core.env import resolve_blueprint_path
 
     monkeypatch.delenv("EDUOSS_ENV", raising=False)
     monkeypatch.delenv("EDUOSS_SECURITY_PROFILE", raising=False)
@@ -772,7 +772,7 @@ def test_bootstrap_rollover_layers_and_dev_override(
     # Path traversal outside EDUOSS_BLUEPRINT_DIR falls back to repo root
     assert resolve_blueprint_path("../outside.yaml", tmp_path) == tmp_path / "../outside.yaml"
 
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "stack.py"))
     assert demo_mod["_bootstrap_compose_files"](REPO_ROOT, dev_mount=False) == ()
     assert demo_mod["_bootstrap_compose_files"](REPO_ROOT, dev_mount=True) == ("deploy/docker-compose.dev.yml",)
 
@@ -788,8 +788,8 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
 
-    from scripts import transition_standup as ts
-    from scripts import verify_remote as vr
+    from eduoss.ops import transition_standup as ts
+    from eduoss.verify import remote as vr
 
     # 1. verify_remote rejects plaintext http:// and normalizes https:// origins
     with pytest.raises(ValueError, match="https://"):
@@ -817,8 +817,8 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     # 3. Remote command suite enforces --strict-tls on browser E2E
     cmds = dict(vr.build_remote_suite_commands(python_bin="py", base_url="https://demo.university.edu", mode="standup", browser="msedge"))
     assert "--strict-tls" in cmds["portal_browser_e2e"]
-    assert "scripts/verify_diamond_e2e.py" in cmds["diamond_e2e"]
-    assert "scripts/security_redteam.py" in cmds["security_redteam"]
+    assert "eduoss.verify.diamond_e2e" in cmds["diamond_e2e"]
+    assert "eduoss.verify.redteam" in cmds["security_redteam"]
 
     # 4. export_caddy_root_ca computes colon-separated SHA-256 fingerprint for out-of-band client verification
     key = ec.generate_private_key(ec.SECP256R1())
@@ -876,7 +876,7 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     assert vr.resolve_remote_mode("standup") == "standup"
 
     # 4d. verify_remote expands ~ in --ca-cert and resolve_local_ca_verify never uses loopback demo CA for remote hosts
-    from scripts.runtime_env import resolve_local_ca_verify
+    from eduoss.core.env import resolve_local_ca_verify
 
     expanded = vr.normalize_ca_cert_path("~/Downloads/eduoss-caddy-root-ca.crt")
     assert expanded is not None and not expanded.startswith("~") and expanded.endswith("eduoss-caddy-root-ca.crt")
@@ -903,7 +903,7 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
         assert pkg in remote_qa_deps
 
     # 5. demo_up --host binds EDUOSS_DOMAIN and portal_url cleanly in dry-run
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "stack.py"))
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=localhost\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, host="demo.university.edu", open_browser=False, dry_run=True)
     assert plan["portal_url"] == "https://demo.university.edu/"
@@ -915,7 +915,7 @@ def test_m290_governance_manifest_superset_decomposition_and_caddy_snippets(
     """Verify #290 single governance manifest loader, Superset package split, and Caddy RBAC snippet consolidation."""
     import importlib
 
-    from scripts.governance_manifest import load_governance_manifest
+    from eduoss.contracts.governance import load_governance_manifest
 
     # 1. Governance manifest unifies schema.yml, glossary, column catalog, blueprint overrides & 3-tier PII separation
     gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)

@@ -349,7 +349,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
     assert "reverse_proxy mlflow:5000" in caddy
     assert "mlflow.{$EDUOSS_DOMAIN:eduoss.local}" in caddy_sub
 
-    iam_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
+    iam_mod = runpy.run_path(str(REPO_ROOT / "eduoss/services/minio_iam.py"))
     policies = iam_mod["build_iam_policies"]()
     assert "ml-pipeline-rw" in policies
     resources = policies["ml-pipeline-rw"]["Statement"][1]["Resource"]

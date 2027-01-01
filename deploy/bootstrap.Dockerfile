@@ -25,7 +25,7 @@ RUN uv export --frozen --no-dev --extra phase1 --no-emit-project -o /tmp/require
     && uv pip install --no-cache requests==2.34.2 PyYAML==6.0.5 python-dotenv==1.2.4 markdown-it-py==4.4.0 pydantic==2.14.4 \
     && rm -f /tmp/requirements.txt
 
-COPY scripts/ /app/scripts/
+COPY eduoss/ /app/eduoss/
 COPY deploy/minio-iam/ /app/deploy/minio-iam/
 COPY 01-oltp-olap-and-dba/ /app/01-oltp-olap-and-dba/
 COPY 02-elt-and-orchestration/university_analytics/models/ /app/02-elt-and-orchestration/university_analytics/models/
@@ -46,5 +46,5 @@ RUN groupadd --gid 10001 eduoss \
 
 USER eduoss
 
-ENTRYPOINT ["python", "/app/scripts/console_provisioners.py"]
+ENTRYPOINT ["python", "-m", "eduoss.services.provisioners"]
 CMD ["--help"]

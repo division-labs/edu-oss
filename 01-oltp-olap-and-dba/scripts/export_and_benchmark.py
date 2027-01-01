@@ -6,10 +6,8 @@ from __future__ import annotations
 import io
 import os
 import statistics
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import duckdb
 import psycopg2
@@ -19,8 +17,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from runtime_secrets import get_minio_client, get_minio_credentials, get_pg_connect_kwargs
+from eduoss.core.secrets import get_minio_client, get_minio_credentials, get_pg_connect_kwargs
 
 
 def pg_conn(port: int | None = None) -> psycopg2.extensions.connection:

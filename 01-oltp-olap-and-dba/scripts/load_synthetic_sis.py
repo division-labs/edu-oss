@@ -24,7 +24,6 @@ import gc
 import hashlib
 import io
 import random
-import sys
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -34,10 +33,7 @@ from dotenv import load_dotenv
 from faker import Faker
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from runtime_secrets import get_pg_connect_kwargs
+from eduoss.core.secrets import get_pg_connect_kwargs
 
 load_dotenv()
 

@@ -14,7 +14,7 @@ from dagster import AssetExecutionContext, AssetKey, asset
 from dagster_dbt import DagsterDbtTranslator, DagsterDbtTranslatorSettings, DbtCliResource, dbt_assets
 
 from orchestration.context import REPO_ROOT, _duckdb_path, _existing_gold_tables, dbt_project
-from runtime_secrets import get_secret
+from eduoss.core.secrets import get_secret
 
 
 @asset(group_name="bronze_ingestion")
@@ -76,8 +76,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
 
     import pyarrow.parquet as pq
 
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from runtime_secrets import get_minio_client
+    from eduoss.core.secrets import get_minio_client
 
     duckdb_path = _duckdb_path()
     available_gold = _existing_gold_tables(duckdb_path)
@@ -168,7 +167,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")
 
     try:
-        from scripts.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
+        from eduoss.engines.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
 
         status_summary = build_platform_status_from_lakehouse(_duckdb_path())
         status_file = write_platform_status(status_summary)
@@ -236,8 +235,7 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
 )
 def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     """Generate available State SLDS, SEM forecast, NSC ST3, and Evidence-as-Code, then archive to MinIO."""
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from runtime_secrets import get_minio_client
+    from eduoss.core.secrets import get_minio_client
 
     available_gold = _existing_gold_tables(_duckdb_path())
     artifacts: list[Path] = []
@@ -288,7 +286,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
 
     if artifacts:
-        from scripts.statutory_vault import (
+        from eduoss.engines.statutory_vault import (
             build_platform_status_from_lakehouse,
             publish_statutory_filing_vault,
             write_platform_status,
@@ -319,8 +317,8 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
 )
 def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts."""
-    from scripts.compliance_audit_report import generate_compliance_report
-    from scripts.runtime_secrets import get_minio_client
+    from eduoss.engines.compliance_audit import generate_compliance_report
+    from eduoss.core.secrets import get_minio_client
 
     json_path, md_path, report = generate_compliance_report()
     context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
@@ -345,8 +343,8 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
 )
 def program_review_packets(context: AssetExecutionContext) -> str:
     """Render reproducible per-department Academic Program Review HTML/PDF packets and manifest."""
-    from scripts.render_program_review import generate_program_review_packets
-    from scripts.runtime_secrets import get_minio_client
+    from eduoss.engines.program_review import generate_program_review_packets
+    from eduoss.core.secrets import get_minio_client
 
     output_dir = Path(os.getenv("EDUOSS_PROGRAM_REVIEW_DIR", str(REPO_ROOT / "data" / "program_reviews")))
     mlflow_summary_env = os.getenv("EDUOSS_MLFLOW_SUMMARY_JSON", "").strip()

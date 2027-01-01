@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""CIS Docker / NIST SP 800-190 hardening, network split, and credential isolation audit (#140)."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+INGRESS_ALLOWED_SERVICES = frozenset({"caddy", "oauth2-proxy", "dex", "keycloak"})
+EGRESS_ALLOWED_SERVICES = frozenset({"dagster-webserver", "dagster-daemon"})
+PUBLIC_COLLECTOR_SERVICES = frozenset({"public-collector"})
+SOCKET_HOLDER_SERVICES = frozenset({"docker-socket-proxy"})
+OVERLAY_FILES = (
+    "deploy/docker-compose.secrets.yml",
+    "deploy/docker-compose.internal-tls.yml",
+    "deploy/docker-compose.egress.yml",
+    "deploy/docker-compose.gpu-nvidia.yml",
+    "deploy/docker-compose.dev.yml",
+)
+HARDCODED_CREDENTIAL_PATTERNS = (
+    re.compile(r":-change_me_"),
+    re.compile(r"(?:PASSWORD|SECRET|PASSPHRASE)[^:\n]*:[^\n]*:-admin\b"),
+    re.compile(r":-openmetadata_local_pw\b"),
+    re.compile(r"Y2hhbmdlX21l"),
+)
+REQUIRED_BACKUP_VOLUME_MOUNTS = frozenset(
+    {
+        "sis_postgres_data",
+        "superset_db_data",
+        "frappe_mariadb_data",
+        "frappe_sites",
+        "om_db_data",
+        "mlflow_db_data",
+        "cookbook_work",
+        "tabularis_data",
+        "tabularis_analyst_data",
+        "vscodium_scratch",
+        "vscodium_git_origin",
+        "workspace_users",
+        "workspace_offices",
+        "dagster_home",
+    }
+)
+FORBIDDEN_SHARED_CREDENTIALS = frozenset(
+    {
+        "MINIO_ROOT_USER",
+        "MINIO_ROOT_PASSWORD",
+        "MINIO_BACKUP_WRITER_ACCESS_KEY",
+        "MINIO_BACKUP_WRITER_SECRET_KEY",
+    }
+)
+SERVICES_FORBIDDEN_MINIO_ROOT = frozenset(
+    {
+        "dagster-webserver",
+        "dagster-daemon",
+        "eduai",
+        "mlflow",
+        "vscodium",
+        "workspace-broker",
+        "volume-backup",
+        "superset",
+        "tabularis",
+        "tabularis-analyst",
+    }
+)
+
+
+def _merge_compose_docs(base: dict[str, object], overlay: dict[str, object]) -> dict[str, object]:
+    """Merge a Compose overlay YAML mapping into a base Compose mapping."""
+    merged = copy.deepcopy(base)
+    base_svcs = merged.setdefault("services", {})
+    if not isinstance(base_svcs, dict):
+        return merged
+    ov_svcs = overlay.get("services") or {}
+    if isinstance(ov_svcs, dict):
+        for svc_name, ov_cfg in ov_svcs.items():
+            if not isinstance(ov_cfg, dict):
+                continue
+            target = base_svcs.setdefault(svc_name, {})
+            if not isinstance(target, dict):
+                continue
+            for key, val in ov_cfg.items():
+                if key == "environment" and isinstance(val, dict) and isinstance(target.get(key), dict):
+                    target[key] = {**target[key], **val}
+                elif key in {"volumes", "networks", "secrets"} and isinstance(val, list) and isinstance(target.get(key), list):
+                    target[key] = list(dict.fromkeys([*target[key], *val]))
+                elif key == "deploy" and isinstance(val, dict) and isinstance(target.get(key), dict):
+                    target[key] = {**target[key], **val}
+                else:
+                    target[key] = copy.deepcopy(val)
+    return merged
+
+
+def _audit_compose_doc(
+    doc: dict[str, object],
+    *,
+    label: str,
+    allow_dagster_egress: bool = False,
+) -> list[str]:
+    """Audit a single or overlay-merged Compose document against CIS/NIST & network rules."""
+    violations: list[str] = []
+    networks = doc.get("networks") or {}
+    if not isinstance(networks, dict):
+        networks = {}
+    data_net = networks.get("eduoss_data_internal") or {}
+    if not isinstance(data_net, dict) or data_net.get("internal") is not True:
+        violations.append(f"[{label}] network 'eduoss_data_internal' must declare internal: true")
+    sock_net = networks.get("eduoss_socket_proxy") or {}
+    if not isinstance(sock_net, dict) or sock_net.get("internal") is not True:
+        violations.append(f"[{label}] network 'eduoss_socket_proxy' must declare internal: true")
+    if "eduoss_ingress" not in networks:
+        violations.append(f"[{label}] network 'eduoss_ingress' missing")
+
+    if "x-common-env" in doc:
+        violations.append(f"[{label}] legacy 'x-common-env' must remain removed to prevent root credential broadcast")
+
+    svc_urls = doc.get("x-service-urls") or {}
+    if isinstance(svc_urls, dict):
+        for bad_key in (*FORBIDDEN_SHARED_CREDENTIALS, "SUPERSET_PASSWORD", "FRAPPE_PASSWORD", "SIS_POSTGRES_PASSWORD"):
+            if bad_key in svc_urls:
+                violations.append(f"[{label}] x-service-urls must not broadcast credential {bad_key}")
+
+    services = doc.get("services") or {}
+    if not isinstance(services, dict):
+        services = {}
+    for svc_name, svc in services.items():
+        if not isinstance(svc, dict):
+            continue
+        sec_opt = [str(x) for x in (svc.get("security_opt") or [])]
+        if "no-new-privileges:true" not in sec_opt:
+            violations.append(f"[{label}] {svc_name}: missing security_opt no-new-privileges:true")
+        cap_drop = [str(x) for x in (svc.get("cap_drop") or [])]
+        if "ALL" not in cap_drop:
+            violations.append(f"[{label}] {svc_name}: missing cap_drop: [ALL]")
+        if svc.get("read_only") is not True:
+            violations.append(f"[{label}] {svc_name}: missing read_only: true")
+        if not svc.get("pids_limit"):
+            violations.append(f"[{label}] {svc_name}: missing pids_limit")
+        if not svc.get("mem_limit"):
+            violations.append(f"[{label}] {svc_name}: missing mem_limit")
+
+        svc_nets = list(svc.get("networks") or [])
+        if svc_name not in INGRESS_ALLOWED_SERVICES:
+            if "eduoss_ingress" in svc_nets:
+                violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_ingress (found {svc_nets})")
+            if "eduoss_egress" in svc_nets and not (allow_dagster_egress and svc_name in EGRESS_ALLOWED_SERVICES):
+                violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_egress (found {svc_nets})")
+            if svc_name in PUBLIC_COLLECTOR_SERVICES:
+                if set(svc_nets) != {"eduoss_public_collector_egress"}:
+                    violations.append(
+                        f"[{label}] {svc_name}: must attach ONLY to eduoss_public_collector_egress (never eduoss_data_internal), found {svc_nets}"
+                    )
+            elif "eduoss_public_collector_egress" in svc_nets:
+                violations.append(
+                    f"[{label}] {svc_name}: must remain isolated from eduoss_public_collector_egress (found {svc_nets})"
+                )
+            elif svc_name in SOCKET_HOLDER_SERVICES:
+                if "eduoss_socket_proxy" not in svc_nets:
+                    violations.append(f"[{label}] {svc_name}: missing eduoss_socket_proxy network")
+            elif "eduoss_data_internal" not in svc_nets:
+                violations.append(f"[{label}] {svc_name}: missing eduoss_data_internal network")
+
+        vols = [str(v) for v in (svc.get("volumes") or [])]
+        if svc_name not in SOCKET_HOLDER_SERVICES and any("/var/run/docker.sock" in v for v in vols):
+            violations.append(f"[{label}] {svc_name}: must not mount raw /var/run/docker.sock directly")
+        if svc_name == "volume-backup":
+            vol_joined = "\n".join(vols)
+            for req_vol in sorted(REQUIRED_BACKUP_VOLUME_MOUNTS):
+                if f"{req_vol}:/backup/" not in vol_joined:
+                    violations.append(f"[{label}] volume-backup: missing stateful volume mount {req_vol}")
+            tmpfs_joined = "\n".join(str(t) for t in (svc.get("tmpfs") or []))
+            if "/var/lock" not in tmpfs_joined:
+                violations.append(f"[{label}] volume-backup: missing writable /var/lock tmpfs required under read_only: true")
+            if "/tmp" in tmpfs_joined or "backup_scratch:/tmp" not in vol_joined:
+                violations.append(
+                    f"[{label}] volume-backup: /tmp must use disk-backed volume backup_scratch:/tmp (not RAM tmpfs) to prevent OOM on large backups"
+                )
+            cap_add = {str(x) for x in (svc.get("cap_add") or [])}
+            if "DAC_READ_SEARCH" not in cap_add:
+                violations.append(
+                    f"[{label}] volume-backup: missing least-privilege DAC_READ_SEARCH capability needed to archive 0700 DB volumes mounted :ro"
+                )
+
+        if svc_name == "bootstrap":
+            if str(svc.get("restart") or "").lower() not in {"no", "false"}:
+                violations.append(f"[{label}] bootstrap: must be ephemeral (restart: 'no')")
+            profs = [str(p) for p in (svc.get("profiles") or [])]
+            if "bootstrap" not in profs:
+                violations.append(f"[{label}] bootstrap: must declare profiles: ['bootstrap']")
+            for vol in vols:
+                if vol.startswith("../") and not vol.startswith("../data:") and not vol.endswith(":ro"):
+                    violations.append(f"[{label}] bootstrap: host bind mount {vol!r} must be read-only (:ro)")
+
+        if svc_name == "docker-socket-proxy":
+            proxy_env = svc.get("environment") or {}
+            info_val = str(proxy_env.get("INFO", "")) if isinstance(proxy_env, dict) else ""
+            if info_val != "1":
+                violations.append(
+                    f"[{label}] docker-socket-proxy: INFO must be '1' (read-only) so offen/docker-volume-backup isSwarm() check does not 403"
+                )
+
+        if svc_name == "workspace-broker":
+            broker_env = svc.get("environment") or {}
+            docker_host = str(broker_env.get("DOCKER_HOST", "")) if isinstance(broker_env, dict) else ""
+            if docker_host != "tcp://docker-socket-proxy:2375":
+                violations.append(
+                    f"[{label}] workspace-broker: DOCKER_HOST must target tcp://docker-socket-proxy:2375 (never raw docker.sock)"
+                )
+            if "eduoss_socket_proxy" not in svc_nets:
+                violations.append(f"[{label}] workspace-broker: missing eduoss_socket_proxy network")
+            if "../data/bi:/app/data/bi:ro" not in vols:
+                violations.append(f"[{label}] workspace-broker: missing :ro BI snapshot mount ../data/bi:/app/data/bi:ro")
+            if "workspace_users:/var/lib/eduoss/users:rw" not in vols or "workspace_offices:/var/lib/eduoss/offices:rw" not in vols:
+                violations.append(f"[{label}] workspace-broker: missing workspace_users/workspace_offices volume mounts")
+
+        if svc_name == "openmetadata-elasticsearch":
+            mem_raw = str(svc.get("mem_limit") or "").strip().lower()
+            env_list = svc.get("environment") or []
+            env_joined = "\n".join(
+                f"{k}={v}" for k, v in env_list.items()
+            ) if isinstance(env_list, dict) else "\n".join(str(x) for x in env_list)
+            m_mem = re.match(r"^(\d+)([mg])$", mem_raw)
+            m_xmx = re.search(r"-Xmx(\d+)([mg])", env_joined, re.IGNORECASE)
+            if m_mem and m_xmx:
+                mem_mb = int(m_mem.group(1)) * (1024 if m_mem.group(2) == "g" else 1)
+                xmx_mb = int(m_xmx.group(1)) * (1024 if m_xmx.group(2).lower() == "g" else 1)
+                if xmx_mb > int(mem_mb * 0.55):
+                    violations.append(
+                        f"[{label}] openmetadata-elasticsearch: JVM -Xmx{xmx_mb}m exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
+                    )
+
+        if svc_name in ("dagster-daemon", "dagster-webserver"):
+            mem_raw = str(svc.get("mem_limit") or "").strip().lower()
+            env_map = svc.get("environment") or {}
+            m_mem = re.match(r"^(\d+)([mg])$", mem_raw)
+            duck_raw = str(env_map.get("EDUOSS_DUCKDB_MEM_LIMIT", "")) if isinstance(env_map, dict) else ""
+            m_duck = re.search(r"(\d+)\s*(mb|gb|m|g)\b", duck_raw, re.IGNORECASE)
+            if m_mem and m_duck:
+                mem_mb = int(m_mem.group(1)) * (1024 if m_mem.group(2) == "g" else 1)
+                duck_unit = m_duck.group(2).lower()
+                duck_mb = int(m_duck.group(1)) * (1024 if duck_unit.startswith("g") else 1)
+                if duck_mb > int(mem_mb * 0.55):
+                    violations.append(
+                        f"[{label}] {svc_name}: EDUOSS_DUCKDB_MEM_LIMIT ({duck_mb}MB) exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
+                    )
+            else:
+                violations.append(
+                    f"[{label}] {svc_name}: must set EDUOSS_DUCKDB_MEM_LIMIT explicitly below container mem_limit"
+                )
+            temp_dir = str(env_map.get("EDUOSS_DUCKDB_TEMP_DIR", "")).strip() if isinstance(env_map, dict) else ""
+            if not temp_dir or temp_dir.startswith("/tmp"):
+                violations.append(
+                    f"[{label}] {svc_name}: EDUOSS_DUCKDB_TEMP_DIR must spill to a disk volume, not /tmp tmpfs ({temp_dir!r})"
+                )
+
+        env = svc.get("environment") or {}
+        if isinstance(env, dict) and svc_name in SERVICES_FORBIDDEN_MINIO_ROOT:
+            env_dump = json.dumps(env)
+            if "MINIO_ROOT_USER" in env_dump or "MINIO_ROOT_PASSWORD" in env_dump:
+                violations.append(f"[{label}] {svc_name}: must not receive or reference MINIO_ROOT_* credentials")
+
+    return violations
+
+
+def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
+    """Validate network segmentation, container runtime hardening, and secret scope in prod Compose + overlays."""
+    violations: list[str] = []
+    compose_path = repo_root / "deploy" / "docker-compose.prod.yml"
+    raw_prod = compose_path.read_text(encoding="utf-8")
+    for pat in HARDCODED_CREDENTIAL_PATTERNS:
+        if pat.search(raw_prod):
+            violations.append(f"deploy/docker-compose.prod.yml must not hardcode fallback credential matching {pat.pattern}")
+
+    base_doc = yaml.safe_load(raw_prod) or {}
+    violations.extend(_audit_compose_doc(base_doc, label="docker-compose.prod.yml"))
+
+    for ov_rel in OVERLAY_FILES:
+        ov_path = repo_root / ov_rel
+        if not ov_path.is_file():
+            continue
+        ov_doc = yaml.safe_load(ov_path.read_text(encoding="utf-8")) or {}
+        merged = _merge_compose_docs(base_doc, ov_doc)
+        violations.extend(
+            _audit_compose_doc(
+                merged,
+                label=f"prod+{ov_path.name}",
+                allow_dagster_egress=(ov_path.name == "docker-compose.egress.yml"),
+            )
+        )
+
+    for df_path in sorted((repo_root / "deploy").glob("*.Dockerfile")):
+        txt = df_path.read_text(encoding="utf-8")
+        user_lines = [ln.strip() for ln in txt.splitlines() if ln.strip().upper().startswith("USER ")]
+        if not user_lines or user_lines[-1].split()[-1].lower() == "root":
+            violations.append(f"{df_path.name}: final USER directive must be non-root")
+
+    return violations
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Audit CIS/NIST container hardening and network split.")
+    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
+    args = parser.parse_args()
+    violations = audit_compose_hardening()
+    if args.json:
+        print(json.dumps({"passed": not violations, "violations": violations}, indent=2))
+    elif violations:
+        for v in violations:
+            print(f"[hardening-FAIL] {v}", file=sys.stderr)
+    else:
+        print("[hardening-OK] Verified eduoss_data_internal (internal: true), CIS/NIST controls, and zero root-credential broadcast.")
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

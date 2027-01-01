@@ -15,14 +15,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.service_clients import (
+from eduoss.core.clients import (
     EgressBlockedError,
     create_http_session,
     open_duckdb,
     resolve_analytics_duckdb_path,
     resolve_ca_bundle,
 )
-from scripts.sqlite_store import (
+from eduoss.core.sqlite import (
     CheckpointMode,
     SynchronousMode,
     backup_sqlite_online,
@@ -149,3 +149,25 @@ def test_zero_type_ignore_in_non_test_python_modules() -> None:
             if _TYPE_IGNORE_RE.search(line):
                 offenders.append(f"{py_file.relative_to(REPO_ROOT)}:{lineno}: {line.strip()}")
     assert offenders == [], "Unexpected `# type: ignore` in production modules:\n" + "\n".join(offenders)
+
+
+def test_eduoss_package_layout_and_zero_legacy_scripts_imports() -> None:
+    """Ensure all core modules live in `eduoss/` with zero legacy `scripts.*` imports."""
+    assert not (REPO_ROOT / "scripts").exists(), "Legacy root scripts/ directory should remain removed"
+    assert (REPO_ROOT / "eduoss" / "__main__.py").is_file()
+    assert (REPO_ROOT / "eduoss" / "cli.py").is_file()
+    legacy_rx = re.compile(
+        r"(?:^\s*(?:from|import)\s+scripts\b|(?:REPO_ROOT|repo_root|_FILE_ROOT|parents\[\d+\])\s*/\s*[\"']scripts[\"'])",
+        re.M,
+    )
+    offenders: list[str] = []
+    for py_file in sorted(REPO_ROOT.rglob("*.py")):
+        parts = set(py_file.parts)
+        if ".venv" in parts or ".git" in parts or "tests" in parts or "dbt_packages" in parts:
+            continue
+        if py_file.name.startswith("test_"):
+            continue
+        text = py_file.read_text(encoding="utf-8", errors="ignore")
+        if legacy_rx.search(text):
+            offenders.append(str(py_file.relative_to(REPO_ROOT)))
+    assert offenders == [], f"Legacy scripts/ imports remaining in production modules: {offenders}"

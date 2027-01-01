@@ -33,16 +33,13 @@ from kb_desk_loader import (
 load_dotenv()
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from service_urls import resolve_service_url
-from runtime_env import (
+from eduoss.core.urls import resolve_service_url
+from eduoss.core.env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
 )
-from runtime_secrets import get_secret
-from service_clients import login_superset
+from eduoss.core.secrets import get_secret
+from eduoss.core.clients import login_superset
 
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
 FRAPPE_USER = os.getenv("FRAPPE_USER", "Administrator")
@@ -89,8 +86,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.api_contracts import WORK_CATEGORY_LABELS
-from scripts.brand_tokens import (
+from eduoss.contracts.api import WORK_CATEGORY_LABELS
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FONT_SANS,
     KANBAN_STATUS_PILLS,
@@ -1534,7 +1531,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def resolve_kb_placeholders() -> dict[str, str]:
-    """Build KB article and Saved Reply URL/contact placeholders via scripts/service_urls.py."""
+    """Build KB article and Saved Reply URL/contact placeholders via eduoss/core/urls.py."""
     frappe_help_url = resolve_service_url("helpdesk", "/helpdesk", context="ticket", use_demo_sso=False)
     frappe_origin = _origin_for_prefixed_url(frappe_help_url, "/helpdesk")
     return {

@@ -395,7 +395,7 @@ def test_live_mode_nationwide_all_five_sources_and_graceful_fallback(tmp_path: P
 def test_duckdb_load_dbt_silver_dimensions_and_container_hardening(tmp_path: Path) -> None:
     """Verify DuckDB raw_public load, dbt build of all 5 Silver dimensions, and CIS container isolation."""
     from orchestration.assets_public_enrichment import load_verified_public_benchmarks_to_duckdb
-    from scripts.check_container_hardening import audit_compose_hardening
+    from eduoss.ops.hardening import audit_compose_hardening
 
     # 1. Container hardening audit verifies public-collector is strictly isolated on eduoss_public_collector_egress
     assert audit_compose_hardening(REPO_ROOT) == []

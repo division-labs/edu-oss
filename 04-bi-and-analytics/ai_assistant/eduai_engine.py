@@ -28,7 +28,7 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SELF_DIR = str(Path(__file__).resolve().parent)
-for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts"), _SELF_DIR):
+for _p in (str(REPO_ROOT), _SELF_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -55,12 +55,12 @@ from mlflow_genai import (
     set_span_token_usage,
 )
 from prompt_registry import get_prompt_catalog
-from scripts.governance_manifest import (
+from eduoss.contracts.governance import (
     GlossaryTermSpec,
     load_classification_taxonomy,
     load_governance_manifest,
 )
-from structured_log import append_compact_trace, get_logger, log_event
+from eduoss.core.logging import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
 EDUAI_TRACE_PATH = Path(

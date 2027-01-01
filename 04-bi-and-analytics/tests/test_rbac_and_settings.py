@@ -25,9 +25,9 @@ for _p in (str(REPO_ROOT), _BI_DIR, _AI_DIR):
         sys.path.insert(0, _p)
 
 from ai_assistant import cookbook_api, cookbook_audit_store, portal_ui
-from scripts.authz_pdp import make_pdp_handler
-from scripts.governance_manifest import load_classification_taxonomy
-from scripts.provision_schema import (
+from eduoss.authz.pdp import make_pdp_handler
+from eduoss.contracts.governance import load_classification_taxonomy
+from eduoss.contracts.provision import (
     ConsoleAccessMatrix,
     DataPerimeterMatrix,
     PermissionMatrix,
@@ -36,7 +36,7 @@ from scripts.provision_schema import (
     WorkflowGatesMatrix,
     WorkspaceProfileMatrix,
 )
-from scripts.rbac_store import RbacPolicyStore, check_permission, verify_rbac_audit_chain
+from eduoss.authz.store import RbacPolicyStore, check_permission, verify_rbac_audit_chain
 from superset import duckdb_snapshots
 
 

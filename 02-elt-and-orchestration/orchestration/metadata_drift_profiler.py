@@ -5,17 +5,13 @@ from __future__ import annotations
 import json
 import math
 import statistics
-import sys
 from pathlib import Path
 from typing import TypedDict
 
 import duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from runtime_env import resolve_duckdb_path
+from eduoss.core.env import resolve_duckdb_path
 
 DUCKDB_PATH = resolve_duckdb_path(REPO_ROOT)
 EXPORT_DIR = REPO_ROOT / "data" / "exports"

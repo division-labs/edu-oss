@@ -21,10 +21,10 @@ for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts"), str(BI_DIR), str(AI_DIR))
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.provision_minio_iam import build_iam_policies
-from scripts.provision_schema import OfficeWorkspaceSpec, PrincipalAssignment, UserQuotaConfig
-from scripts.rbac_store import RbacPolicyStore
-from scripts.statutory_vault import (
+from eduoss.services.minio_iam import build_iam_policies
+from eduoss.contracts.provision import OfficeWorkspaceSpec, PrincipalAssignment, UserQuotaConfig
+from eduoss.authz.store import RbacPolicyStore
+from eduoss.engines.statutory_vault import (
     DualControlRestatementRequest,
     PlatformStatusSummary,
     archive_filing_receipt,
@@ -35,7 +35,7 @@ from scripts.statutory_vault import (
     validate_and_record_restatement,
     write_platform_status,
 )
-from scripts.workspace_broker import BrokerConfig, MountSource, build_user_container_spec
+from eduoss.services.workspace_broker import BrokerConfig, MountSource, build_user_container_spec
 
 
 class _FakeMinio:

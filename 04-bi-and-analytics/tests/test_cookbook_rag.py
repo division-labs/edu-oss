@@ -43,8 +43,8 @@ from ai_assistant.cookbook_rag import (
     rerank_hits,
     sanitize_rag_snippet_for_prompt,
 )
-from scripts import eval_cookbook_rag
-from scripts.api_contracts import EduAiFeedbackRequest, EduAiQueryRequest
+from eduoss.verify import eval_rag as eval_cookbook_rag
+from eduoss.contracts.api import EduAiFeedbackRequest, EduAiQueryRequest
 
 
 class _DummyResponse:

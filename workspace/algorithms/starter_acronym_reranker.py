@@ -1,7 +1,7 @@
 """Starter `rerank` stage plugin: higher-ed heading & acronym match booster.
 
 Copy this file inside `workspace/algorithms/`, tune weights or domain acronyms, and benchmark with:
-    python /app/scripts/eval_cookbook_rag.py --stage rerank --plugin <path> --mlflow
+    python /app/eduoss/verify/eval_rag.py --stage rerank --plugin <path> --mlflow
 """
 
 from __future__ import annotations
