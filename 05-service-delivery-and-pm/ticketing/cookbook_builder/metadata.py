@@ -1,4 +1,4 @@
-"""Pydantic-validated YAML frontmatter and typed SOP spec compiler for Cookbook metadata plumbing."""
+r"""Pydantic-validated YAML frontmatter and typed SOP spec compiler for Cookbook metadata plumbing."""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ class CookbookFrontmatter(BaseModel):
     priority: FrappePriority | None = None
     review_cycle: str = ""
     sop_id: str = ""
+    rag_eligible: bool = False
     tags: tuple[str, ...] = ()
 
     @field_validator("brief", "owner", "owner_office", "frappe_queue", "review_cycle", "sop_id", mode="before")
@@ -233,6 +234,7 @@ class ResolvedPageMetadata:
     sop_id: str
     tags: tuple[str, ...]
     source: Literal["frontmatter", "sop_spec", "fallback"]
+    rag_eligible: bool = False
 
     def to_dict(self) -> dict[str, object]:
         """Serialize resolved metadata to a JSON-friendly mapping.
@@ -250,9 +252,11 @@ class ResolvedPageMetadata:
             "owner_office": self.owner_office,
             "frappe_queue": self.frappe_queue,
             "priority": self.priority,
-            # Include governance review cadence, linked SOP ID, tag list, and resolution source.
+            # Include governance review cadence, linked SOP ID, and RAG opt-in flag.
             "review_cycle": self.review_cycle,
             "sop_id": self.sop_id,
+            "rag_eligible": self.rag_eligible,
+            # Include normalized tag list and metadata resolution provenance.
             "tags": list(self.tags),
             "source": self.source,
         }
@@ -269,7 +273,7 @@ class CookbookPageRecord:
 
 
 def split_yaml_frontmatter(markdown_text: str) -> tuple[CookbookFrontmatter | None, str, str]:
-    """Split optional leading YAML frontmatter from Markdown body and validate with Pydantic.
+    r"""Split optional leading YAML frontmatter from Markdown body and validate with Pydantic.
 
     Args:
         markdown_text: Raw Cookbook Markdown text with optional leading ``---`` YAML block.
@@ -303,7 +307,7 @@ def split_yaml_frontmatter(markdown_text: str) -> tuple[CookbookFrontmatter | No
 
 
 def render_yaml_frontmatter_block(frontmatter: CookbookFrontmatter) -> str:
-    """Serialize a ``CookbookFrontmatter`` model into a canonical Zensical ``---`` header block.
+    r"""Serialize a ``CookbookFrontmatter`` model into a canonical Zensical ``---`` header block.
 
     Args:
         frontmatter: Validated ``CookbookFrontmatter`` instance.
@@ -314,7 +318,7 @@ def render_yaml_frontmatter_block(frontmatter: CookbookFrontmatter) -> str:
     # Omit empty/null fields and convert tuples to plain lists for clean YAML serialization.
     payload: dict[str, object] = {}
     for k, v in frontmatter.model_dump(exclude_none=True).items():
-        if v == "" or v == () or v == []:
+        if v == "" or v == () or v == [] or v is False:
             continue
         # Serialize tuples as plain YAML sequences for clean human-readable headers.
         payload[k] = list(v) if isinstance(v, tuple) else v
@@ -329,7 +333,7 @@ def attach_yaml_frontmatter(
     body_markdown: str,
     frontmatter: str | CookbookFrontmatter | None,
 ) -> str:
-    """Preserve or attach YAML frontmatter around a clean Markdown body (no double headers).
+    r"""Preserve or attach YAML frontmatter around a clean Markdown body (no double headers).
 
     Args:
         body_markdown: Markdown body text (with or without an existing frontmatter header).
@@ -596,7 +600,7 @@ def _fallback_queue_and_priority(rel_path: str) -> tuple[str, FrappePriority]:
     lower_path = rel_path.lower()
     if "survey" in lower_path:
         queue = "ir-survey-irb"
-    # Route IPEDS/SLDS ad-hoc runbooks to registrar stewards when no frontmatter exists.
+    # Route statutory IPEDS/SLDS pages without explicit frontmatter to Registrar stewards.
     elif "ipeds" in lower_path or "slds" in lower_path:
         queue = "ir-steward-registrar"
     else:
@@ -651,11 +655,13 @@ def resolve_page_metadata(
         owner_office=(fm.owner_office if fm and fm.owner_office else (sop.owner_office if sop else "")),
         frappe_queue=(fm.frappe_queue if fm and fm.frappe_queue else (sop.frappe_queue if sop else fb_queue)),
         priority=(fm.priority if fm and fm.priority else (sop.priority if sop else fb_priority)),
-        # Resolve review cycle, linked SOP ID, normalized tags, and resolution provenance tag.
+        # Resolve review cycle, linked SOP ID, and normalized tags.
         review_cycle=(fm.review_cycle if fm and fm.review_cycle else (sop.review_cycle if sop else "")),
         sop_id=(fm.sop_id if fm and fm.sop_id else (sop.id if sop else "")),
         tags=(fm.tags if fm and fm.tags else (sop.tags if sop else ())),
+        # Propagate resolution provenance and fail-closed RAG eligibility flag.
         source=source,
+        rag_eligible=bool(fm.rag_eligible) if fm is not None else False,
     )
 
 

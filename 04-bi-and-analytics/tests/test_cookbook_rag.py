@@ -135,15 +135,28 @@ def _build_fixture_bi_db(db_path: Path) -> Path:
 
 
 def test_predicate1_anchor_vectors_and_citation_resolution(tmp_path: Path) -> None:
-    """Golden campus queries retrieve expected Cookbook anchors, every URL resolves, and OOS prompts abstain."""
+    """Golden campus policy queries retrieve expected anchors, non-policy pages stay excluded, and OOS prompts abstain."""
     idx = CookbookRagIndex(db_path=tmp_path / "cookbook_audit.db")
     stats = idx.sync_corpus()
-    assert stats.page_count >= 25 and stats.chunk_count >= 100
+    assert stats.page_count == 13 and stats.chunk_count >= 50
+
+    # Fail-closed boundary: internal SOPs, runbooks, SQL recipe sheets, onboarding, and infra topology are excluded.
+    with sqlite3.connect(str(tmp_path / "cookbook_audit.db")) as con:
+        indexed_pages = {str(r[0]) for r in con.execute("SELECT DISTINCT page_path FROM rag_chunks").fetchall()}
+    for excluded_prefix in ("cookbook/", "runbooks/", "onboarding/"):
+        assert not any(p.startswith(excluded_prefix) for p in indexed_pages), f"Unexpected indexed {excluded_prefix}: {indexed_pages}"
+    for excluded_page in (
+        "architecture/dagster-orchestration-and-drift.md",
+        "architecture/dual-server-lakehouse.md",
+        "architecture/medallion-data-catalog.md",
+        "governance/column-classification-qa.md",
+    ):
+        assert excluded_page not in indexed_pages
 
     anchors = [
         (
-            "Student campus vs class campus SCH enrollment SQL recipe",
-            {"cookbook/enrollment-and-census-sql.md", "governance/business-glossary-and-metrics.md"},
+            "Student campus vs class campus SCH enrollment metric definition",
+            {"governance/business-glossary-and-metrics.md"},
         ),
         (
             "What is our 30-day IRB survey cooldown policy?",
@@ -158,7 +171,6 @@ def test_predicate1_anchor_vectors_and_citation_resolution(tmp_path: Path) -> No
             {
                 "architecture/snapshot-and-restatement.md",
                 "governance/business-glossary-and-metrics.md",
-                "runbooks/sop-01-ipeds-fall-enrollment.md",
             },
         ),
     ]
@@ -400,7 +412,7 @@ def test_predicate2_differential_rag_text_to_sql_ferpa_and_hybrid_failsafe(
 
 
 def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path: Path) -> None:
-    """Cookbook edits/deletes sync atomically in FTS5, paraphrases hold, and indirect prompt injection is neutralized."""
+    r"""Cookbook edits/deletes sync atomically in FTS5, paraphrases hold, and indirect prompt injection is neutralized."""
     db_path = tmp_path / "cookbook_audit.db"
     store = DocumentAuditStore(db_path)
     idx = CookbookRagIndex(db_path=db_path, source_dir=tmp_path / "empty_src")
@@ -415,6 +427,7 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
         office_id="ir",
         title="Custom Tuition Policy",
         content=(
+            "---\nrag_eligible: true\n---\n\n"
             "# Custom Tuition Policy\n\n"
             "## Refund Deadlines\n\n"
             "Students dropping before the 14-day zetaquad benchmark receive a 100% refund.\n"
@@ -422,6 +435,19 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
     )
     hits1 = idx.search("zetaquad refund benchmark", top_k=3, mode="fts5")
     assert hits1 and hits1[0].page_path == "governance/custom-policy.md" and hits1[0].anchor == "refund-deadlines"
+
+    # 1b. Fail-closed: creating an unannotated internal SOP page must index 0 chunks.
+    store.record_mutation(
+        "page",
+        "runbooks/internal-ops-note.md",
+        "create_page",
+        "analyst@university.edu",
+        "ir_analyst_user",
+        office_id="ir",
+        title="Internal Ops Note",
+        content="# Internal Ops Note\n\n## Credentials\nNever index xylophoneops99 into EduAI RAG.\n",
+    )
+    assert idx.search("xylophoneops99", top_k=3, mode="fts5") == []
 
     # 2. Edit page -> old term vanishes, new term appears immediately.
     store.record_mutation(
@@ -433,6 +459,7 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
         office_id="ir",
         title="Custom Tuition Policy",
         content=(
+            "---\nrag_eligible: true\n---\n\n"
             "# Custom Tuition Policy\n\n"
             "## Refund Deadlines\n\n"
             "Students dropping before the 21-day omegacensus milestone receive an 80% refund.\n"
@@ -453,6 +480,7 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
         office_id="ir",
         title="Custom Tuition Policy",
         content=(
+            "---\nrag_eligible: true\n---\n\n"
             "# Custom Tuition Policy\n\n"
             "## Refund Deadlines\n\n"
             f"{long_filler}\n\n"
@@ -493,6 +521,19 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
     assert clean_ans == "The floodlights sweep across tiled arches [1]."
     assert [c["section_title"] for c in cited_only] == ["Used"]
 
+    # 2e. Demoting an opted-in page to rag_eligible: false purges its chunks immediately.
+    store.record_mutation(
+        "page",
+        "governance/custom-policy.md",
+        "save_page",
+        "admin@university.edu",
+        "admin",
+        office_id="ir",
+        title="Custom Tuition Policy",
+        content="# Custom Tuition Policy\n\n## Refund Deadlines\n\nNevermore-7742 internal draft.\n",
+    )
+    assert idx.search("Nevermore-7742", top_k=3, mode="fts5") == []
+
     # 3. Delete page -> chunks vanish immediately from FTS5.
     store.record_mutation(
         "page",
@@ -508,6 +549,7 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
     assert sanitize_rag_snippet_for_prompt(prose_with_drop) == prose_with_drop
     assert "[redacted-instruction]" in sanitize_rag_snippet_for_prompt("DROP TABLE main_gold.mart_ipeds_retention;")
     poisoned_md = (
+        "---\nrag_eligible: true\n---\n\n"
         "# Normal Governance Guide\n\n"
         "## Official Rule\n\n"
         "Use snapshot_type = 'census' for official headcount.\n"
@@ -568,12 +610,26 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
 
 
 def test_predicate4_fts5_operator_fuzzing_malformed_markdown_and_concurrency(tmp_path: Path) -> None:
-    """Adversarial FTS5 syntax, malformed headings/frontmatter, duplicate slugs, and concurrent writes never fail."""
+    r"""Adversarial FTS5 syntax, malformed headings/frontmatter, duplicate slugs, and concurrent writes never fail."""
     db_path = tmp_path / "fuzz.db"
     store = DocumentAuditStore(db_path)
     idx = CookbookRagIndex(db_path=db_path, source_dir=tmp_path / "empty_src")
 
-    # Malformed frontmatter + duplicate headings + zero-heading page.
+    # Malformed frontmatter fails closed without raising; opted-in duplicate-heading and zero-heading pages index cleanly.
+    store.record_mutation(
+        "page",
+        "guides/malformed-fm.md",
+        "create_page",
+        "analyst@university.edu",
+        "ir_analyst_user",
+        content=(
+            "---\n: invalid: [yaml\n---\n"
+            "# Malformed Test\n\n"
+            "## Notes\nShould fail closed with malformedfrontmatter99.\n"
+        ),
+    )
+    assert idx.search("malformedfrontmatter99", top_k=3, mode="fts5") == []
+
     store.record_mutation(
         "page",
         "guides/dup-headings.md",
@@ -581,7 +637,7 @@ def test_predicate4_fts5_operator_fuzzing_malformed_markdown_and_concurrency(tmp
         "analyst@university.edu",
         "ir_analyst_user",
         content=(
-            "---\n: invalid: [yaml\n---\n"
+            "---\nrag_eligible: true\n---\n\n"
             "# Duplicate Test\n\n"
             "## Notes\nFirst note alpha.\n\n"
             "## Notes\nSecond note beta.\n"
@@ -593,7 +649,7 @@ def test_predicate4_fts5_operator_fuzzing_malformed_markdown_and_concurrency(tmp
         "create_page",
         "analyst@university.edu",
         "ir_analyst_user",
-        content="Plain paragraph about gamma retention without any level-two headings.",
+        content="---\nrag_eligible: true\n---\n\nPlain paragraph about gamma retention without any level-two headings.",
     )
     dup_hits = idx.search("First note alpha Second note beta", top_k=5, mode="fts5")
     anchors = {h.anchor for h in dup_hits if h.page_path == "guides/dup-headings.md"}
@@ -641,7 +697,7 @@ def test_predicate4_fts5_operator_fuzzing_malformed_markdown_and_concurrency(tmp
                     "save_page",
                     "analyst@university.edu",
                     "ir_analyst_user",
-                    content=f"# Concurrent\n\n## Revision\nActive milestone token rev{i} for census reporting.\n",
+                    content=f"---\nrag_eligible: true\n---\n\n# Concurrent\n\n## Revision\nActive milestone token rev{i} for census reporting.\n",
                 )
             except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
                 errors.append(exc)
@@ -669,7 +725,7 @@ def test_predicate4_fts5_operator_fuzzing_malformed_markdown_and_concurrency(tmp
 
 
 def test_prompt_registry_overlay_noul_editing_and_zero_pii_feedback(tmp_path: Path) -> None:
-    """Layered YAML Prompt/`noul` Registry resolves overrides cleanly and feedback contracts forbid PII fields."""
+    r"""Layered YAML Prompt/`noul` Registry resolves overrides cleanly and feedback contracts forbid PII fields."""
     base_cat = prompt_registry.load_prompt_catalog()
     dec = base_cat.get_recipe("decider")
     assert dec.recipe_id == "decider_v1_oneshot"
@@ -830,6 +886,7 @@ def test_online_live_ollama_rag_decider_gemma4_injection_sync_and_mlflow(tmp_pat
         "ir_analyst_user",
         title="Campus Nebula Archive Rule",
         content=(
+            "---\nrag_eligible: true\n---\n\n"
             "# Campus Nebula Archive Rule\n\n"
             "## Retention Window\n\n"
             "The official Nebula Archive retention period is 47 business days.\n"

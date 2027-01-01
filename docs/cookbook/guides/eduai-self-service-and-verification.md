@@ -5,6 +5,7 @@ owner: Institutional Research & BI Administration
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: semiannual
+rag_eligible: true
 ---
 
 # EduAI Self-Service & Steward Verification

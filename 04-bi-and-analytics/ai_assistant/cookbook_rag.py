@@ -1,4 +1,4 @@
-"""Local SQLite FTS5 + optional Ollama Hybrid RRF RAG knowledge base over the EduOSS Data Cookbook."""
+"""Local SQLite FTS5 + optional Ollama Hybrid RRF RAG knowledge base over the EduOSS Data Cookbook (#268)."""
 
 from __future__ import annotations
 
@@ -291,7 +291,7 @@ _LONG_SECTION_STRIDE_CHARS = 980
 
 
 def _split_sliding_chunks(text: str, *, window_chars: int = 900, stride_chars: int = 650) -> list[str]:
-    """Split prose into overlapping sliding character windows snapped to word/paragraph breaks.
+    r"""Split prose into overlapping sliding character windows snapped to word/paragraph breaks.
 
     Args:
         text: Input section body text.
@@ -548,6 +548,17 @@ def sync_page_rag_chunks(
     Returns:
         Total number of active chunks indexed for `page_path`.
     """
+    # Resolve page frontmatter fail-closed and purge stale chunks when YAML is invalid or non-policy.
+    try:
+        meta = resolve_page_metadata(page_path, raw_markdown)
+    except ValueError:
+        delete_page_rag_chunks(con, page_path)
+        return 0
+    # Exclude internal SOPs, runbooks, SQL recipe sheets, and unannotated pages from EduAI RAG.
+    if not meta.rag_eligible:
+        delete_page_rag_chunks(con, page_path)
+        return 0
+    # Stamp current UTC timestamp and extract heading-anchored section chunks for upsert.
     ts = now_iso or _utc_now_iso()
     chunks = extract_page_chunks(
         page_path,
@@ -691,7 +702,7 @@ def expand_domain_tokens(tokens: list[str]) -> list[str]:
 
 
 def build_fts5_query(raw_query: str) -> str:
-    """Build an injection-proof SQLite FTS5 MATCH expression using quoted terms joined by OR.
+    r"""Build an injection-proof SQLite FTS5 MATCH expression using quoted terms joined by OR.
 
     Args:
         raw_query: Raw user question text.
@@ -710,7 +721,7 @@ def build_fts5_query(raw_query: str) -> str:
 
 
 def sanitize_rag_snippet_for_prompt(text: str, *, max_chars: int = 1200) -> str:
-    """Neutralize indirect prompt-injection lines in Cookbook text before injecting into an LLM prompt.
+    r"""Neutralize indirect prompt-injection lines in Cookbook text before injecting into an LLM prompt.
 
     Args:
         text: Retrieved Cookbook prose snippet.
@@ -734,7 +745,7 @@ def sanitize_rag_snippet_for_prompt(text: str, *, max_chars: int = 1200) -> str:
 
 
 def _compact_snippet(text: str, max_chars: int = 240) -> str:
-    """Collapse Markdown headings and whitespace into a concise single-line snippet.
+    r"""Collapse Markdown headings and whitespace into a concise single-line snippet.
 
     Args:
         text: Raw Markdown chunk body.
@@ -771,7 +782,7 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def _l2_normalize(vec: list[float]) -> list[float]:
-    """L2-normalize a vector and round components to 6 decimal places.
+    r"""L2-normalize a vector and round components to 6 decimal places.
 
     Args:
         vec: Raw embedding vector.
@@ -795,7 +806,7 @@ def format_embed_document(
     content: str,
     max_body_chars: int = 2800,
 ) -> str:
-    """Format a Cookbook chunk using model-appropriate asymmetric document task prefixes.
+    r"""Format a Cookbook chunk using model-appropriate asymmetric document task prefixes.
 
     Args:
         model: Target embedding model identifier.
@@ -911,7 +922,7 @@ def rerank_hits(
     rerank_recipe_id: str | None = None,
     timeout: int = 20,
 ) -> list[RagHit]:
-    """Optional Stage-2 cross-attention reranker (`systemone` via YAML noul recipe or dedicated `cross_encoder`).
+    r"""Optional Stage-2 cross-attention reranker (`systemone` via YAML noul recipe or dedicated `cross_encoder`).
 
     Args:
         query: User query text.
@@ -1084,7 +1095,7 @@ def embed_texts_ollama(
 
 
 def classify_eduai_intent(question: str) -> EduAiIntent:
-    """Deterministically route a prompt to `policy_qa` (Cookbook RAG) or `data_sql` (DuckDB Text-to-SQL).
+    r"""Deterministically route a prompt to `policy_qa` (Cookbook RAG) or `data_sql` (DuckDB Text-to-SQL).
 
     Args:
         question: User natural-language prompt.
@@ -1106,7 +1117,7 @@ def classify_eduai_intent(question: str) -> EduAiIntent:
         # take precedence over coincidental metric nouns like "headcount" or "SCH".
         if re.search(
             r"(?i)^\s*(?:why\b|explain\b|what\s+is\s+(?:our|the)\s+(?:policy|rule|definition|cooldown|process)|"
-            # Match phrasing asking which metric variant or institutional workflow applies.
+            # Match variant-selection and how-to policy openings as well.
             r"which\s+\w+\s+variant|how\s+(?:do\s+i|do\s+we|does\s+(?:our|the)))",
             q,
         ):
@@ -1189,13 +1200,15 @@ class CookbookRagIndex:
         now_iso = _utc_now_iso()
         # Enumerate canonical pages up front so deleted files can be pruned in the same transaction.
         records = list(iter_cookbook_page_records(src))
-        live_paths = {rec.path for rec in records}
+        live_paths = {rec.path for rec in records if rec.metadata.rag_eligible}
 
         con = self._connect()
         try:
             # Hold a single `BEGIN IMMEDIATE` write transaction so readers never see partial syncs.
             con.execute("BEGIN IMMEDIATE")
             for rec in records:
+                if not rec.metadata.rag_eligible:
+                    continue
                 # Read raw UTF-8 Markdown for each Cookbook page and diff-upsert its chunks.
                 raw_md = (src / rec.path).read_text(encoding="utf-8")
                 sync_page_rag_chunks(
@@ -1831,7 +1844,7 @@ def filter_relevant_hits(
     min_ratio: float | None = None,
     min_score: float | None = None,
 ) -> list[RagHit]:
-    """Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots.
+    r"""Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots.
 
     Args:
         hits: Deduplicated list of ranked `RagHit` candidates.
@@ -1930,7 +1943,7 @@ def format_rag_context_block(
     max_chars_per_hit: int = 1400,
     question: str = "",
 ) -> str:
-    """Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection.
+    r"""Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection.
 
     Args:
         hits: Filtered `RagHit` evidence sections.
