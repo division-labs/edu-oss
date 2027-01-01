@@ -12,6 +12,7 @@ from pathlib import Path
 
 import requests
 from eduoss.core.clients import get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -262,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.from_openmetadata:
         from urllib.parse import urlparse
 
-        raw_om = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").strip().rstrip("/")
+        raw_om = resolve_internal_service_url("openmetadata")
         parsed = urlparse(raw_om)
         host = (parsed.hostname or "").lower()
         if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1", "openmetadata-server"}:

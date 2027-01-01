@@ -361,7 +361,7 @@ def _check_email_to_ticket_and_transition(
     campus_cfg = REPO_ROOT / "deploy" / "provision.campus.example.json"
     if campus_cfg.is_file():
         tr = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "eduoss" / "ops" / "transition_standup.py"), "promote", "--config", str(campus_cfg), "--dry-run"],
+            [sys.executable, "-m", "eduoss.ops.transition_standup", "promote", "--config", str(campus_cfg), "--dry-run"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,

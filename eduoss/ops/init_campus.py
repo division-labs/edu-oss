@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from eduoss.core.clients import get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 
 import argparse
 import csv
@@ -322,7 +323,7 @@ def _default_minio_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, in
         env_map.get("MINIO_BUCKET_SILVER", "lakehouse-silver"),
         env_map.get("MINIO_BUCKET_GOLD", "lakehouse-gold"),
     )
-    endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
+    endpoint = resolve_internal_service_url("minio", env=env_map)
     secure = endpoint.startswith("https://")
     host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
     client = Minio(
@@ -349,7 +350,7 @@ def _default_minio_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, in
 def _default_frappe_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, int | str]:
     import requests
 
-    frappe_url = env_map.get("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe", env=env_map)
     user = env_map.get("FRAPPE_USER", "Administrator")
     pw = env_map.get("FRAPPE_PASSWORD", "admin")
     sess = requests.Session()
@@ -380,7 +381,7 @@ def _default_frappe_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, i
 def _default_mailpit_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, int | str]:
     import requests
 
-    mailpit_url = env_map.get("MAILPIT_URL", "http://127.0.0.1:8025/mail").rstrip("/")
+    mailpit_url = resolve_internal_service_url("mailpit", env=env_map)
     try:
         info = get_http_session().get(f"{mailpit_url}/api/v1/messages", timeout=3)
         if not info.ok:

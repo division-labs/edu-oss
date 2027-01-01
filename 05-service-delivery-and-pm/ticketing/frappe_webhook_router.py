@@ -95,7 +95,7 @@ def route_quarantine_alert(
         if isinstance(rule, dict) and rule.get("alert_code") == alert_code:
             domain = str(rule["target_domain"])
             domain_meta = stewards.get(domain, {})
-            queue = str(domain_meta.get("queue", "ir-core-analytics")) if isinstance(domain_meta, dict) else "ir-core-analytics"
+            queue = str(domain_meta.get("queue", "admin")) if isinstance(domain_meta, dict) else "admin"
             role_code = str(rule["steward_role"])
             return RoutedTicket(
                 subject=f"[{rule['default_sla']}] Automated Quarantine Alert: {alert_code}",
@@ -112,10 +112,10 @@ def route_quarantine_alert(
     return RoutedTicket(
         subject=f"[P2_Urgent] Unclassified Pipeline Alert: {alert_code}",
         priority="P2_Urgent",
-        domain="Institutional_Reporting_and_KPIs",
-        assigned_steward="IR_Director",
-        steward_title=resolve_steward_title("IR_Director", cfg),
-        queue="ir-core-analytics",
+        domain="Platform_Administration",
+        assigned_steward="admin",
+        steward_title=resolve_steward_title("admin", cfg),
+        queue="admin",
         dual_control_required=False,
         runbook="FAQ-Census-vs-Live-Data.md",
         details=details,

@@ -22,6 +22,7 @@ import dlt
 from dlt.common.configuration.specs.sftp_credentials import SFTPCredentials
 from dlt.sources.filesystem import filesystem, read_csv
 
+from eduoss.core.urls import resolve_internal_service_url
 from ingestion.connectors.router import (
     ConnectorConfig,
     resolve_dlt_destination as _resolve_destination,
@@ -108,7 +109,7 @@ def _resolve_fs_credentials(bucket_url: str, prefix: str = "NSC") -> Any:
         return {
             "aws_access_key_id": ak,
             "aws_secret_access_key": sk,
-            "endpoint_url": os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000"),
+            "endpoint_url": resolve_internal_service_url("minio"),
         }
     if bucket_url.startswith("sftp://"):
         from eduoss.core.secrets import get_secret

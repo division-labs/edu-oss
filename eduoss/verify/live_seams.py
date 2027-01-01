@@ -374,7 +374,7 @@ def _seam_9_frappe_cookbook_compliance_doctor(project: str, _env: dict[str, str]
         return False, "Frappe or Cookbook internal HTTP probe failed"
 
     doc_res = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "eduoss" / "ops" / "doctor.py"), "--json"],
+        [sys.executable, "-m", "eduoss.ops.doctor", "--json"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

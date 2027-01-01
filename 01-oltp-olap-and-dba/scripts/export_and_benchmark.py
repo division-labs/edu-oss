@@ -10,6 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from eduoss.core.clients import connect_duckdb
+from eduoss.core.urls import resolve_internal_service_url
 import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -141,7 +142,7 @@ def benchmark_workload_b() -> dict[str, object]:
     finally:
         conn.close()
 
-    raw_ep = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
+    raw_ep = resolve_internal_service_url("minio")
     use_ssl = "true" if raw_ep.startswith("https://") else "false"
     endpoint = raw_ep.replace("http://", "").replace("https://", "").rstrip("/")
     ak, sk = get_minio_credentials("bronze-writer")

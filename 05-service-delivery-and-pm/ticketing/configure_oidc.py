@@ -10,6 +10,7 @@ from typing import Any
 
 import requests
 from eduoss.core.clients import get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 from dotenv import load_dotenv
 
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -139,7 +140,7 @@ def apply_frappe_oidc() -> None:
         print("Skipping Frappe OIDC registration (EDUOSS_ENV not in {demo, sandbox, production}).")
         return
 
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     issuer_url = os.getenv("OIDC_ISSUER_URL", "").strip()
     client_id = os.getenv("OIDC_CLIENT_ID", "").strip()
     client_secret = _resolve_secret("OIDC_CLIENT_SECRET", "")

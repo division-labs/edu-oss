@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
-import sys
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -13,13 +13,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-import psycopg2
 import requests
 
+_psycopg2: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+except ImportError:
+    _psycopg2 = None
+psycopg2 = _psycopg2
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-for _p in (str(REPO_ROOT)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
 from eduoss.core.secrets import get_pg_connect_kwargs
