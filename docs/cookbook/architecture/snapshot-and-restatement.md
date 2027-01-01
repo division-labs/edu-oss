@@ -5,6 +5,7 @@ owner: University Registrar & Director of Institutional Research
 frappe_queue: ir-steward-registrar
 priority: High
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Term Snapshot & Dual-Control Restatement Policy

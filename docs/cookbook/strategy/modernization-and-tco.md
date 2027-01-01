@@ -5,6 +5,7 @@ owner: Executive Director of Institutional Research, Data & Analytics
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # 3-Year Institutional Data & Analytics Modernization Memo

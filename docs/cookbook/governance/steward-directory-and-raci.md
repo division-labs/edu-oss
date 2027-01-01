@@ -5,6 +5,7 @@ owner: Executive Director, IR, Data & Analytics
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # 6-FTE IR & Analytics Org Chart and Central IT RACI

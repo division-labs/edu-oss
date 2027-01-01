@@ -5,6 +5,7 @@ owner: Director of Institutional Research
 frappe_queue: ir-core-analytics
 priority: High
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Master 12-Month Institutional Reporting & Integrated Planning Calendar

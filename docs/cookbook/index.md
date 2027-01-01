@@ -5,6 +5,7 @@ owner: Director of Institutional Research
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: semiannual
+rag_eligible: true
 ---
 
 <div class="edu-masthead" markdown>

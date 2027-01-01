@@ -42,11 +42,9 @@ retrieval_queries:
     expected_pages:
       - architecture/snapshot-and-restatement.md
       - governance/business-glossary-and-metrics.md
-      - runbooks/sop-01-ipeds-fall-enrollment.md
     expected_anchors:
       - 2-routine-post-eot-grade-amendments-vs-formal-restatements
       - snapshot_restatement_policy
-      - 3-reconciliation-dual-control-restatement-protocol
   - qid: Q05
     category: policy_qa
     query: "Why do some subgroups show Suppressed n < 10 or blank cells?"
@@ -58,9 +56,11 @@ retrieval_queries:
       - small_cell_suppression
   - qid: Q06
     category: policy_qa
-    query: "What is the 10-rule State SLDS pre-submission edit check?"
-    expected_pages: [runbooks/sop-02-state-slds-and-nsc-exchange.md]
-    expected_anchors: [1-pre-submission-10-rule-slds-edit-check-slds-01-slds-10]
+    query: "What are the dashboard certification badges and refresh schedule rules?"
+    expected_pages: [guides/campus-data-literacy.md]
+    expected_anchors:
+      - 1-dashboard-certification-badges
+      - 2-refresh-schedules-source-batch-windows-10th-day-census-freezes
   - qid: Q07
     category: policy_qa
     query: "How are campus data requests prioritized across SLA tiers?"
@@ -73,25 +73,19 @@ retrieval_queries:
     expected_anchors: [15-point-hecvat-4-evaluation-matrix]
   - qid: Q09
     category: text_to_sql
-    query: "Student campus vs class campus SCH enrollment SQL recipe"
-    expected_pages:
-      - cookbook/enrollment-and-census-sql.md
-      - governance/business-glossary-and-metrics.md
-    expected_anchors: [copy-paste-duckdb-recipes, student_credit_hours]
+    query: "Student campus vs class campus SCH enrollment metric definition"
+    expected_pages: [governance/business-glossary-and-metrics.md]
+    expected_anchors: [student_credit_hours]
   - qid: Q10
     category: text_to_sql
-    query: "Fall-to-Fall FTFT retention and 6-year graduation rate SQL with suppression_status"
-    expected_pages:
-      - cookbook/retention-and-grad-sql.md
-      - governance/business-glossary-and-metrics.md
-    expected_anchors: [copy-paste-duckdb-recipes, fall_to_fall_retention, six_year_graduation_rate]
+    query: "Fall-to-Fall FTFT retention and 6-year graduation rate definition with suppression_status"
+    expected_pages: [governance/business-glossary-and-metrics.md]
+    expected_anchors: [fall_to_fall_retention, six_year_graduation_rate]
   - qid: Q11
     category: text_to_sql
-    query: "Gateway course DFW bottleneck rate and Net Tuition Revenue SQL"
-    expected_pages: [cookbook/dfw-and-net-tuition-sql.md]
-    expected_anchors:
-      - 1-gateway-developmental-course-dfw-bottlenecks
-      - 2-net-tuition-revenue-ntr-tuition-discounting
+    query: "Gateway course DFW bottleneck rate and Net Tuition Revenue metric definition"
+    expected_pages: [governance/business-glossary-and-metrics.md]
+    expected_anchors: [dfw_rate, net_tuition_revenue]
   - qid: Q12
     category: policy_qa
     query: "How is FTFT Cohort defined for IPEDS?"
@@ -104,21 +98,25 @@ retrieval_queries:
     expected_anchors: [2-routine-post-eot-grade-amendments-vs-formal-restatements]
   - qid: Q14
     category: policy_qa
-    query: "Overnight Dagster sensors and MAD drift profiling at 03:30 AM"
-    expected_pages: [architecture/dagster-orchestration-and-drift.md]
+    query: "What is the dual-axis classification between Sensitivity L1-L4 and FERPA T1-T4?"
+    expected_pages: [governance/data-classification-and-ferpa.md]
     expected_anchors:
-      - 1-asset-groups-daily-03-30-am-et-execution-order
-      - 2-dynamic-sensors-zero-threshold-drift-profiling
+      - 4-dual-axis-classification-operational-data-sensitivity-vs-statutory-ferpa-status
   - qid: Q15
     category: policy_qa
-    query: "Superset RLS rules for Deans and Provost roles"
-    expected_pages: [cookbook/superset-bi-and-rls.md]
-    expected_anchors: [2-provisioned-roles-credentials-automated-rls-rules]
+    query: "How does EduAI handle sensitivity guardrails, small-cell masking, and steward escalation?"
+    expected_pages:
+      - guides/eduai-self-service-and-verification.md
+      - governance/data-classification-and-ferpa.md
+    expected_anchors:
+      - 1-escalation-routing-verification-architecture
+      - 3-small-cell-masking-audit-ledger
+      - 6-ai-llm-data-access-guardrails
   - qid: Q16
     category: policy_qa
-    query: "IPEDS Fall Enrollment SOP-01 pre-submission checklist"
-    expected_pages: [runbooks/sop-01-ipeds-fall-enrollment.md]
-    expected_anchors: [1-pre-submission-checklist]
+    query: "What statutory and institutional reporting deadlines are on the 12-month master calendar?"
+    expected_pages: [strategy/master-reporting-calendar.md]
+    expected_anchors: [12-month-statutory-planning-schedule]
   - qid: P01
     category: paraphrase
     query: "Why are my dashboard numbers different from what I see in the student system?"
@@ -147,18 +145,20 @@ retrieval_queries:
     query: "How do I figure out which credit hours belong to the main campus vs a branch campus?"
     expected_pages:
       - governance/business-glossary-and-metrics.md
-      - cookbook/enrollment-and-census-sql.md
       - guides/faq-census-vs-live-data.md
   - qid: P06
     category: paraphrase
     query: "How can a Dean only see Engineering numbers and not Arts and Sciences?"
     expected_pages:
-      - cookbook/superset-bi-and-rls.md
       - guides/faq-census-vs-live-data.md
+      - governance/data-classification-and-ferpa.md
+      - guides/eduai-self-service-and-verification.md
   - qid: P07
     category: paraphrase
-    query: "What steps do we follow to report enrollment numbers to the federal government each autumn?"
-    expected_pages: [runbooks/sop-01-ipeds-fall-enrollment.md]
+    query: "What federal IPEDS enrollment and graduation surveys does the institution file each year?"
+    expected_pages:
+      - governance/business-glossary-and-metrics.md
+      - strategy/master-reporting-calendar.md
   - qid: P08
     category: paraphrase
     query: "How much money does this open source stack save compared to buying commercial cloud BI tools?"

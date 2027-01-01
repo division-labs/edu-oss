@@ -6,6 +6,7 @@ pages:
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: semiannual
+    rag_eligible: true
   architecture/dagster-orchestration-and-drift.md:
     brief: Overnight Dagster ELT asset schedule, failure/quarantine sensors, and MAD drift profiling architecture.
     owner: Analytics Engineering & IR Ops
@@ -30,6 +31,7 @@ pages:
     frappe_queue: ir-steward-registrar
     priority: High
     review_cycle: annual
+    rag_eligible: true
   cookbook/index.md:
     brief: Entry reference for certified L1/L2 BI DuckDB SQL recipes, term codes, campus codes, and analyst unit-record boundaries.
     owner: Institutional Research & Analytics Engineering
@@ -78,6 +80,7 @@ pages:
     frappe_queue: ir-core-analytics
     priority: High
     review_cycle: annual
+    rag_eligible: true
   governance/column-classification-qa.md:
     brief: Column-level sensitivity and FERPA high-water-mark QA reference queries against sem_column_governance.
     owner: IR Data Governance & CISO Security
@@ -90,42 +93,49 @@ pages:
     frappe_queue: ir-core-analytics
     priority: High
     review_cycle: annual
+    rag_eligible: true
   governance/steward-directory-and-raci.md:
     brief: Reference 6-FTE IR and Analytics staffing model and Central IT vs. IR RACI ownership boundaries.
     owner: Executive Director, IR, Data & Analytics
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: annual
+    rag_eligible: true
   governance/survey-governance-and-cooldown.md:
     brief: Survey intake gating, IRB protocol enforcement, 30-day student contact cooldown, and L4_Restricted sample isolation.
     owner: Director of Institutional Research & Institutional Review Board (IRB) Liaison
     frappe_queue: ir-survey-irb
     priority: Medium
     review_cycle: annual
+    rag_eligible: true
   guides/campus-data-literacy.md:
     brief: One-page campus data literacy guide covering dashboard certification badges, overnight refresh timing, and small-cell rules.
     owner: Institutional Research & Data Governance
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: annual
+    rag_eligible: true
   guides/eduai-self-service-and-verification.md:
     brief: EduAI self-service natural-language querying guide, sensitivity guardrails, small-cell masking, and steward ticket escalation.
     owner: Institutional Research & BI Administration
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: semiannual
+    rag_eligible: true
   guides/faq-census-vs-live-data.md:
     brief: Campus FAQ explaining differences between live transactional SIS screens, overnight lakehouse refreshes, and frozen census snapshots.
     owner: Institutional Research & University Registrar
     frappe_queue: ir-steward-registrar
     priority: Medium
     review_cycle: annual
+    rag_eligible: true
   guides/policy-data-request-prioritization.md:
     brief: Four-tier Frappe Helpdesk data request prioritization policy, turnaround SLAs, steward sign-off rules, and WIP limits.
     owner: Director of Institutional Research
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: annual
+    rag_eligible: true
   onboarding/new-analytics-engineer.md:
     brief: First 90-day onboarding checklist covering FERPA/GLBA certification, dbt/Dagster workflows, Superset governance, and zero-download Tabularis to VSCodium/MLflow handoffs.
     owner: Lead Analytics Engineer & Director of Institutional Research
@@ -165,15 +175,18 @@ pages:
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: annual
+    rag_eligible: true
   strategy/master-reporting-calendar.md:
     brief: Master 12-month institutional statutory, consortia, survey, accreditation, and budget reporting schedule.
     owner: Director of Institutional Research
     frappe_queue: ir-core-analytics
     priority: High
     review_cycle: annual
+    rag_eligible: true
   strategy/modernization-and-tco.md:
     brief: Three-year institutional data modernization memo and five-year open-source vs. commercial SaaS TCO analysis.
     owner: Executive Director of Institutional Research, Data & Analytics
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: annual
+    rag_eligible: true

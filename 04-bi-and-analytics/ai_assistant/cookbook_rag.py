@@ -448,7 +448,15 @@ def sync_page_rag_chunks(
     chunk_mode: ChunkMode = "section",
     chunk_plugin: StagePluginBinding | None = None,
 ) -> int:
-    """Atomically upsert a page's RAG chunks inside an active SQLite transaction, preserving unchanged embeddings."""
+    """Atomically upsert a policy-eligible page's RAG chunks, purging chunks when `rag_eligible` is False."""
+    try:
+        meta = resolve_page_metadata(page_path, raw_markdown)
+    except ValueError:
+        delete_page_rag_chunks(con, page_path)
+        return 0
+    if not meta.rag_eligible:
+        delete_page_rag_chunks(con, page_path)
+        return 0
     ts = now_iso or _utc_now_iso()
     chunks = extract_page_chunks(
         page_path,
@@ -546,7 +554,7 @@ def query_tokens(raw_query: str) -> list[str]:
 
 
 def expand_domain_tokens(tokens: list[str]) -> list[str]:
-    """Expand base query tokens using YAML-declared `rag_config.domain_synonyms` (with fallback defaults)."""
+    r"""Expand base query tokens using YAML-declared `rag_config.domain_synonyms` (with fallback defaults)."""
     syns = get_prompt_catalog().rag_config.domain_synonyms or _DOMAIN_SYNONYMS
     expanded = list(tokens)
     seen = set(expanded)
@@ -559,7 +567,7 @@ def expand_domain_tokens(tokens: list[str]) -> list[str]:
 
 
 def build_fts5_query(raw_query: str) -> str:
-    """Build an injection-proof SQLite FTS5 MATCH expression using quoted terms joined by OR."""
+    r"""Build an injection-proof SQLite FTS5 MATCH expression using quoted terms joined by OR."""
     toks = expand_domain_tokens(query_tokens(raw_query))
     if not toks:
         fallback = [t.strip("_") for t in _TOKEN_RE.findall(raw_query.lower()) if t.strip("_")]
@@ -570,7 +578,7 @@ def build_fts5_query(raw_query: str) -> str:
 
 
 def sanitize_rag_snippet_for_prompt(text: str, *, max_chars: int = 1200) -> str:
-    """Neutralize indirect prompt-injection lines in Cookbook text before injecting into an LLM prompt."""
+    r"""Neutralize indirect prompt-injection lines in Cookbook text before injecting into an LLM prompt."""
     clean_lines: list[str] = []
     for line in text.splitlines():
         if _INJECTION_LINE_RE.search(line):
@@ -618,7 +626,7 @@ def format_embed_document(
     content: str,
     max_body_chars: int = 2800,
 ) -> str:
-    """Format a Cookbook chunk using model-appropriate asymmetric document task prefixes."""
+    r"""Format a Cookbook chunk using model-appropriate asymmetric document task prefixes."""
     m = model.lower()
     title_str = f"{page_title} — {section_title}" if section_title and section_title != page_title else page_title
     brief_line = f"Summary: {page_brief}\n" if page_brief else ""
@@ -691,7 +699,7 @@ def rerank_hits(
     rerank_recipe_id: str | None = None,
     timeout: int = 20,
 ) -> list[RagHit]:
-    """Optional Stage-2 cross-attention reranker (`systemone` via YAML noul recipe or dedicated `cross_encoder`)."""
+    r"""Optional Stage-2 cross-attention reranker (`systemone` via YAML noul recipe or dedicated `cross_encoder`)."""
     if not candidates:
         return []
     raw_mode = (rerank_mode or os.getenv("EDUOSS_RAG_RERANK", "off")).strip().lower()
@@ -787,7 +795,7 @@ def embed_texts_ollama(
     model: str | None = None,
     timeout: int = 60,
 ) -> list[list[float]]:
-    """Compute L2-normalized dense embeddings via local Ollama `/api/embed` (batched, stdlib urllib)."""
+    r"""Compute L2-normalized dense embeddings via local Ollama `/api/embed` (batched, stdlib urllib)."""
     if not texts:
         return []
     base = (ollama_url or os.getenv("OLLAMA_HOST") or DEFAULT_OLLAMA_URL).rstrip("/")
@@ -809,7 +817,7 @@ def embed_texts_ollama(
 
 
 def classify_eduai_intent(question: str) -> EduAiIntent:
-    """Deterministically route a prompt to `policy_qa` (Cookbook RAG) or `data_sql` (DuckDB Text-to-SQL)."""
+    r"""Deterministically route a prompt to `policy_qa` (Cookbook RAG) or `data_sql` (DuckDB Text-to-SQL)."""
     q = question.strip()
     if not q:
         return "data_sql"
@@ -872,12 +880,14 @@ class CookbookRagIndex:
             return self.stats()
         now_iso = _utc_now_iso()
         records = list(iter_cookbook_page_records(src))
-        live_paths = {rec.path for rec in records}
+        live_paths = {rec.path for rec in records if rec.metadata.rag_eligible}
 
         con = self._connect()
         try:
             con.execute("BEGIN IMMEDIATE")
             for rec in records:
+                if not rec.metadata.rag_eligible:
+                    continue
                 raw_md = (src / rec.path).read_text(encoding="utf-8")
                 sync_page_rag_chunks(
                     con,
@@ -1317,7 +1327,7 @@ def has_sufficient_grounding(
 
 
 def _dedupe_section_hits(hits: list[RagHit], limit: int) -> list[RagHit]:
-    """Keep the highest-ranked sub-chunk per `(page_path, anchor)` so citations stay distinct."""
+    r"""Keep the highest-ranked sub-chunk per `(page_path, anchor)` so citations stay distinct."""
     out: list[RagHit] = []
     seen: set[tuple[str, str]] = set()
     for hit in hits:
@@ -1337,7 +1347,7 @@ def filter_relevant_hits(
     min_ratio: float | None = None,
     min_score: float | None = None,
 ) -> list[RagHit]:
-    """Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots."""
+    r"""Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots."""
     if len(hits) <= 1:
         return list(hits)
     rag_cfg = get_prompt_catalog().rag_config
@@ -1401,7 +1411,7 @@ def format_rag_context_block(
     max_chars_per_hit: int = 1400,
     question: str = "",
 ) -> str:
-    """Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection."""
+    r"""Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection."""
     if not hits:
         return ""
     q_terms = query_tokens(question) if question else []

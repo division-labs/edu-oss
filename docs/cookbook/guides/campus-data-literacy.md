@@ -5,6 +5,7 @@ owner: Institutional Research & Data Governance
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Campus Data Literacy Guide (1-Page Reference)

@@ -5,6 +5,7 @@ owner: Executive Data Committee & IR Data Stewards
 frappe_queue: ir-core-analytics
 priority: High
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Business Glossary & Official Metric Variants
