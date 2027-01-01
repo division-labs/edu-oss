@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from eduoss.core.clients import connect_duckdb
+
 import hashlib
 import json
 import os
@@ -669,7 +671,7 @@ def build_platform_status_from_lakehouse(
     inferred_term = active_term_code
     if duckdb_path.is_file():
         try:
-            con = duckdb.connect(str(duckdb_path), read_only=True)
+            con = connect_duckdb(duckdb_path, read_only=True)
             try:
                 for q_schema, q_table in (
                     ("main_quarantine", "quarantine_unmapped_programs"),

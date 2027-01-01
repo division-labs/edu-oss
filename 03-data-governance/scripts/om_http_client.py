@@ -5,16 +5,14 @@ from __future__ import annotations
 import base64
 import os
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import requests
-from requests.adapters import HTTPAdapter
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
+from eduoss.core.clients import create_http_session
 from eduoss.core.secrets import get_secret
+from eduoss.core.urls import resolve_internal_service_url
 
 
 def validate_om_base_url(raw_host: str) -> str:
@@ -31,11 +29,8 @@ def validate_om_base_url(raw_host: str) -> str:
     return f"{cleaned}/api/v1"
 
 
-OM_SESSION = requests.Session()
-_OM_ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=16)
-OM_SESSION.mount("http://", _OM_ADAPTER)
-OM_SESSION.mount("https://", _OM_ADAPTER)
-OM_BASE = validate_om_base_url(os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585"))
+OM_SESSION = create_http_session(pool_connections=16, pool_maxsize=16, default_timeout=(5.0, 30.0))
+OM_BASE = validate_om_base_url(resolve_internal_service_url("openmetadata"))
 
 
 def resolve_om_bot_token() -> str:

@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 import requests
 from dotenv import load_dotenv
 from pydantic import ValidationError
@@ -1899,7 +1900,7 @@ def get_institutional_calendar_context(
 
     db_candidate = duckdb_path or BI_DUCKDB_PATH
     if db_candidate.is_file():
-        con = duckdb.connect(str(db_candidate), read_only=True)
+        con = connect_duckdb(db_candidate, read_only=True)
         try:
             has_cal = con.execute(
                 "SELECT COUNT(*) FROM information_schema.tables "

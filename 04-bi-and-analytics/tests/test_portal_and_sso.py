@@ -313,8 +313,10 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     class _OkResp:
         status_code = 200
 
+    from eduoss.core.clients import get_http_session
+
     monkeypatch.setattr(web_app, "_MLFLOW_HEALTH_CACHE", (0.0, False))
-    monkeypatch.setattr(web_app.requests, "get", lambda *_a, **_kw: _OkResp())
+    monkeypatch.setattr(get_http_session(), "get", lambda *_a, **_kw: _OkResp())
     monkeypatch.setenv("EDUOSS_ML_ENABLED", "auto")
     ml_auto_analyst = web_app.render_portal_html(role="ir_analyst_user", eduoss_env="demo")
     assert 'href="/mlflow/"' in ml_auto_analyst

@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 import mlflow
 import mlflow.xgboost as mlflow_xgboost
 import numpy as np
@@ -235,7 +235,7 @@ def load_retention_feature_table(
             f"Neither retention Parquet ({parquet_path}) nor Analyst DuckDB ({db_path}) was found."
         )
     select_sql = _extract_select_from_copy_sql(SQL_RECIPE_PATH.read_text(encoding="utf-8"))
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         tbl = con.sql(select_sql).to_arrow_table()
     finally:

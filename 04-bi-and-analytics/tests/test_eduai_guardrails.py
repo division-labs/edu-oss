@@ -586,7 +586,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
             },
         )
 
-    monkeypatch.setattr(mod["requests"], "post", _fake_sys1_block)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _fake_sys1_block)
     with pytest.raises(ValueError, match="is_rhi"):
         mod["evaluate_prompt_decider"]("Summarize campus counseling intake trends.", "provost_user", use_ollama=True)
     assert str(captured_payloads[0]["url"]).endswith("/v1/systemone")
@@ -594,7 +594,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
 
     # Fail-closed when /v1/systemone returns incomplete/malformed answers
     monkeypatch.setattr(
-        mod["requests"],
+        mod["get_http_session"](),
         "post",
         lambda *_a, **_kw: SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"answers": {}}),
     )
@@ -624,7 +624,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
             },
         )
 
-    monkeypatch.setattr(mod["requests"], "post", _fake_json_fallback)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _fake_json_fallback)
     clean_v = mod["evaluate_prompt_decider"]("Fall 2025 headcount by campus", "provost_user", use_ollama=True)
     assert clean_v["allowed"] is True and clean_v["source"] == "ollama_json"
 
@@ -640,7 +640,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
             json=lambda: {"answers": {f: {"noul": 0.01} for f in mod["DECIDER_FLAGS"]}},
         )
 
-    monkeypatch.setattr(mod["requests"], "post", _capture_decider_host)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _capture_decider_host)
     mod["evaluate_prompt_decider"]("Fall 2025 headcount by campus", "provost_user", use_ollama=True)
     assert decider_urls == ["http://ollama-decider:11434/v1/systemone"]
     monkeypatch.delenv("EDUOSS_EDUAI_DECIDER_HOST", raising=False)
@@ -737,7 +737,7 @@ def test_eduai_non_keyword_natural_language_paraphrases_reach_layer2(monkeypatch
                 },
             )
 
-        monkeypatch.setattr(mod["requests"], "post", _fake_l2)
+        monkeypatch.setattr(mod["get_http_session"](), "post", _fake_l2)
         with pytest.raises(ValueError, match=target_flag):
             mod["evaluate_prompt_decider"](prompt, "provost_user", use_ollama=True)
 
@@ -763,7 +763,7 @@ def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: 
         seen_payloads.append(dict(json))
         return _FakeResp(400 if len(seen_payloads) == 1 else 200)
 
-    monkeypatch.setattr(mod["requests"], "post", _fake_post)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _fake_post)
     resp, used_model = mod["_ollama_generate_post"]("http://caddy:11434", {"model": "gemma3:4b", "prompt": "hi"}, timeout=60)
     assert resp.status_code == 200 and used_model == "gemma3:4b"
     assert seen_payloads[0].get("think") is False

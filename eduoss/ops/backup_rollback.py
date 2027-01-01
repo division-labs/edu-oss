@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from eduoss.core.clients import connect_duckdb, get_http_session
+
 import argparse
 import ctypes
 import ctypes.util
@@ -289,7 +291,7 @@ def record_backup_heartbeat(
         import requests
 
         try:
-            requests.post(target_url, json=hb_payload, timeout=5).raise_for_status()
+            get_http_session().post(target_url, json=hb_payload, timeout=5).raise_for_status()
             notified = True
         except requests.RequestException:
             notified = False
@@ -511,9 +513,8 @@ def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
     bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
         return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "No BI snapshot on disk."}
-    import duckdb
 
-    con = duckdb.connect(str(bi_db), read_only=True)
+    con = connect_duckdb(bi_db, read_only=True)
     try:
         has_cal = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "

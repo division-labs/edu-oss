@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
@@ -29,7 +29,7 @@ def _validate_nsc_field(value: object, *, name: str, max_len: int, pattern: re.P
 
 
 def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20203") -> str:
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         row = con.execute(
             "SELECT MAX(cohort_term_code) FROM main_silver.int_cohort_entry "
@@ -77,7 +77,7 @@ def generate_nsc_request_file(
     row_limit = limit if limit is not None else (int(raw_nsc_limit) if raw_nsc_limit else None)
 
     limit_clause = f"LIMIT {int(row_limit)}" if row_limit is not None else ""
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         rows = con.execute(
             f"""
@@ -122,7 +122,7 @@ def generate_nsc_request_file(
 def validate_nsc_return_file(duckdb_path: Path = DUCKDB_PATH) -> Path:
     """Validate inbound NSC StudentTracker return rows in DuckDB and write JSON audit receipt."""
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         rows = con.execute(
             """

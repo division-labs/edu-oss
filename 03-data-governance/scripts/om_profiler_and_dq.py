@@ -30,7 +30,7 @@ from eduoss.contracts.governance import (
     resolve_domain_owner,
 )
 from eduoss.core.env import resolve_mlflow_tracking_uri
-from eduoss.core.clients import discover_mlflow_champion_models_rest
+from eduoss.core.clients import discover_mlflow_champion_models_rest, connect_duckdb
 from eduoss.core.logging import get_logger, log_event
 
 GOV_LOGGER = get_logger("eduoss.governance")
@@ -688,8 +688,8 @@ def sync_profiles_sample_data_and_usage(
 
     now_ms = int(time.time() * 1000)
     today_str = datetime.now(UTC).strftime("%Y-%m-%d")
-    duck = duckdb.connect(str(duckdb_path), read_only=True)
-    bi_duck = duckdb.connect(str(bi_duckdb_path), read_only=True) if bi_duckdb_path.exists() else None
+    duck = connect_duckdb(duckdb_path, read_only=True)
+    bi_duck = connect_duckdb(bi_duckdb_path, read_only=True) if bi_duckdb_path.exists() else None
     pg = psycopg2.connect(**get_pg_connect_kwargs())
 
     profiled = 0

@@ -132,12 +132,24 @@ def create_http_session(
         pool_connections=pool_connections,
         pool_maxsize=pool_maxsize,
     )
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
+    if hasattr(session, "mount"):
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
     session.verify = resolve_ca_bundle(verify)
     if headers:
         session.headers.update(dict(headers))
     return session
+
+
+_DEFAULT_HTTP_SESSION: requests.Session | None = None
+
+
+def get_http_session() -> requests.Session:
+    """Return a shared pooled `requests.Session` configured with timeouts, retries, and PKI CA bundle."""
+    global _DEFAULT_HTTP_SESSION
+    if _DEFAULT_HTTP_SESSION is None:
+        _DEFAULT_HTTP_SESSION = create_http_session()
+    return _DEFAULT_HTTP_SESSION
 
 
 def resolve_analytics_duckdb_path(
@@ -159,6 +171,48 @@ def resolve_analytics_duckdb_path(
     return Path(override) if override else resolve_duckdb_path(root)
 
 
+def connect_duckdb(
+    db_path: Path | str | None = None,
+    *,
+    tier: DuckDbTier = "warehouse",
+    read_only: bool = True,
+    memory_limit: str | None = None,
+    threads: int | None = None,
+    repo_root: Path | None = None,
+) -> duckdb.DuckDBPyConnection:
+    """Open and return a DuckDB connection defaulting to `read_only=True` (sole `duckdb.connect` site)."""
+    import duckdb
+
+    is_memory = str(db_path) == ":memory:"
+    if is_memory:
+        con = duckdb.connect(":memory:")
+    else:
+        target = resolve_analytics_duckdb_path(tier, repo_root=repo_root) if db_path is None else Path(db_path)
+        if read_only and not target.exists():
+            raise FileNotFoundError(f"DuckDB database not found: {target}")
+        config: dict[str, str | bool | int | float | list[str]] = {}
+        if memory_limit:
+            clean_limit = memory_limit.strip()
+            if not _MEMORY_LIMIT_RE.fullmatch(clean_limit):
+                raise ValueError(f"Invalid DuckDB memory_limit specification: {memory_limit!r}")
+            config["memory_limit"] = clean_limit
+        if threads is not None:
+            if int(threads) <= 0:
+                raise ValueError(f"Invalid DuckDB threads specification: {threads!r}")
+            config["threads"] = int(threads)
+        if config:
+            con = duckdb.connect(str(target), read_only=read_only, config=config)
+        else:
+            con = duckdb.connect(str(target), read_only=read_only)
+    if is_memory and memory_limit:
+        clean_limit = memory_limit.strip()
+        if not _MEMORY_LIMIT_RE.fullmatch(clean_limit):
+            con.close()
+            raise ValueError(f"Invalid DuckDB memory_limit specification: {memory_limit!r}")
+        con.execute(f"SET memory_limit = '{clean_limit}'")
+    return con
+
+
 @contextlib.contextmanager
 def open_duckdb(
     db_path: Path | str | None = None,
@@ -166,21 +220,19 @@ def open_duckdb(
     tier: DuckDbTier = "warehouse",
     read_only: bool = True,
     memory_limit: str | None = None,
+    threads: int | None = None,
     repo_root: Path | None = None,
 ) -> Iterator[duckdb.DuckDBPyConnection]:
-    """Open a DuckDB connection defaulting to `read_only=True` to preserve the Dagster single-writer contract."""
-    import duckdb
-
-    target = resolve_analytics_duckdb_path(tier, repo_root=repo_root) if db_path is None else Path(db_path)
-    if read_only and str(target) != ":memory:" and not target.exists():
-        raise FileNotFoundError(f"DuckDB database not found: {target}")
-    con = duckdb.connect(str(target), read_only=read_only)
+    """Context-managed DuckDB connection defaulting to `read_only=True` for single-writer safety."""
+    con = connect_duckdb(
+        db_path,
+        tier=tier,
+        read_only=read_only,
+        memory_limit=memory_limit,
+        threads=threads,
+        repo_root=repo_root,
+    )
     try:
-        if memory_limit:
-            clean_limit = memory_limit.strip()
-            if not _MEMORY_LIMIT_RE.fullmatch(clean_limit):
-                raise ValueError(f"Invalid DuckDB memory_limit specification: {memory_limit!r}")
-            con.execute(f"SET memory_limit = '{clean_limit}'")
         yield con
     finally:
         con.close()
@@ -196,8 +248,8 @@ def login_superset(
     raise_for_status: bool = False,
 ) -> str:
     """Authenticate to Apache Superset `/api/v1/security/login` and return the JWT access token."""
-    post = session.post if session is not None else requests.post
-    resp = post(
+    sess = session if session is not None else get_http_session()
+    resp = sess.post(
         f"{base_url.rstrip('/')}/api/v1/security/login",
         json={
             "username": username,
@@ -223,11 +275,11 @@ def login_openmetadata(
     timeout: int = 10,
 ) -> dict[str, object]:
     """Authenticate to OpenMetadata `/api/v1/users/login` across candidate admin emails."""
-    post = session.post if session is not None else requests.post
+    sess = session if session is not None else get_http_session()
     pw_b64 = base64.b64encode(password.encode("utf-8")).decode("ascii")
     candidates = list(dict.fromkeys(e.strip() for e in emails if e and e.strip()))
     for email in candidates:
-        resp = post(
+        resp = sess.post(
             f"{base_url.rstrip('/')}/api/v1/users/login",
             json={"email": email, "password": pw_b64},
             timeout=timeout,

@@ -54,7 +54,7 @@ from ai_assistant.cookbook_rag import (
 )
 from eduoss.contracts.api import MlflowExperimentSpec
 from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
-from eduoss.core.clients import ensure_mlflow_experiment
+from eduoss.core.clients import ensure_mlflow_experiment, connect_duckdb
 from ai_assistant.prompt_registry import clear_prompt_catalog_cache, get_prompt_catalog
 from eduoss.core.env import resolve_blueprint_path, resolve_mlflow_tracking_uri
 
@@ -565,7 +565,7 @@ def run_benchmark(
 
 def _build_eval_duckdb(db_path: Path) -> Path:
     """Create a realistic L1/L2 DuckDB fixture when local BI DuckDB isn't built yet."""
-    con = duckdb.connect(str(db_path))
+    con = connect_duckdb(db_path, read_only=False)
     try:
         con.execute("CREATE SCHEMA main_semantic")
         con.execute("CREATE SCHEMA main_gold")

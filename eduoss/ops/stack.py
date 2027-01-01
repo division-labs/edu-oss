@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import cast
 
 import requests
+from eduoss.core.clients import get_http_session
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -1560,8 +1561,8 @@ def demo_up(
                     with warnings.catch_warnings():
                         if probe_verify is False:
                             warnings.simplefilter("ignore")
-                        hz = requests.get(f"{base_url}/caddy-healthz", verify=probe_verify, timeout=5)
-                        disc = requests.get(f"{base_url}/dex/.well-known/openid-configuration", verify=probe_verify, timeout=5)
+                        hz = get_http_session().get(f"{base_url}/caddy-healthz", verify=probe_verify, timeout=5)
+                        disc = get_http_session().get(f"{base_url}/dex/.well-known/openid-configuration", verify=probe_verify, timeout=5)
                     if hz.status_code == 200 and disc.status_code == 200:
                         break
                 except requests.RequestException:

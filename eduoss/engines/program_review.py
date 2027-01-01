@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -213,7 +214,7 @@ def discover_departments(
     requested_depts = {d.strip().upper() for d in (dept_codes or ()) if d.strip()}
     requested_college = college_code.strip().upper() if college_code and college_code.strip() else None
 
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         tables = _list_gold_tables(con)
         discovered: dict[str, str] = {}
@@ -282,7 +283,7 @@ def load_department_review_data(
     selected = tuple(k for k in sections if k in valid_keys)
     now_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         tables = _list_gold_tables(con)
         resolved_year = academic_year

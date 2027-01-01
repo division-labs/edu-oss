@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from eduoss.core.clients import get_http_session
+
 import argparse
 import csv
 import json
@@ -380,12 +382,12 @@ def _default_mailpit_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, 
 
     mailpit_url = env_map.get("MAILPIT_URL", "http://127.0.0.1:8025/mail").rstrip("/")
     try:
-        info = requests.get(f"{mailpit_url}/api/v1/messages", timeout=3)
+        info = get_http_session().get(f"{mailpit_url}/api/v1/messages", timeout=3)
         if not info.ok:
             return {"status": "skipped_unreachable", "deleted": 0}
         total = int(info.json().get("total", 0) or 0)
         if total > 0 and not dry_run:
-            requests.delete(f"{mailpit_url}/api/v1/messages", json={"IDs": []}, timeout=5).raise_for_status()
+            get_http_session().delete(f"{mailpit_url}/api/v1/messages", json={"IDs": []}, timeout=5).raise_for_status()
         return {"status": "dry_run" if dry_run else "purged", "deleted": total}
     except requests.RequestException:
         return {"status": "skipped_unreachable", "deleted": 0}

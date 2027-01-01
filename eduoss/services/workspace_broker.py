@@ -32,6 +32,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlparse
 
 import requests
+from eduoss.core.clients import get_http_session
 from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -831,7 +832,7 @@ class WorkspaceManager:
             ok_codes = {200, 302, 404}
         while time.monotonic() < deadline:
             try:
-                resp = requests.get(url, headers=hdrs, timeout=1.5, allow_redirects=False)
+                resp = get_http_session().get(url, headers=hdrs, timeout=1.5, allow_redirects=False)
                 if resp.status_code in ok_codes:
                     return True
             except requests.RequestException:
@@ -912,7 +913,7 @@ class WorkspaceManager:
             for k in ("host", "port", "database", "username", "password", "read_only"):
                 if k in params and params[k] is not None:
                     prov_params[k] = params[k]
-            resp = requests.put(
+            resp = get_http_session().put(
                 f"http://{container_name}:8080/api/v1/provisioning/connections/{ext_ref}",
                 headers=prov_headers,
                 json={"name": spec["name"], "params": prov_params},

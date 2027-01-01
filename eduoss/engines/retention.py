@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -406,7 +407,7 @@ def archive_warm_tickets_to_sql(
                 )
             )
 
-    con = duckdb.connect(str(db_path))
+    con = connect_duckdb(db_path, read_only=False)
     try:
         _ensure_archive_tables(con)
         for rec in archived_tickets:
@@ -855,7 +856,7 @@ def load_archived_tickets_for_work_report(archive_db_path: Path | None = None) -
     db_path = archive_db_path or Path(os.getenv("EDUOSS_ITSM_ARCHIVE_DB", str(DEFAULT_ITSM_ARCHIVE_DB)))
     if not db_path.is_file():
         return []
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         has_tbl = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "

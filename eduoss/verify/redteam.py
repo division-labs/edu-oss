@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-import requests
+from eduoss.core.clients import get_http_session
 from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -120,7 +120,7 @@ def _probe_header_spoofing_and_edge_injection(
         if verify is False:
             warnings.simplefilter("ignore")
         for path in protected_paths:
-            resp = requests.get(
+            resp = get_http_session().get(
                 f"{clean_base}{path}",
                 headers=spoof_headers,
                 timeout=5,
@@ -131,7 +131,7 @@ def _probe_header_spoofing_and_edge_injection(
                 return False, f"Spoofed headers bypassed edge auth on {path}: HTTP {resp.status_code}"
 
         # Open redirect check on OAuth2 Proxy start endpoint
-        redir = requests.get(
+        redir = get_http_session().get(
             f"{clean_base}/oauth2/start?rd=//evil.example/phish",
             timeout=5,
             verify=verify,
@@ -252,7 +252,7 @@ def _probe_ai_ddos_body_cap_and_drr_throttling(
         if verify is False:
             warnings.simplefilter("ignore")
         for _ in range(5):
-            r = requests.post(
+            r = get_http_session().post(
                 f"{clean_base}/eduai/api/query",
                 json={"question": "unauth flood"},
                 timeout=5,
@@ -264,7 +264,7 @@ def _probe_ai_ddos_body_cap_and_drr_throttling(
 
         # Oversized > 64KB payload fails fast at edge (413 or pre-auth 302/401)
         big_payload = json.dumps({"question": "A" * 75_000}).encode("utf-8")
-        r_big = requests.post(
+        r_big = get_http_session().post(
             f"{clean_base}/eduai/api/query",
             data=big_payload,
             headers={"Content-Type": "application/json"},

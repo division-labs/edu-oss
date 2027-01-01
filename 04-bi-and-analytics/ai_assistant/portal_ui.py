@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Sequence
 
 import requests
+from eduoss.core.clients import get_http_session
 
 from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
@@ -46,7 +47,7 @@ def _is_mlflow_enabled() -> bool:
         health_url = f"{tracking_uri}/health" if tracking_uri.endswith("/mlflow") else f"{tracking_uri}/mlflow/health"
         ok = False
         try:
-            resp = requests.get(health_url, timeout=0.6)
+            resp = get_http_session().get(health_url, timeout=0.6)
             ok = resp.status_code == 200
         except requests.RequestException:
             ok = False

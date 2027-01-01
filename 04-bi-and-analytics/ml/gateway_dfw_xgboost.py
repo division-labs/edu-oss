@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 import mlflow
 import mlflow.xgboost as mlflow_xgboost
 import numpy as np
@@ -114,7 +114,7 @@ def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
     if not duckdb_path.is_file():
         raise FileNotFoundError(f"DuckDB lakehouse not found: {duckdb_path}")
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         query = """
         WITH college_retention AS (
@@ -429,7 +429,7 @@ def run_gateway_dfw_pipeline(
     pq.write_table(scored_table, predictions_path, compression="zstd")
 
     if should_write_duckdb:
-        con_w = duckdb.connect(str(resolved_db))
+        con_w = connect_duckdb(resolved_db, read_only=False)
         try:
             con_w.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
             con_w.register("scored_dfw_arrow", scored_table)

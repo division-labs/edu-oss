@@ -12,6 +12,7 @@ References:
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import logging
@@ -27,11 +28,22 @@ from urllib.parse import quote_plus
 
 import dlt
 import duckdb
-import psycopg2
 from dlt.common.schema.typing import TSchemaContractDict, TSchemaEvolutionMode
 from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
-from psycopg2 import sql
 from pydantic import BaseModel, Field, model_validator
+
+from eduoss.core.clients import connect_duckdb
+
+_psycopg2: Any = None
+_pg_sql: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+    _pg_sql = importlib.import_module("psycopg2.sql")
+except ImportError:
+    _psycopg2 = None
+    _pg_sql = None
+psycopg2 = _psycopg2
+sql = _pg_sql
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
@@ -461,7 +473,7 @@ def build_dbt_cli_args(config: ConnectorConfig | None = None) -> list[str]:
 def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_name: str) -> str | None:
     if not duckdb_path.exists():
         return None
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         row = con.execute(
             f'SELECT MAX("_ods_source_load_id") FROM "{ods_schema}"."{table_name}";'

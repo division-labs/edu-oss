@@ -194,7 +194,7 @@ def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, 
         def raise_for_status(self) -> None:
             raise requests.HTTPError("503 Service Unavailable")
 
-    monkeypatch.setattr(sync_mod["requests"], "get", lambda *_a, **_kw: _ErrResp())
+    monkeypatch.setattr(sync_mod["get_http_session"](), "get", lambda *_a, **_kw: _ErrResp())
     with _pytest.raises(requests.HTTPError, match="503"):
         sync_mod["_collect_live_openmetadata_tags"]("https://om.university.edu/api/v1", {})
 

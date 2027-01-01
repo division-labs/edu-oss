@@ -31,16 +31,16 @@ def _unhide_macos_venv_pth_files(repo_root: Path) -> None:
         return
     import stat
 
-    uf_hidden = getattr(stat, "UF_HIDDEN", 0)
+    uf_hidden = int(getattr(stat, "UF_HIDDEN", 0x8000))
     chflags_fn = getattr(os, "chflags", None)
-    if not uf_hidden or chflags_fn is None:
+    if chflags_fn is None:
         return
     venv_dir = repo_root / ".venv"
     if not venv_dir.is_dir():
         return
     for pth in venv_dir.glob("lib/python*/site-packages/*.pth"):
         try:
-            st_flags = getattr(pth.stat(), "st_flags", 0)
+            st_flags = int(getattr(pth.stat(), "st_flags", 0))
             if st_flags & uf_hidden:
                 chflags_fn(pth, st_flags & ~uf_hidden)
         except OSError:

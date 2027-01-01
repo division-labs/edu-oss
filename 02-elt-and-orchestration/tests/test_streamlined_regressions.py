@@ -462,7 +462,10 @@ def test_remote_validation_skips_local_compose_and_works_without_psycopg2(
     assert callable(sr.main)
 
 
-def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path) -> None:
+def test_console_provisioners_lakehouse_check_and_tabularis_sync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify check_lakehouse_complete and sync_tabularis_instance against real DuckDB & RPC state."""
     from eduoss.services.provisioners import check_lakehouse_complete, sync_tabularis_instance
 
@@ -551,23 +554,16 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
         seen_timeouts.append(kw.get("timeout"))
         raise requests.ReadTimeout("cold start")
 
-    orig_post = requests.post
-    orig_session = requests.Session
-    try:
-        requests.post = _timeout_post  # type: ignore[assignment]
+    class _TimeoutSession:
+        def post(self, *a: object, **kw: object) -> object:
+            return _timeout_post(*a, **kw)
 
-        class _TimeoutSession:
-            def post(self, *a: object, **kw: object) -> object:
-                return _timeout_post(*a, **kw)
-
-        requests.Session = _TimeoutSession  # type: ignore[assignment]
-        assert cp.check_superset_ready() is False
-        assert cp.check_openmetadata_ready() is False
-        assert cp.check_frappe_seeded() is False
-        assert seen_timeouts == [cp._PROBE_TIMEOUT_S, cp._PROBE_TIMEOUT_S, cp._PROBE_TIMEOUT_S]
-    finally:
-        requests.post = orig_post
-        requests.Session = orig_session
+    monkeypatch.setattr(cp.get_http_session(), "post", _timeout_post)
+    monkeypatch.setattr(requests, "Session", _TimeoutSession)
+    assert cp.check_superset_ready() is False
+    assert cp.check_openmetadata_ready() is False
+    assert cp.check_frappe_seeded() is False
+    assert seen_timeouts == [cp._PROBE_TIMEOUT_S, cp._PROBE_TIMEOUT_S, cp._PROBE_TIMEOUT_S]
 
     dbt_proj = yaml.safe_load(
         (REPO_ROOT / "02-elt-and-orchestration/university_analytics/dbt_project.yml").read_text(encoding="utf-8")
@@ -804,13 +800,13 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     def _conn_refused(*_a: object, **_kw: object) -> object:
         raise requests.ConnectionError("refused")
 
-    monkeypatch.setattr(vr.requests, "get", _conn_refused)
+    monkeypatch.setattr(vr.get_http_session(), "get", _conn_refused)
     assert vr.check_remote_ollama_blocked("https://demo.university.edu")["passed"] is True
 
     class _ExposedResp:
         status_code = 200
 
-    monkeypatch.setattr(vr.requests, "get", lambda *_a, **_kw: _ExposedResp())
+    monkeypatch.setattr(vr.get_http_session(), "get", lambda *_a, **_kw: _ExposedResp())
     exposed = vr.check_remote_ollama_blocked("https://demo.university.edu")
     assert exposed["passed"] is False and "SECURITY FAIL" in str(exposed["detail"])
 
@@ -856,7 +852,7 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     def _missing_ca_bundle(*_a: object, **_kw: object) -> object:
         raise OSError("Could not find a suitable TLS CA certificate bundle")
 
-    monkeypatch.setattr(vr.requests, "get", _missing_ca_bundle)
+    monkeypatch.setattr(vr.get_http_session(), "get", _missing_ca_bundle)
     missing_ca = vr.run_remote_verification(
         base_url="https://localhost",
         ca_cert=str(tmp_path / "does-not-exist.crt"),

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 from dagster import AssetExecutionContext, asset
 
 _ELT_ROOT = Path(__file__).resolve().parent.parent
@@ -105,7 +105,7 @@ def load_verified_public_benchmarks_to_duckdb(
     """Verify SHA-256 manifest and load L1_Public Parquet tables into DuckDB ``raw_public.*``."""
     manifest = _verify_manifest_payload(benchmark_dir)
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(duckdb_path))
+    con = connect_duckdb(duckdb_path, read_only=False)
     loaded_tables: dict[str, int] = {}
     try:
         con.execute("CREATE SCHEMA IF NOT EXISTS raw_public;")

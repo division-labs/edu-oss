@@ -12,38 +12,72 @@ LinkContext = Literal["browser", "ticket", "email"]
 
 @dataclass(frozen=True)
 class ServiceRouteSpec:
-    """Declarative ingress route specification for one EduOSS console/service."""
+    """Declarative ingress and internal endpoint specification for one EduOSS console/service."""
 
     subdomain: str
     path_prefix: str
     strip_prefix_on_subdomain: bool = True
     demo_sso_bridge: str = ""
+    internal_env_keys: tuple[str, ...] = ()
+    default_internal_url: str = ""
 
 
 SERVICE_ROUTES: dict[str, ServiceRouteSpec] = {
-    "helpdesk": ServiceRouteSpec("helpdesk", "/helpdesk", strip_prefix_on_subdomain=False, demo_sso_bridge="/sso/frappe"),
-    "kanban": ServiceRouteSpec("helpdesk", "/kanban", strip_prefix_on_subdomain=False, demo_sso_bridge="/sso/frappe"),
-    "hub": ServiceRouteSpec("helpdesk", "/hub", strip_prefix_on_subdomain=False, demo_sso_bridge="/sso/frappe"),
-    "superset": ServiceRouteSpec("superset", "/superset", strip_prefix_on_subdomain=False),
-    "cookbook": ServiceRouteSpec("cookbook", "/cookbook"),
-    "dagster": ServiceRouteSpec("dagster", "/dagster"),
-    "governance": ServiceRouteSpec("governance", "/governance", demo_sso_bridge="/sso/openmetadata"),
-    "mlflow": ServiceRouteSpec("mlflow", "/mlflow"),
-    "minio": ServiceRouteSpec("minio", "/minio", demo_sso_bridge="/sso/minio"),
+    "helpdesk": ServiceRouteSpec("helpdesk", "/helpdesk", strip_prefix_on_subdomain=False, demo_sso_bridge="/sso/frappe", internal_env_keys=("FRAPPE_URL",), default_internal_url="http://127.0.0.1:8089"),
+    "kanban": ServiceRouteSpec("helpdesk", "/kanban", strip_prefix_on_subdomain=False, demo_sso_bridge="/sso/frappe", internal_env_keys=("FRAPPE_URL",), default_internal_url="http://127.0.0.1:8089"),
+    "hub": ServiceRouteSpec("helpdesk", "/hub", strip_prefix_on_subdomain=False, demo_sso_bridge="/sso/frappe", internal_env_keys=("FRAPPE_URL",), default_internal_url="http://127.0.0.1:8089"),
+    "superset": ServiceRouteSpec("superset", "/superset", strip_prefix_on_subdomain=False, internal_env_keys=("SUPERSET_URL",), default_internal_url="http://127.0.0.1:8088"),
+    "cookbook": ServiceRouteSpec("cookbook", "/cookbook", internal_env_keys=("COOKBOOK_URL",), default_internal_url="http://127.0.0.1:3080"),
+    "dagster": ServiceRouteSpec("dagster", "/dagster", internal_env_keys=("DAGSTER_URL",), default_internal_url="http://127.0.0.1:3000"),
+    "governance": ServiceRouteSpec("governance", "/governance", demo_sso_bridge="/sso/openmetadata", internal_env_keys=("OPENMETADATA_HOST",), default_internal_url="http://127.0.0.1:8585"),
+    "mlflow": ServiceRouteSpec("mlflow", "/mlflow", internal_env_keys=("MLFLOW_TRACKING_URI",), default_internal_url="http://127.0.0.1:5000"),
+    "minio": ServiceRouteSpec("minio", "/minio", demo_sso_bridge="/sso/minio", internal_env_keys=("MINIO_ENDPOINT",), default_internal_url="http://127.0.0.1:9000"),
     "dba": ServiceRouteSpec("dba", "/dba"),
     "ide": ServiceRouteSpec("ide", "/ide"),
-    "eduai": ServiceRouteSpec("eduai", "/eduai"),
+    "eduai": ServiceRouteSpec("eduai", "/eduai", internal_env_keys=("EDUAI_URL",), default_internal_url="http://127.0.0.1:8502"),
     "projects": ServiceRouteSpec("projects", "/projects"),
     "settings": ServiceRouteSpec("settings", "/settings"),
+    "ollama": ServiceRouteSpec("", "", internal_env_keys=("OLLAMA_BASE_URL", "OLLAMA_HOST"), default_internal_url="http://127.0.0.1:11434"),
+    "mailpit": ServiceRouteSpec("", "/mail", internal_env_keys=("MAILPIT_URL",), default_internal_url="http://127.0.0.1:8025/mail"),
 }
 
 _SERVICE_ALIASES: dict[str, str] = {
+    "frappe": "helpdesk",
     "frappe_ticket": "helpdesk",
     "cookbook_page": "cookbook",
     "openmetadata": "governance",
     "statutory_vault": "minio",
     "storage": "minio",
 }
+
+
+def resolve_internal_service_url(
+    service: str,
+    *,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Resolve an internal service base URL from `SERVICE_ROUTES` env keys and default endpoint."""
+    src = os.environ if env is None else env
+    key = service.strip().lower()
+    if key == "openmetadata_api":
+        explicit = (src.get("OPENMETADATA_API_URL") or "").strip()
+        if explicit:
+            return explicit.rstrip("/")
+        return f"{resolve_internal_service_url('governance', env=env)}/api/v1"
+    if key == "eduai":
+        explicit = (src.get("EDUAI_URL") or "").strip()
+        if explicit:
+            return explicit.rstrip("/")
+        port = (src.get("IR_AI_PORT") or "8502").strip() or "8502"
+        return f"http://127.0.0.1:{port}"
+    spec = _resolve_canonical_spec(key)
+    if spec is None or not spec.default_internal_url:
+        raise KeyError(f"Unknown internal service endpoint key: {service!r}")
+    for ek in spec.internal_env_keys:
+        val = (src.get(ek) or "").strip()
+        if val:
+            return val.rstrip("/")
+    return spec.default_internal_url.rstrip("/")
 
 
 def _root_origin(origin: str) -> str:
