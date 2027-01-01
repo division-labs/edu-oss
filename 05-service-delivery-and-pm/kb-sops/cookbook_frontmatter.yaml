@@ -149,12 +149,24 @@ pages:
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: semiannual
+  runbooks/dagster-sensors.md:
+    brief: Reference for live Dagster sensors in /dagster/automation, cursor deduplication, ALERT_MODE, and unified Frappe alert routing.
+    owner: IR Director & Analytics Engineering
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
   runbooks/incident-quarantine-and-drift-triage.md:
     brief: Incident, Silver quarantine triage, and MAD drift response runbook for Dagster ELT sensors and Frappe Helpdesk routing.
     owner: IR Director & Analytics Engineering
     frappe_queue: ir-core-analytics
     priority: High
     review_cycle: quarterly
+  runbooks/new-process-sensors.md:
+    brief: Step-by-step guide to wire incident detection, row quarantine, and custom Dagster sensors for a new EduOSS process.
+    owner: IR Director & Analytics Engineering
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
   runbooks/sem-forecast-and-accreditation.md:
     brief: Five-year Strategic Enrollment Management cohort-survival forecast, Net Tuition Revenue scenarios, and accreditation evidence runbook.
     owner: Director of Institutional Research & Provost Strategic Enrollment Management (SEM) Committee

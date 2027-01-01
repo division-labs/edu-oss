@@ -968,6 +968,8 @@ sequenceDiagram
         "runbooks/sop-01-ipeds-fall-enrollment.md": (kb_dir / "SOP-01-IPEDS-Fall-Enrollment.md").read_text(encoding="utf-8"),
         "runbooks/sop-02-state-slds-and-nsc-exchange.md": slds_nsc_md,
         "runbooks/incident-quarantine-and-drift-triage.md": triage_md,
+        "runbooks/dagster-sensors.md": (kb_dir / "Dagster-Sensors.md").read_text(encoding="utf-8"),
+        "runbooks/new-process-sensors.md": (kb_dir / "New-Process-Sensors.md").read_text(encoding="utf-8"),
         "runbooks/sem-forecast-and-accreditation.md": sem_accred_md,
         "strategy/modernization-and-tco.md": tco_md,
         "strategy/hecvat-4-rfp-rubric.md": hecvat_md,

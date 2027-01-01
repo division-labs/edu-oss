@@ -23,6 +23,7 @@ from dagster import (
 from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
+from frappe_webhook_router import build_quarantine_table_alert_map, route_quarantine_alert
 from eduoss.core.secrets import get_secret
 from eduoss.contracts.api import MlflowExperimentSpec
 from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
@@ -133,13 +134,15 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
             context.log.warning(f"Failed to deliver alert webhook to {webhook_url}: {exc}")
 
     frappe_url = resolve_internal_service_url("frappe")
+    job_alert_code = f"JOB_FAILURE_{job_name_str.upper()}"
+    routed_fail = route_quarantine_alert(job_alert_code, err_str or f"Job {job_name_str} failed.")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         client.create_ticket(
-            subject=f"[P1_Critical] Dagster Failure: {job_name_str} ({run_id_str[:8]})",
+            subject=f"[{routed_fail['priority']}] Dagster Failure: {job_name_str} ({run_id_str[:8]})",
             description=render_ticket_brief_html(**brief_kwargs),
-            priority="Urgent",
-            agent_group="ir-core-analytics",
+            priority="Urgent" if routed_fail["priority"] == "P1_Critical" else "High",
+            agent_group=str(routed_fail["queue"]),
             ticket_type="Dashboard Access or Bug",
             raised_by="dagster-alerts@eduoss.local",
         )
@@ -413,21 +416,19 @@ def evaluate_quarantine_triage(
 
     con = connect_duckdb(duckdb_path, read_only=True)
     current_counts: dict[str, int] = {}
-    _known_alert_codes = {
-        "quarantine_unmapped_programs": "UNMAPPED_PROGRAM_CODE",
-        "quarantine_orphan_aid": "UNMAPPED_FUND_CODE",
-        "quarantine_unmapped_cip_codes": "UNMAPPED_CIP_CODE",
-    }
+    table_by_code: dict[str, str] = {}
+    known_alert_codes = build_quarantine_table_alert_map()
     try:
         from eduoss.contracts.governance import discover_quarantine_tables
 
         for q_schema, q_table in discover_quarantine_tables(con):
-            code = _known_alert_codes.get(q_table.lower(), q_table.upper())
+            code = known_alert_codes.get(q_table.lower(), q_table.upper())
             try:
                 row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone()
                 cnt = int(row[0]) if row else 0
                 if cnt > 0:
                     current_counts[code] = cnt
+                    table_by_code[code] = q_table
             except duckdb.Error:
                 continue
     finally:
@@ -437,14 +438,17 @@ def evaluate_quarantine_triage(
     if not current_counts:
         return next_cursor, [], "Zero quarantined rows in main_quarantine."
 
-    router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
-    route_alert = router_mod["route_quarantine_alert"]
     existing = open_subjects or set()
     tickets_to_create: list[dict[str, str]] = []
     for code, cnt in sorted(current_counts.items()):
         if prev_counts.get(code) == cnt:
             continue
-        ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
+        fallback_owner = resolve_domain_owner(table_name=table_by_code.get(code, ""))
+        ticket = route_quarantine_alert(
+            code,
+            f"Detected {cnt} quarantined records in DuckDB main_quarantine.",
+            fallback_steward=fallback_owner,
+        )
         if ticket["subject"] in existing:
             continue
         steward_name = str(ticket.get("steward_title") or resolve_steward_title(str(ticket.get("assigned_steward") or "")))
@@ -528,7 +532,7 @@ def evaluate_intake_governance(
     existing_comments_by_ticket: dict[str, list[str]] | None = None,
     duckdb_path: Path | None = None,
 ) -> list[dict[str, str]]:
-    """Evaluate open Frappe HD Tickets for FERPA/GLBA intake risks and 30-day survey cooldown collisions."""
+    r"""Evaluate open Frappe HD Tickets for FERPA/GLBA intake risks and 30-day survey cooldown collisions."""
     email_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "configure_email.py"))
     survey_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"))
     assess_ferpa = email_mod["assess_inbound_email_ferpa_risk"]
@@ -841,11 +845,15 @@ def ml_retention_drift_sensor(context: SensorEvaluationContext) -> SkipReason:
         if existing:
             return SkipReason(f"Open ML drift triage ticket already exists for {model_name}: {existing[0].get('name')}.")
         html_body = render_ticket_brief_html(**decision["ticket_brief_kwargs"])
+        routed_drift = route_quarantine_alert(
+            "ML_RETENTION_DRIFT",
+            f"ML drift detected for {model_name} (max_psi={decision['max_psi']:.4f}).",
+        )
         client.create_ticket(
             subject=decision["ticket_subject"],
             description=html_body,
             priority="High",
-            agent_group="ir-core-analytics",
+            agent_group=str(routed_drift["queue"]),
             ticket_type="Dashboard Access or Bug",
             raised_by="dagster-alerts@eduoss.local",
         )
