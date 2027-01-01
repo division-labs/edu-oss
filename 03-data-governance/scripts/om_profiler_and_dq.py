@@ -244,14 +244,32 @@ def load_storage_containers(
         )
         bucket_ids[b_name] = str(res["id"])
 
+    from eduoss.contracts.governance import load_classification_taxonomy, load_governance_manifest
+
+    gov = load_governance_manifest()
+    tax = load_classification_taxonomy()
     gold_id = bucket_ids["lakehouse-gold"]
-    for mart in (
-        "dim_academic_calendar",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-    ):
+    gold_marts = sorted(
+        spec.name
+        for spec in gov.models.values()
+        if spec.schema == "main_gold" and spec.name in model_ids_by_name
+    )
+    if not gold_marts:
+        gold_marts = [
+            m
+            for m in (
+                "dim_academic_calendar",
+                "mart_census_control_totals",
+                "mart_ipeds_retention",
+                "mart_course_bottlenecks",
+                "mart_net_tuition_aid",
+            )
+            if m in model_ids_by_name
+        ]
+    for mart in gold_marts:
+        spec = gov.models.get(f"main_gold.{mart}")
+        sens_tag = spec.sensitivity_level if spec and spec.sensitivity_level else tax.tag_for_level("sensitivity", 2)
+        owner_ref = owners.get(spec.domain_owner if spec else "", owners["IR_Director"])
         child = put_fn(
             headers,
             "/containers",
@@ -263,9 +281,9 @@ def load_storage_containers(
                 "prefix": f"s3://lakehouse-gold/marts/{mart}.parquet",
                 "fullPath": f"s3://lakehouse-gold/marts/{mart}.parquet",
                 "fileFormats": ["parquet"],
-                "owners": [owners["IR_Director"]],
+                "owners": [owner_ref],
                 "domain": "Institutional_Reporting",
-                "tags": [{"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"}],
+                "tags": [{"tagFQN": tax.openmetadata_tag_fqn("sensitivity", sens_tag), "source": "Classification"}],
                 "description": f"Zstd Parquet export of main_gold.{mart} written by Dagster gold_marts_to_minio_parquet.",
             },
         )

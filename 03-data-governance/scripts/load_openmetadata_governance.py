@@ -224,7 +224,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
         {
             "name": "FERPA",
             "displayName": "FERPA Privacy Classification (34 CFR Part 99)",
-            "description": "Orthogonal 4-tier statutory FERPA privacy status (T1_Non_FERPA -> T4_FERPA_Record) aligned with 34 CFR Part 99.",
+            "description": "Independent statutory FERPA privacy status classification aligned with 34 CFR Part 99.",
             "mutuallyExclusive": False,
         },
     )
@@ -245,7 +245,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
         {
             "name": "Sensitivity",
             "displayName": "Higher-Ed Data Sensitivity Classification",
-            "description": "Mutually exclusive 4-level statute-agnostic operational sensitivity taxonomy (L1_Public -> L4_Restricted).",
+            "description": "Mutually exclusive statute-agnostic operational data sensitivity taxonomy.",
             "mutuallyExclusive": False,
         },
     )
@@ -273,9 +273,12 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
 
 
 def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
-    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and certification."""
+    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and dynamic ClassificationTaxonomy."""
+    from eduoss.contracts.governance import load_classification_taxonomy
+
+    bi_allowed = load_classification_taxonomy(repo_root=REPO_ROOT).bi_allowed_sensitivity_tags()
     if schema_name == "main_semantic" or (
-        schema_name == "main_gold" and sensitivity_level in {"L1_Public", "L2_Internal"}
+        schema_name == "main_gold" and sensitivity_level in bi_allowed
     ):
         return "Tier.Tier1"
     if schema_name in {"main_silver", "main_quarantine", "main_snapshots", "main_gold"}:

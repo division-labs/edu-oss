@@ -413,13 +413,18 @@ def evaluate_quarantine_triage(
 
     con = connect_duckdb(duckdb_path, read_only=True)
     current_counts: dict[str, int] = {}
+    _known_alert_codes = {
+        "quarantine_unmapped_programs": "UNMAPPED_PROGRAM_CODE",
+        "quarantine_orphan_aid": "UNMAPPED_FUND_CODE",
+        "quarantine_unmapped_cip_codes": "UNMAPPED_CIP_CODE",
+    }
     try:
-        for tbl, code in (
-            ("main_quarantine.quarantine_unmapped_programs", "UNMAPPED_PROGRAM_CODE"),
-            ("main_quarantine.quarantine_orphan_aid", "UNMAPPED_FUND_CODE"),
-        ):
+        from eduoss.contracts.governance import discover_quarantine_tables
+
+        for q_schema, q_table in discover_quarantine_tables(con):
+            code = _known_alert_codes.get(q_table.lower(), q_table.upper())
             try:
-                row = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
+                row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone()
                 cnt = int(row[0]) if row else 0
                 if cnt > 0:
                     current_counts[code] = cnt

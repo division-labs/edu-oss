@@ -458,9 +458,11 @@ class GovernanceManifest:
         include_l4_restricted: bool = False,
     ) -> dict[str, tuple[str, str]]:
         """Return `{schema.table: (schema, sensitivity_level)}` eligible for `eduoss_duckdb_analyst`."""
-        allowed_sens = set(ANALYST_ALLOWED_SENSITIVITY)
-        if include_l4_restricted:
-            allowed_sens.add("L4_Restricted")
+        allowed_sens = set(
+            load_classification_taxonomy().analyst_allowed_sensitivity_tags(
+                include_highest=include_l4_restricted
+            )
+        )
         allowed_schemas = set(BI_SCHEMAS)
         if include_silver:
             allowed_schemas.add("main_silver")
@@ -497,19 +499,36 @@ class GovernanceManifest:
 
 
 def _default_ferpa_for_sensitivity(sensitivity: str, *, manifest_default: bool = False) -> str:
-    if sensitivity == "L1_Public":
-        return "T2_Deidentified_Suppressed" if manifest_default else "T1_Non_FERPA"
-    if manifest_default and sensitivity == "L2_Internal":
-        return "T2_Deidentified_Suppressed"
-    return "T4_FERPA_Record"
+    tax = load_classification_taxonomy()
+    rank = tax.rank_sensitivity(sensitivity)
+    if rank <= 1:
+        return tax.tag_for_level("privacy", 2) if manifest_default else tax.lowest_privacy_tag
+    if manifest_default and sensitivity in tax.bi_allowed_sensitivity_tags():
+        return tax.tag_for_level("privacy", 2)
+    return tax.highest_privacy_tag
 
 
 def _default_sensitivity_for_schema(schema: str) -> str:
+    tax = load_classification_taxonomy()
     if schema == "main_semantic":
-        return "L1_Public"
+        return tax.lowest_sensitivity_tag
     if "silver" in schema or "quarantine" in schema:
-        return "L3_Confidential"
-    return "L2_Internal"
+        return tax.tag_for_level("sensitivity", max(1, len(tax.sensitivity_levels) - 1))
+    return tax.tag_for_level("sensitivity", min(2, len(tax.sensitivity_levels)))
+
+
+def discover_quarantine_tables(con: Any) -> list[tuple[str, str]]:
+    """Dynamically discover all quarantine tables across `main_quarantine`, `main_silver`, and `main_gold`."""
+    rows = con.execute(
+        """
+        SELECT table_schema, table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'main_quarantine'
+           OR (table_schema IN ('main_silver', 'main_gold') AND LOWER(table_name) LIKE 'quarantine_%')
+        ORDER BY table_schema, table_name
+        """
+    ).fetchall()
+    return [(str(r[0]), str(r[1])) for r in rows]
 
 
 def _load_column_catalog(catalog_path: Path) -> dict[str, dict[str, Any]]:
@@ -543,7 +562,7 @@ def _load_glossary(glossary_path: Path) -> tuple[str, str, str, tuple[GlossaryTe
             GlossaryTermSpec(
                 id=tid,
                 name=str(raw_t.get("name") or tid),
-                domain_owner=str(raw_t.get("domain_owner") or "IR_Director"),
+                domain_owner=str(raw_t.get("domain_owner") or "admin"),
                 ferpa_tier=ferpa,
                 sensitivity_level=sens,
                 snapshot_rule=str(raw_t.get("snapshot_rule") or ""),
@@ -722,7 +741,7 @@ def load_governance_manifest(
                 meta = tbl.get("meta") or {}
                 sens = str(meta.get("sensitivity_level") or default_sens)
                 ferpa = str(meta.get("ferpa_tier") or _default_ferpa_for_sensitivity(sens))
-                owner = str(meta.get("domain_owner") or "IR_Director")
+                owner = str(meta.get("domain_owner") or "admin")
                 fq = tname.lower()
                 cols = {}
                 for col in tbl.get("columns") or []:
@@ -806,7 +825,7 @@ def load_governance_manifest(
                 meta.get("ferpa_tier")
                 or (existing.ferpa_tier if existing else _default_ferpa_for_sensitivity(sens, manifest_default=True))
             )
-            owner = str(meta.get("domain_owner") or (existing.domain_owner if existing else "IR_Director"))
+            owner = str(meta.get("domain_owner") or (existing.domain_owner if existing else "admin"))
             m_terms = tuple(str(t) for t in (meta.get("glossary_terms") or (existing.glossary_terms if existing else ())))
             meta_pk = meta.get("primary_key")
             eff_pk = (

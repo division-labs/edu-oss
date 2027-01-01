@@ -210,3 +210,40 @@ def test_single_source_of_truth_for_sqlite_duckdb_http_and_internal_urls() -> No
     assert sqlite_offenders == [], f"Raw sqlite3.connect outside eduoss/core/sqlite.py: {sqlite_offenders}"
     assert duckdb_offenders == [], f"Raw duckdb.connect outside eduoss/core/clients.py: {duckdb_offenders}"
     assert http_offenders == [], "Raw requests.<verb> calls outside eduoss/core/clients.py:\n" + "\n".join(http_offenders)
+
+
+def test_dynamic_quarantine_discovery_steward_routing_and_doctor_bi_perimeter(tmp_path: Path) -> None:
+    """Verify dynamic quarantine discovery, GovernanceManifest SQL steward routing, and doctor BI perimeter."""
+    from ai_assistant import web_app
+    from eduoss.contracts.governance import discover_quarantine_tables
+    from eduoss.core.clients import open_duckdb
+    from eduoss.ops.doctor import _resolve_restricted_bi_models
+
+    q_db = tmp_path / "quarantine_test.duckdb"
+    with open_duckdb(q_db, read_only=False) as con:
+        con.execute("CREATE SCHEMA main_quarantine; CREATE SCHEMA main_silver;")
+        con.execute("CREATE TABLE main_quarantine.quarantine_unmapped_programs AS SELECT 1 AS id")
+        con.execute("CREATE TABLE main_quarantine.quarantine_custom_campus_codes AS SELECT 1 AS id")
+        con.execute("CREATE TABLE main_silver.quarantine_unmapped_cip_codes AS SELECT 1 AS id")
+        con.execute("CREATE TABLE main_silver.int_normal_table AS SELECT 1 AS id")
+        found = discover_quarantine_tables(con)
+
+    assert found == [
+        ("main_quarantine", "quarantine_custom_campus_codes"),
+        ("main_quarantine", "quarantine_unmapped_programs"),
+        ("main_silver", "quarantine_unmapped_cip_codes"),
+    ]
+
+    restricted = _resolve_restricted_bi_models(REPO_ROOT)
+    assert "main_gold.mart_acts_cohort_extract" in restricted
+    assert "main_gold.fct_survey_responses" in restricted
+    assert "main_semantic.sem_enrollment_kpis" not in restricted
+
+    steward_ntr, _ = web_app._resolve_steward_for_sql("SELECT * FROM main_gold.mart_net_tuition_aid")
+    assert steward_ntr == "CFO_Budget"
+    steward_dfw, q_dfw = web_app._resolve_steward_for_sql("SELECT * FROM main_gold.mart_course_bottlenecks")
+    assert steward_dfw == "Provost_Academic_Affairs" and q_dfw == "ir-steward-curriculum"
+    steward_cen, q_cen = web_app._resolve_steward_for_sql("SELECT * FROM main_gold.mart_census_control_totals")
+    assert steward_cen == "University_Registrar" and q_cen == "ir-steward-registrar"
+    steward_unknown, q_unknown = web_app._resolve_steward_for_sql("SELECT 1 FROM main_gold.unregistered_custom_table")
+    assert steward_unknown == "admin" and q_unknown == "admin"
