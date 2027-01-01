@@ -206,6 +206,12 @@ def load_storage_containers(
     put_fn: PutFn = om_put,
 ) -> None:
     """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49)."""
+    from eduoss.contracts.governance import load_classification_taxonomy, load_governance_manifest
+
+    gov = load_governance_manifest()
+    tax = load_classification_taxonomy()
+    default_owner_ref = owners.get("IR_Director") or next(iter(owners.values()))
+    n_sens = len(tax.sensitivity_levels)
     put_fn(
         headers,
         "/services/storageServices",
@@ -214,19 +220,19 @@ def load_storage_containers(
             "displayName": "edu-oss MinIO Object Store",
             "serviceType": "S3",
             "description": "S3-compatible object storage hosting Bronze, Silver, versioned Gold Parquet, and ML buckets.",
-            "owners": [owners["IR_Director"]],
+            "owners": [default_owner_ref],
             "domain": "Institutional_Reporting",
         },
     )
     bucket_specs = [
-        ("lakehouse-bronze", "Bronze Landing Parquet Bucket", "L4_Restricted", "T4_FERPA_Record", "IR_Director"),
-        ("lakehouse-silver", "Silver Conformed Parquet Bucket", "L3_Confidential", "T4_FERPA_Record", "IR_Director"),
-        ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
-        ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
-        ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", "L2_Internal", "T1_Non_FERPA", "IR_Director"),
+        ("lakehouse-bronze", "Bronze Landing Parquet Bucket", tax.highest_sensitivity_tag, tax.highest_privacy_tag),
+        ("lakehouse-silver", "Silver Conformed Parquet Bucket", tax.tag_for_level("sensitivity", max(1, n_sens - 1)), tax.highest_privacy_tag),
+        ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", tax.tag_for_level("sensitivity", min(2, n_sens)), tax.tag_for_level("privacy", 2)),
+        ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", tax.tag_for_level("sensitivity", min(2, n_sens)), tax.tag_for_level("privacy", 2)),
+        ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", tax.tag_for_level("sensitivity", min(2, n_sens)), tax.lowest_privacy_tag),
     ]
     bucket_ids: dict[str, str] = {}
-    for b_name, b_disp, sens, ferpa, owner_key in bucket_specs:
+    for b_name, b_disp, sens, ferpa in bucket_specs:
         res = put_fn(
             headers,
             "/containers",
@@ -236,21 +242,17 @@ def load_storage_containers(
                 "service": "eduoss_minio",
                 "prefix": f"s3://{b_name}/",
                 "fileFormats": ["parquet"],
-                "owners": [owners[owner_key]],
+                "owners": [default_owner_ref],
                 "domain": "Institutional_Reporting",
                 "tags": [
-                    {"tagFQN": f"Sensitivity.{sens}", "source": "Classification"},
-                    {"tagFQN": f"FERPA.{ferpa}", "source": "Classification"},
+                    {"tagFQN": tax.openmetadata_tag_fqn("sensitivity", sens), "source": "Classification"},
+                    {"tagFQN": tax.openmetadata_tag_fqn("privacy", ferpa), "source": "Classification"},
                 ],
                 "description": f"MinIO bucket s3://{b_name}/ ({sens} / {ferpa}).",
             },
         )
         bucket_ids[b_name] = str(res["id"])
 
-    from eduoss.contracts.governance import load_classification_taxonomy, load_governance_manifest
-
-    gov = load_governance_manifest()
-    tax = load_classification_taxonomy()
     gold_id = bucket_ids["lakehouse-gold"]
     gold_marts = sorted(
         spec.name
@@ -721,7 +723,12 @@ def sync_profiles_sample_data_and_usage(
             source = str(entry["source"])
             schema = str(entry["schema"])
             tname = str(entry["table"])
-            sensitivity = str(entry.get("sensitivity") or "L3_Confidential")
+            from eduoss.contracts.governance import load_classification_taxonomy
+
+            _default_sens = load_classification_taxonomy().tag_for_level(
+                "sensitivity", max(1, len(load_classification_taxonomy().sensitivity_levels) - 1)
+            )
+            sensitivity = str(entry.get("sensitivity") or _default_sens)
             raw_col_names = entry.get("col_names")
             col_names = [str(c) for c in raw_col_names] if isinstance(raw_col_names, list) else []
             allow_samples = is_sample_data_allowed(sensitivity)

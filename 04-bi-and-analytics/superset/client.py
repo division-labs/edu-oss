@@ -216,11 +216,14 @@ class SupersetClient:
         json_metadata: dict[str, object],
         css: str = "",
     ) -> int:
+        from eduoss.contracts.governance import resolve_domain_owner
+
+        certified_by = resolve_domain_owner("sem_enrollment_kpis") or "admin"
         payload = {
             "dashboard_title": title,
             "slug": slug,
             "published": True,
-            "certified_by": "IR_Director",
+            "certified_by": certified_by,
             "certification_details": "Institutionally Certified | snapshot_type = 'census' | snapshot_version = 1",
             "position_json": json.dumps(position_json),
             "json_metadata": json.dumps(json_metadata),

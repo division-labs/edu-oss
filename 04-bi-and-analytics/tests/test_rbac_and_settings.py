@@ -521,6 +521,14 @@ def test_custom_scoped_role_rls_propagates_to_eduai_and_superset(
         rls_con.close()
     assert rows == [("BUS", "ACCT")]
 
+    # Fail-safe FERPA small-cell masking applies automatically to custom non-FERPA roles (`dean_bus`)
+    masked = eduai_engine._suppress_small_cells(
+        [{"college_code": "BUS", "headcount_n": 4}, {"college_code": "BUS", "headcount_n": 25}],
+        role="dean_bus",
+    )
+    assert masked[0]["headcount_n"] == "Suppressed (n < 10)"
+    assert masked[1]["headcount_n"] == 25
+
     # Superset RLS specs compile dynamic predicates for custom roles
     specs = build_scoped_rls_specs(
         datasets={"mart_ipeds_retention": 10, "mart_course_bottlenecks": 11},

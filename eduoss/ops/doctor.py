@@ -800,7 +800,9 @@ def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, date
 
     from eduoss.core.env import detect_active_compose_project, run_in_app_network
 
-    endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
+    from eduoss.core.urls import resolve_internal_service_url
+
+    endpoint = resolve_internal_service_url("minio", env=env_map)
     secure = endpoint.startswith("https://")
     host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
     bucket = env_map.get("MINIO_BUCKET_BACKUP", "lakehouse-backups")

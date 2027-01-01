@@ -385,7 +385,9 @@ def run_student_retention_lifecycle_pipeline(
     y_all = df["attrited_y2"].to_numpy(dtype=np.int64)
     y_train, y_cal, y_test = y_all[idx_train], y_all[idx_cal], y_all[idx_test]
 
-    tracking_uri_raw = mlflow_tracking_uri or os.getenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000/mlflow")
+    from eduoss.core.urls import resolve_internal_service_url
+
+    tracking_uri_raw = mlflow_tracking_uri or resolve_internal_service_url("mlflow")
     resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri_raw)
     mlflow_logged = False
 

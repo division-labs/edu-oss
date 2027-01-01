@@ -109,7 +109,9 @@ def _trigger_dagster_job_if_running(
     dagster_prefix = os.getenv("DAGSTER_PATH_PREFIX", "/dagster").strip()
     if dagster_prefix and not dagster_prefix.startswith("/"):
         dagster_prefix = "/" + dagster_prefix
-    gql_url = f"http://127.0.0.1:3000{dagster_prefix}/graphql"
+    from eduoss.core.urls import resolve_internal_service_url
+
+    gql_url = f"{resolve_internal_service_url('dagster')}{dagster_prefix}/graphql"
     probe = (
         "import json, os, sys, time, requests\n"
         f"url = {gql_url!r}\n"

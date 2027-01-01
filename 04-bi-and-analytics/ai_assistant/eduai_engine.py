@@ -762,6 +762,31 @@ def _ast_count_output_columns(sql: str | None) -> set[str]:
     return out_cols
 
 
+def _is_role_suppressed(role: str | None, suppressed_roles: frozenset[str], *, explicit_env: bool) -> bool:
+    """Fail-safe FERPA small-cell check: custom non-admin roles default to suppressed unless granted FERPA records."""
+    if role is None:
+        return True
+    if explicit_env:
+        return role in suppressed_roles
+    if role in suppressed_roles:
+        return True
+    if role in {"admin", "ir_analyst_user"}:
+        return False
+    try:
+        from eduoss.authz.store import DEFAULT_RBAC_DB_PATH, RbacPolicyStore
+
+        if DEFAULT_RBAC_DB_PATH.is_file():
+            rdef = RbacPolicyStore(DEFAULT_RBAC_DB_PATH).get_role(role)
+            if rdef is not None and (
+                rdef.permissions.consoles.settings == "admin"
+                or rdef.permissions.data_perimeter.allow_ferpa_student_records
+            ):
+                return False
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return True
+
+
 def _suppress_small_cells(
     rows: list[dict[str, object]],
     *,
@@ -770,7 +795,7 @@ def _suppress_small_cells(
     threshold: int | None = None,
     enabled: bool | None = None,
 ) -> list[dict[str, object]]:
-    r"""Enforce configurable FERPA n < threshold small-cell suppression for suppressed roles (Provost/Dean)."""
+    r"""Enforce configurable FERPA n < threshold small-cell suppression (fail-safe for custom roles)."""
     cfg_enabled, cfg_threshold, suppressed_roles = get_ferpa_suppression_config()
     enforced = _is_enforced_ferpa_environment()
     eff_enabled = cfg_enabled if enabled is None else enabled
@@ -780,7 +805,8 @@ def _suppress_small_cells(
         eff_threshold = max(10, eff_threshold)
     if not eff_enabled:
         return [dict(row) for row in rows]
-    if role is not None and role not in suppressed_roles:
+    explicit_env = bool(os.getenv("EDUOSS_FERPA_SUPPRESSED_ROLES", "").strip())
+    if not _is_role_suppressed(role, suppressed_roles, explicit_env=explicit_env):
         return [dict(row) for row in rows]
 
     ast_cols = _ast_count_output_columns(sql)

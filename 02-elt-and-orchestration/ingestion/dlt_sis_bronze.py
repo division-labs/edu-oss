@@ -242,9 +242,9 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
 
     _ensure_staging_dirs()
     repo_root = Path(__file__).resolve().parents[2]
-    for path_entry in (str(repo_root / "02-elt-and-orchestration")):
-        if path_entry not in sys.path:
-            sys.path.insert(0, path_entry)
+    elt_dir = str(repo_root / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
     from eduoss.core.env import resolve_duckdb_path
     from eduoss.core.secrets import get_pg_connect_kwargs
 
