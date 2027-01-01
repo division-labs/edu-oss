@@ -11,6 +11,7 @@
   "sqlfluff.dialect": "duckdb",
   "sqlfluff.linter.run": "onSave",
   "git.autoRepositoryDetection": "subFolders",
+  "git.repositoryScanMaxDepth": 2,
   "git.ignoredRepositories": [
     "/home/eduoss/workspace",
     "/home/eduoss/workspace/university_analytics",
