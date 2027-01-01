@@ -10,6 +10,14 @@
   "sqlfluff.executablePath": "/opt/eduoss-venv/bin/sqlfluff",
   "sqlfluff.dialect": "duckdb",
   "sqlfluff.linter.run": "onSave",
+  "git.autoRepositoryDetection": "subFolders",
+  "git.repositoryScanMaxDepth": 2,
+  "git.ignoredRepositories": [
+    "/home/eduoss/workspace",
+    "/home/eduoss/workspace/university_analytics",
+    "/home/eduoss/workspace/statutory_reporting",
+    "/home/eduoss/workspace/ai_prompts"
+  ],
   "files.exclude": {
     "**/__pycache__": true,
     "**/.ipynb_checkpoints": true,
