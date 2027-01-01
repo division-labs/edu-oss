@@ -624,6 +624,8 @@ def test_cookbook_yaml_frontmatter_typed_sop_specs_and_layered_overlays(
     )
     assert vsc_git_fm is not None and vsc_git_fm.rag_eligible is False
     assert vsc_git_body.strip() == vsc_git_src
+    cb_dockerfile = (REPO_ROOT / "deploy" / "cookbook.Dockerfile").read_text(encoding="utf-8")
+    assert "COPY workspace/GIT_WORKFLOW.md workspace/GIT_WORKFLOW.md" in cb_dockerfile
 
     # 4. Layered v1.0.0 blueprint pack overlays merge additively and override core specs cleanly
     bp_dir = tmp_path / "blueprint"
