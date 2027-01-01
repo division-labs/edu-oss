@@ -34,6 +34,10 @@ def test_quarantine_webhook_routing() -> None:
     router = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
     route_fn = router["route_quarantine_alert"]
     tbl_map_fn = router["build_quarantine_table_alert_map"]
+    schema_fn = router["load_intake_schema"]
+
+    schema = schema_fn()
+    assert schema.default_queue == "admin"
 
     census_ticket = route_fn("CENSUS_CONTROL_RECONCILIATION_VARIANCE", "Term 20253 delta = 3")
     assert census_ticket["priority"] == "P2_Urgent"
@@ -51,9 +55,12 @@ def test_quarantine_webhook_routing() -> None:
 
     job_fail = route_fn("JOB_FAILURE_CUSTOM_TRANSFER_JOB", "DuckDB OOM")
     assert job_fail["priority"] == "P1_Critical" and job_fail["queue"] == "ir-core-analytics"
+    assert "Dagster Job Failure" in job_fail["subject"]
+    assert job_fail["runbook"] == "Dagster-Sensors.md"
 
     ml_drift = route_fn("ML_RETENTION_DRIFT", "PSI=0.31")
     assert ml_drift["priority"] == "P2_Urgent" and ml_drift["queue"] == "ir-core-analytics"
+    assert "ML Drift Alert" in ml_drift["subject"]
 
     custom_steward = route_fn("CUSTOM_QUARANTINE_VIEW", "4 rows", fallback_steward="Financial_Aid_Director")
     assert custom_steward["assigned_steward"] == "Financial_Aid_Director"

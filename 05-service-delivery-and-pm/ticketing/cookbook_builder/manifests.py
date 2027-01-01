@@ -61,7 +61,6 @@ EDITABLE_COOKBOOK_PAGES: tuple[str, ...] = (
     "guides/faq-census-vs-live-data.md",
     "guides/policy-data-request-prioritization.md",
     "onboarding/new-analytics-engineer.md",
-    "onboarding/vscodium-git-workflow.md",
 )
 
 ALLOWED_CUSTOM_SECTIONS = {

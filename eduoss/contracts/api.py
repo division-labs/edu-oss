@@ -1,4 +1,4 @@
-"""Canonical Pydantic v2 HTTP API, JSON manifest, project capacity, retention, and export contracts (#379)."""
+r"""Canonical Pydantic v2 HTTP API, JSON manifest, project capacity, retention, and export contracts (#379)."""
 
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ class EduAiEscalateRequest(BaseModel):
 
 
 class CustomTabSpec(BaseModel):
-    """Persisted entry schema for `docs/cookbook/_custom_tabs.json`."""
+    r"""Persisted entry schema for `docs/cookbook/_custom_tabs.json`."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -165,7 +165,7 @@ class CustomTabSpec(BaseModel):
 
 
 class CookbookCreateTabRequest(BaseModel):
-    """Validated JSON request payload for `POST /cookbook-api/create-tab`."""
+    r"""Validated JSON request payload for `POST /cookbook-api/create-tab`."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -195,7 +195,7 @@ class CookbookCreateTabRequest(BaseModel):
 
 
 class CookbookCreatePageRequest(BaseModel):
-    """Validated JSON request payload for `POST /cookbook-api/create`."""
+    r"""Validated JSON request payload for `POST /cookbook-api/create`."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -324,6 +324,63 @@ class QuarantineAlertPayload(BaseModel):
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,95}", cleaned):
             raise ValueError(f"Invalid alert_code {val!r}.")
         return cleaned
+
+
+class SlaTierConfig(BaseModel):
+    """SLA response/resolution policy definition inside `intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    first_response_hours: int = Field(..., ge=1)
+    target_resolution_hours: int | None = Field(default=None, ge=1)
+    escalation: list[str] = Field(default_factory=list)
+
+
+class StewardRoutingRule(BaseModel):
+    """Domain steward routing metadata inside `intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    openmetadata_domain: str = Field(..., min_length=1, max_length=120)
+    steward_role: str = Field(..., min_length=1, max_length=96)
+    steward_title: str = Field(default="", max_length=160)
+    queue: str = Field(..., min_length=1, max_length=96)
+
+
+class QuarantineWebhookRule(BaseModel):
+    """Declarative alert/quarantine/job-failure routing rule inside `intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    alert_code: str = Field(..., min_length=2, max_length=96)
+    quarantine_table: str = Field(default="", max_length=120)
+    default_sla: str = Field(..., min_length=2, max_length=48)
+    target_domain: str = Field(..., min_length=1, max_length=120)
+    steward_role: str = Field(..., min_length=1, max_length=96)
+    dual_control_required: bool = False
+    auto_attach_runbook: str = Field(default="", max_length=160)
+
+    @field_validator("alert_code")
+    @classmethod
+    def _validate_rule_code(cls, val: str) -> str:
+        cleaned = val.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,95}", cleaned):
+            raise ValueError(f"Invalid alert_code {val!r}.")
+        return cleaned
+
+
+class IntakeSchemasConfig(BaseModel):
+    """Validated root Pydantic contract for `05-service-delivery-and-pm/ticketing/intake_schemas.yaml`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    version: str = Field(default="1.0")
+    platform: str = Field(default="")
+    default_queue: str = Field(default="admin", min_length=1, max_length=96)
+    sla_tiers: dict[str, SlaTierConfig] = Field(default_factory=dict)
+    steward_routing_by_domain: dict[str, StewardRoutingRule] = Field(default_factory=dict)
+    quarantine_webhook_routing: list[QuarantineWebhookRule] = Field(default_factory=list)
+    intake_forms: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -578,7 +635,7 @@ class BandCalibrationStats(BaseModel):
 
 
 class FrappeFlowMetrics(BaseModel):
-    """Observed Frappe Helpdesk ticket flow statistics (explicitly separating sized vs. unsized volume)."""
+    r"""Observed Frappe Helpdesk ticket flow statistics (explicitly separating sized vs. unsized volume)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -598,7 +655,7 @@ class FrappeFlowMetrics(BaseModel):
 
 
 class WorkReportSummary(BaseModel):
-    """Office/Category/Tag-level executive Work Report aggregate (zero per-individual ranking fields)."""
+    r"""Office/Category/Tag-level executive Work Report aggregate (zero per-individual ranking fields)."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -2,7 +2,6 @@
 
 import json
 import os
-import runpy
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -121,9 +120,9 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
         context.log.info("Skipping ML gateway DFW scoring (main_gold.mart_course_bottlenecks not materialized in active tier).")
         return "ml_skipped:missing_tier2_mart"
 
-    script = REPO_ROOT / "04-bi-and-analytics" / "ml" / "gateway_dfw_xgboost.py"
-    mod = runpy.run_path(str(script))
-    metrics = mod["run_gateway_dfw_pipeline"](
+    from gateway_dfw_xgboost import run_gateway_dfw_pipeline
+
+    metrics = run_gateway_dfw_pipeline(
         duckdb_path=duckdb_path,
         write_to_duckdb=True,
         upload_to_minio=True,
@@ -141,7 +140,7 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring],
 )
 def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
-    """Refresh read-only v1.4.0 DuckDB BI snapshot and warm Superset Redis cache."""
+    r"""Refresh read-only v1.4.0 DuckDB BI snapshot and warm Superset Redis cache."""
     bi_root = str(REPO_ROOT / "04-bi-and-analytics")
     if bi_root not in sys.path:
         sys.path.insert(0, bi_root)
@@ -223,9 +222,9 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
         context.log.warning(f"OpenMetadata unreachable at {om_url}; skipping sync ({exc}).")
         return "openmetadata_skipped"
 
-    script = REPO_ROOT / "03-data-governance" / "scripts" / "load_openmetadata_governance.py"
-    mod = runpy.run_path(str(script))
-    mod["main"]()
+    from load_openmetadata_governance import main as sync_openmetadata_governance
+
+    sync_openmetadata_governance([])
     context.log.info("Synced lineage, Superset dashboards, dbt test results, and APIs to OpenMetadata.")
     return "openmetadata_synced"
 
@@ -242,10 +241,9 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     artifacts: list[Path] = []
 
     if "mart_ipeds_dcs_key_value_upload" in available_gold:
-        pkg_mod = runpy.run_path(
-            str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "exports" / "export_reporting_packages.py")
-        )
-        pkg_manifest_path = Path(pkg_mod["export_all_reporting_packages"](duckdb_path=_duckdb_path()))
+        from exports.export_reporting_packages import export_all_reporting_packages
+
+        pkg_manifest_path = Path(export_all_reporting_packages(duckdb_path=_duckdb_path()))
         pkg_manifest = json.loads(pkg_manifest_path.read_text(encoding="utf-8"))
         for item in pkg_manifest.get("artifacts", []):
             fname = str(item.get("file") or "").strip()
@@ -258,19 +256,23 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
         context.log.info("Skipping IPEDS DCS / national survey package export (mart_ipeds_dcs_key_value_upload absent).")
 
     if "mart_census_control_totals" in available_gold:
-        slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
-        artifacts.append(slds_mod["export_slds_pipe_delimited"]())
+        from state_slds.state_slds_export import export_slds_pipe_delimited
+
+        artifacts.append(export_slds_pipe_delimited())
     else:
         context.log.info("Skipping State SLDS export (mart_census_control_totals absent).")
 
     if "mart_ipeds_retention" in available_gold and "mart_ipeds_gr_om_outcomes" in available_gold:
-        sem_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py"))
-        nsc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py"))
-        acc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py"))
-        artifacts.append(sem_mod["main"]())
-        artifacts.append(nsc_mod["generate_nsc_request_file"]())
-        artifacts.append(nsc_mod["validate_nsc_return_file"]())
-        acc_mod["main"]()
+        from dbt_marts.render_accreditation_matrix import main as render_accreditation_matrix
+        from nsc.nsc_studenttracker_exchange import generate_nsc_request_file, validate_nsc_return_file
+        from sem_forecast.sem_cohort_forecast import main as run_sem_forecast
+
+        artifacts.append(run_sem_forecast())
+        artifacts.append(generate_nsc_request_file())
+        artifacts.append(validate_nsc_return_file())
+        acc_out = render_accreditation_matrix()
+        if acc_out.is_file():
+            artifacts.append(acc_out)
     else:
         context.log.info("Skipping Tier 2/3 SEM, NSC & Accreditation exports (prerequisite marts not materialized).")
 

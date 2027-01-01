@@ -85,12 +85,12 @@ quarantine_webhook_routing:
     default_sla: "P1_Critical"
     target_domain: "Institutional_Reporting_and_KPIs"
     steward_role: "IR_Director"
-    auto_attach_runbook: "incident-quarantine-and-drift-triage.md"
+    auto_attach_runbook: "Dagster-Sensors.md"
   - alert_code: "ML_RETENTION_DRIFT"
     default_sla: "P2_Urgent"
     target_domain: "Institutional_Reporting_and_KPIs"
     steward_role: "IR_Director"
-    auto_attach_runbook: "incident-quarantine-and-drift-triage.md"
+    auto_attach_runbook: "Dagster-Sensors.md"
 
 intake_forms:
   - id: "ad_hoc_data_request"

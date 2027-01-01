@@ -17,7 +17,7 @@ def build_evidence_table(
     manifest_path: Path = MANIFEST_PATH,
     run_results_path: Path = RUN_RESULTS_PATH,
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
-    """Extract accreditation_standards metadata and test status from dbt artifacts."""
+    r"""Extract accreditation_standards metadata and test status from dbt artifacts."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     run_results = json.loads(run_results_path.read_text(encoding="utf-8"))
     meta_info = run_results.get("metadata", {})
@@ -54,14 +54,17 @@ def build_evidence_table(
 
 
 def _escape_md_cell(val: object) -> str:
-    """Escape Markdown pipe delimiters, newlines, and raw HTML angle brackets inside table cells."""
+    r"""Escape Markdown pipe delimiters, newlines, and raw HTML angle brackets inside table cells."""
     s = str(val or "").replace("\r", " ").replace("\n", " ")
     return s.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> str:
     r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance."""
-    sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
+    try:
+        sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
+    except (FileNotFoundError, subprocess.CalledProcessError, OSError):
+        sha = (os.getenv("EDUOSS_GIT_SHA") or os.getenv("EDUOSS_IMAGE_TAG") or "container").strip() or "container"
     lines = [
         "<!-- EVIDENCE_AS_CODE_START -->",
         "## Live Evidence-as-Code Provenance (`dbt` `manifest.json` + `run_results.json`)",
@@ -80,8 +83,17 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     return "\n".join(lines)
 
 
-def main(out_path: Path = OUT_PATH) -> None:
-    rows, provenance = build_evidence_table()
+def main(
+    out_path: Path = OUT_PATH,
+    *,
+    manifest_path: Path | None = None,
+    run_results_path: Path | None = None,
+    fallback_export_dir: Path | None = None,
+) -> Path:
+    rows, provenance = build_evidence_table(
+        manifest_path=manifest_path if manifest_path is not None else MANIFEST_PATH,
+        run_results_path=run_results_path if run_results_path is not None else RUN_RESULTS_PATH,
+    )
     if os.getenv("EVIDENCE_STRICT", "false").lower() == "true":
         bad = [r["model"] for r in rows if r["build_status"] != "success"]
         if bad:
@@ -93,10 +105,20 @@ def main(out_path: Path = OUT_PATH) -> None:
     if start_tag in existing and end_tag in existing:
         before = existing.split(start_tag)[0]
         after = existing.split(end_tag, maxsplit=1)[1]
-        out_path.write_text(f"{before}{block}{after}", encoding="utf-8")
+        rendered = f"{before}{block}{after}"
     else:
-        out_path.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")
-    print(f"Rendered {len(rows)} accredited Gold models -> {out_path}")
+        rendered = f"{existing.rstrip()}\n\n{block}\n" if existing.strip() else f"{block}\n"
+
+    target = out_path
+    try:
+        target.write_text(rendered, encoding="utf-8")
+    except OSError:
+        export_dir = fallback_export_dir if fallback_export_dir is not None else (REPO_ROOT / "data" / "exports")
+        export_dir.mkdir(parents=True, exist_ok=True)
+        target = export_dir / out_path.name
+        target.write_text(rendered, encoding="utf-8")
+    print(f"Rendered {len(rows)} accredited Gold models -> {target}")
+    return target
 
 
 if __name__ == "__main__":

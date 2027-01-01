@@ -427,7 +427,7 @@ def test_demo_stack_stage_overlap_and_parallel_bootstrap_barrier(
 def test_remote_validation_skips_local_compose_and_works_without_psycopg2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Remote verification targets must ignore client-local Compose stacks and import doctor without psycopg2."""
+    r"""Remote verification targets must ignore client-local Compose stacks and import doctor without psycopg2."""
     import sys
 
     monkeypatch.setitem(sys.modules, "psycopg2", None)
@@ -576,6 +576,66 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(
         "census_date",
         "midterm_date",
     }
+
+
+def test_render_accreditation_matrix_without_git_and_readonly_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Evidence-as-Code rendering survives missing git and read-only repo paths."""
+    import importlib
+
+    fed_dir = str(REPO_ROOT / "06-federal-reporting-accreditation-plan")
+    if fed_dir not in sys.path:
+        sys.path.insert(0, fed_dir)
+    ram = importlib.import_module("dbt_marts.render_accreditation_matrix")
+
+    manifest_p = tmp_path / "manifest.json"
+    results_p = tmp_path / "run_results.json"
+    manifest_p.write_text(
+        json.dumps(
+            {
+                "nodes": {
+                    "model.university_analytics.mart_ipeds_retention": {
+                        "name": "mart_ipeds_retention",
+                        "meta": {"accreditation_standards": ["IPEDS_EF"], "domain_owner": "IR_Director", "ferpa_tier": "T2_Deidentified_Suppressed"},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    results_p.write_text(
+        json.dumps(
+            {
+                "metadata": {"invocation_id": "inv-1", "generated_at": "2027-01-01T00:00:00Z"},
+                "results": [{"unique_id": "model.university_analytics.mart_ipeds_retention", "status": "success"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EDUOSS_IMAGE_TAG", "0.6.0")
+
+    def _missing_git(*_a: object, **_kw: object) -> str:
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr(ram.subprocess, "check_output", _missing_git)
+
+    unwritable_out = tmp_path / "ro_parent" / "Accreditation-Evidence-Matrix.md"
+    fallback_dir = tmp_path / "exports"
+    written = ram.main(
+        out_path=unwritable_out,
+        manifest_path=manifest_p,
+        run_results_path=results_p,
+        fallback_export_dir=fallback_dir,
+    )
+    assert written == fallback_dir / "Accreditation-Evidence-Matrix.md"
+    txt = written.read_text(encoding="utf-8")
+    assert "Git Commit: `0.6.0`" in txt and "mart_ipeds_retention" in txt
+
+    assets_src = (REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "assets_elt.py").read_text(encoding="utf-8")
+    sensors_src = (REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "sensors.py").read_text(encoding="utf-8")
+    assert "runpy" not in assets_src and "runpy" not in sensors_src
+    assert "sync_openmetadata_governance([])" in assets_src
 
 
 def test_backup_rollback_batched_inspect_and_dry_run_skips_docker(tmp_path: Path) -> None:
@@ -731,7 +791,7 @@ def test_makefile_streamlined_grammar_and_distclean_safety(tmp_path: Path) -> No
 def test_bootstrap_rollover_layers_and_dev_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify 3-layer production rollover gating, EDUOSS_BLUEPRINT_DIR overrides, and ephemeral bootstrap dev mount."""
+    r"""Verify 3-layer production rollover gating, EDUOSS_BLUEPRINT_DIR overrides, and ephemeral bootstrap dev mount."""
     from eduoss.ops.provisioners import should_skip_synthetic_sis
     from eduoss.core.env import resolve_blueprint_path
 
@@ -908,7 +968,7 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
 def test_m290_governance_manifest_superset_decomposition_and_caddy_snippets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify #290 single governance manifest loader, Superset package split, and Caddy RBAC snippet consolidation."""
+    r"""Verify #290 single governance manifest loader, Superset package split, and Caddy RBAC snippet consolidation."""
     import importlib
 
     from eduoss.contracts.governance import load_governance_manifest
@@ -973,7 +1033,3 @@ def test_m290_governance_manifest_superset_decomposition_and_caddy_snippets(
         assert ctxt.count("import eduoss_pdp_auth console:dagster:read") == 1, f"Duplicate ops PDP guard in {cname}"
         assert ctxt.count("import eduoss_pdp_auth console:governance:read") == 1, f"Duplicate gov PDP guard in {cname}"
         assert ctxt.count("import eduoss_pdp_auth console:vscodium:read") == 1, f"Duplicate ide PDP guard in {cname}"
-
-
-
-
