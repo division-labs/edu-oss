@@ -223,7 +223,7 @@ def test_dagster_sis_and_external_bronze_uses_router(monkeypatch: pytest.MonkeyP
 
 
 def test_validate_env_checks_source_routing(tmp_path: Path) -> None:
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     validate_fn = mod["validate_environment"]
 
     cfg = validate_fn(
@@ -280,7 +280,7 @@ def test_tier_scoped_dbt_cli_args_and_dlt_schema_contract() -> None:
 def test_init_campus_onboarding_and_seed_validation(tmp_path: Path) -> None:
     import shutil
 
-    mod = runpy.run_path(str(REPO_ROOT / "scripts" / "init_campus.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "init_campus.py"))
     seeds_copy = tmp_path / "seeds"
     shutil.copytree(REPO_ROOT / "02-elt-and-orchestration/university_analytics/seeds", seeds_copy)
 
@@ -409,7 +409,7 @@ def test_calendar_milestone_sensor_yields_run_requests_and_skips(tmp_path: Path)
 
 
 def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> None:
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "validate_env.py"))
     validate_fn = val_mod["validate_environment"]
 
     data_dir = tmp_path / "data"
@@ -472,7 +472,7 @@ def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> Non
 
 
 def test_purge_synthetic_data_wipes_artifacts_and_stamps_campus_marker(tmp_path: Path) -> None:
-    init_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "init_campus.py"))
+    init_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "init_campus.py"))
     purge_fn = init_mod["purge_synthetic_data"]
 
     data_dir = tmp_path / "data"
@@ -561,9 +561,7 @@ def test_gold_marts_to_minio_parquet_uses_arrow_zero_copy(
             assert len(raw) == length
             stored[obj_name] = raw
 
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    import runtime_secrets
-
+    from eduoss.core import secrets as runtime_secrets
     monkeypatch.setattr(runtime_secrets, "get_minio_client", lambda account_role="admin": _FakeMinio())
     monkeypatch.setenv("DUCKDB_PATH", str(db_path))
 

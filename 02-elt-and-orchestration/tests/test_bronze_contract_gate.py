@@ -266,10 +266,7 @@ def test_dagster_gold_ml_and_statutory_assets_skip_missing_higher_tier_marts(
 
     fake_minio = FakeMinio()
     monkeypatch.setenv("DUCKDB_PATH", str(duckdb_file))
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    monkeypatch.setattr("runtime_secrets.get_minio_client", lambda *a, **kw: fake_minio)
+    monkeypatch.setattr("eduoss.core.secrets.get_minio_client", lambda *a, **kw: fake_minio)
     monkeypatch.setattr("orchestration.metadata_drift_profiler.main", lambda: tmp_path / "drift.json")
     (tmp_path / "drift.json").write_text("{}", encoding="utf-8")
 

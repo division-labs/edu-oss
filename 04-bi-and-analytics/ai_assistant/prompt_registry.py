@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -14,11 +13,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 
-from runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 
 PromptTask = Literal["decider", "reranker", "policy_qa", "text_to_sql", "ticket_triage"]
 

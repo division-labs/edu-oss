@@ -365,7 +365,7 @@ def test_m060_02_all_six_gold_marts_math_and_networkx_parity(tmp_path: Path) -> 
         con.close()
 
     # 7. Verify dynamic GovernanceManifest discovery across OpenMetadata, Superset Dean RLS, and EduAI Finance guards
-    from scripts.governance_manifest import load_governance_manifest
+    from eduoss.contracts.governance import load_governance_manifest
 
     gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
     bi_models = gov.get_bi_eligible_models()

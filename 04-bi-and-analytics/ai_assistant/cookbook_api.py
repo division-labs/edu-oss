@@ -27,9 +27,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TICKETING_DIR = str(_REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
@@ -43,7 +40,7 @@ from cookbook_builder.metadata import (
 )
 from frappe_client import SharedFrappeClient
 from pydantic import BaseModel, ValidationError
-from scripts.api_contracts import (
+from eduoss.contracts.api import (
     CookbookCreatePageRequest,
     CookbookCreateTabRequest,
     CookbookCycleRunRequest,
@@ -54,7 +51,7 @@ from scripts.api_contracts import (
     CustomTabSpec,
     format_validation_error,
 )
-from structured_log import log_event
+from eduoss.core.logging import log_event
 
 _TModel = TypeVar("_TModel", bound=BaseModel)
 

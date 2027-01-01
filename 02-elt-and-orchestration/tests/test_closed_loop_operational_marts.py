@@ -261,7 +261,7 @@ def test_m060_03_scnc_space_transfer_and_program_review_end_to_end(tmp_path: Pat
         con2.close()
 
     # 7. Verify GovernanceManifest dynamic privacy isolation & Dean RLS registration.
-    from scripts.governance_manifest import load_governance_manifest
+    from eduoss.contracts.governance import load_governance_manifest
 
     manifest = load_governance_manifest()
     bi_models = manifest.get_bi_eligible_models()
@@ -277,7 +277,7 @@ def test_m060_03_scnc_space_transfer_and_program_review_end_to_end(tmp_path: Pat
     assert college_scoped.get("main_gold.mart_licensure_outcomes") == "college_code"
 
     # 8. Verify Automated Per-Department Academic Program Review Packet Generator (HTML + SHA-256 manifest + MLflow card).
-    from scripts.render_program_review import (
+    from eduoss.engines.program_review import (
         discover_departments,
         format_ferpa_count,
         generate_program_review_packets,

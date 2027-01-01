@@ -1,4 +1,4 @@
-"""Read-only v1.4.0 DuckDB BI and IR Analyst snapshot builders backed by `scripts/governance_manifest.py`."""
+"""Read-only v1.4.0 DuckDB BI and IR Analyst snapshot builders backed by `eduoss/contracts/governance.py`."""
 
 from __future__ import annotations
 
@@ -14,12 +14,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.governance_manifest import (
+from eduoss.contracts.governance import (
     DEFAULT_COLUMN_CATALOG_REL,
     load_classification_taxonomy,
     load_governance_manifest,
 )
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 
 SRC_DUCKDB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 BI_DUCKDB = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"

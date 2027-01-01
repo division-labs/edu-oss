@@ -1,3 +1,7 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
 [project]
 name = "eduoss-higher-ed-blueprint"
 version = "0.1.0"
@@ -79,8 +83,11 @@ remote-qa = [
   "markdown-it-py>=4.4",
 ]
 
-[tool.setuptools]
-packages = []
+[project.scripts]
+eduoss = "eduoss.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["eduoss"]
 
 [tool.ruff]
 line-length = 100
@@ -96,7 +103,6 @@ venvPath = "."
 venv = ".venv"
 extraPaths = [
   ".",
-  "scripts",
   "02-elt-and-orchestration",
   "02-elt-and-orchestration/ingestion",
   "03-data-governance/scripts",
@@ -107,7 +113,7 @@ extraPaths = [
   "modules/public-collector",
 ]
 include = [
-  "scripts",
+  "eduoss",
   "deploy",
   "01-oltp-olap-and-dba/scripts",
   "02-elt-and-orchestration/ingestion",
@@ -128,6 +134,7 @@ include = [
 exclude-dependencies = ["lightgbm"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = [
   "01-oltp-olap-and-dba/tests",
   "02-elt-and-orchestration/tests",

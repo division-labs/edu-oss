@@ -22,7 +22,7 @@ for _p in (str(REPO_ROOT), str(ELT_ROOT), str(TESTS_DIR)):
 
 from dbt_test_utils import run_dbt
 from ingestion.connectors.router import ConnectorConfig
-from scripts.reconcile_engine import (
+from eduoss.engines.reconcile import (
     load_reconciliation_specs,
     main as reconcile_main,
     run_reconciliation,
@@ -262,8 +262,8 @@ def test_dagster_queued_run_coordinator_and_cli_build_coordination(
     assert ".eduoss-image-stamp" in entrypoint_txt and "dagster.yaml" in entrypoint_txt
 
     # Confirm cmd_dbt_build dispatches to Compose Dagster when active, and uses build_dbt_cli_args directly.
-    import scripts.eduoss_cli as cli_mod
-    import scripts.runtime_env as env_mod
+    import eduoss.cli as cli_mod
+    import eduoss.core.env as env_mod
 
     monkeypatch.setattr(env_mod, "detect_active_compose_project", lambda *a, **kw: "eduoss_demo")
     called_gql: list[tuple[str, list[str]]] = []
@@ -312,7 +312,7 @@ def test_postgres_ods_transport_parity_and_readonly_snapshot_copy(
 
     # Simulate an exclusive writer lock by holding a RW DuckDB connection in-process while another
     # connection triggers IOException fallback or verify _open_duckdb_readonly_safe snapshot path directly.
-    import scripts.reconcile_engine as rec_mod
+    import eduoss.engines.reconcile as rec_mod
 
     orig_connect = rec_mod.duckdb.connect
     calls: list[str] = []

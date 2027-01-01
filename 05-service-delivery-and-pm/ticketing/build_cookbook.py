@@ -127,7 +127,7 @@ def _load_bi_snapshot_summary() -> dict[str, object]:
     }
 
 
-from scripts.governance_manifest import load_governance_manifest
+from eduoss.contracts.governance import load_governance_manifest
 
 
 def _render_business_glossary_markdown() -> str:

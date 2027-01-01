@@ -61,9 +61,9 @@ jobs:
           uv run ruff check .
           uv run pyright
           uv run python 02-elt-and-orchestration/ingestion/contract_registry.py --check
-          uv run python scripts/reconcile_engine.py --check-macros
-          uv run python scripts/render_provision_iac.py --check
-          uv run python scripts/check_container_hardening.py
+          uv run python -m eduoss.engines.reconcile --check-macros
+          uv run python -m eduoss.engines.iac --check
+          uv run python -m eduoss.ops.hardening
 
       - name: Seed PostgreSQL, run dlt Bronze, dbt build, and real CLI probes
         run: |
@@ -79,11 +79,11 @@ jobs:
           cd "${{ github.workspace }}"
           uv run sqlfluff lint 02-elt-and-orchestration/university_analytics/models
           uv run sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
-          uv run python scripts/eduoss_cli.py bronze-contract-check --probe
-          uv run python scripts/eduoss_cli.py dbt-build --direct
-          uv run python scripts/eduoss_cli.py reconcile
-          uv run python scripts/verify_diamond_e2e.py --dry-run --base-url https://data.university.edu --mode standup
-          uv run python scripts/verify_portal_e2e.py --dry-run --base-url https://data.university.edu
+          uv run python -m eduoss bronze-contract-check --probe
+          uv run python -m eduoss dbt-build --direct
+          uv run python -m eduoss reconcile
+          uv run python -m eduoss.verify.diamond_e2e --dry-run --base-url https://data.university.edu --mode standup
+          uv run python -m eduoss.verify.portal_e2e --dry-run --base-url https://data.university.edu
 
       - name: Run full pytest verification suite
         run: uv run pytest -n auto

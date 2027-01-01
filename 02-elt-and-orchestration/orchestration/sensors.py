@@ -23,11 +23,11 @@ from dagster import (
 from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
-from runtime_secrets import get_secret
-from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
-from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
-from service_urls import resolve_service_url
+from eduoss.core.secrets import get_secret
+from eduoss.contracts.api import MlflowExperimentSpec
+from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
+from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
+from eduoss.core.urls import resolve_service_url
 
 
 @run_failure_sensor(

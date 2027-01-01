@@ -253,7 +253,7 @@ write_files:
 
       # 6. Validate environment, pull pre-built GHCR images, and boot demo stack
       if [[ -n "${EDUOSS_PROVISION_CONFIG:-}" && -f "${EDUOSS_PROVISION_CONFIG}" ]]; then
-        .venv/bin/python scripts/demo_stack.py up --config "$EDUOSS_PROVISION_CONFIG" --scale "$EDUOSS_SEED_SCALE" --no-open
+        .venv/bin/python -m eduoss.ops.stack up --config "$EDUOSS_PROVISION_CONFIG" --scale "$EDUOSS_SEED_SCALE" --no-open
       else
         make validate-env
         COMPOSE_ARGS=(-f deploy/docker-compose.prod.yml --profile demo-auth)
@@ -288,7 +288,7 @@ write_files:
       fi
 
       # 8. Final operator preflight verification
-      .venv/bin/python scripts/doctor.py --json > "$EDUOSS_DIR/data/exports/vm_doctor_report.json" 2>/dev/null || make doctor
+      .venv/bin/python -m eduoss.ops.doctor --json > "$EDUOSS_DIR/data/exports/vm_doctor_report.json" 2>/dev/null || make doctor
 
 runcmd:
   - ["/opt/eduoss/bin/bootstrap-vm.sh"]

@@ -17,7 +17,7 @@ make bootstrap
 make demo-up
 ```
 
-On Windows PowerShell (no `make` required), run `python scripts/eduoss_cli.py bootstrap` followed by `python scripts/eduoss_cli.py demo-up`. `demo-up` pulls prebuilt multi-arch GHCR images, loads the synthetic university dataset, builds the dbt Medallion lakehouse, and provisions every console behind Caddy TLS (`:443`).
+On Windows PowerShell (no `make` required), run `python -m eduoss bootstrap` followed by `python -m eduoss demo-up`. `demo-up` pulls prebuilt multi-arch GHCR images, loads the synthetic university dataset, builds the dbt Medallion lakehouse, and provisions every console behind Caddy TLS (`:443`).
 
 Open `https://localhost/`, accept Caddy's local self-signed certificate once, and sign in with any of the four clickable Demo personas on the Dex login screen:
 

@@ -3,7 +3,7 @@
 Compiles `pandera.pandas.DataFrameSchema` contracts on demand from:
   - `contracts/canonical_entities.yaml` via `contract_registry.py`
   - `modules/public-collector/public_collector/contracts.py` (`PUBLIC_SOURCE_SCHEMAS`)
-  - `scripts/governance_manifest.py` (dynamic `direct_pii_columns` zero-PII enforcement)
+  - `eduoss/contracts/governance.py` (dynamic `direct_pii_columns` zero-PII enforcement)
 
 Zero column definitions are duplicated in Python.
 """
@@ -26,7 +26,7 @@ for _p in (REPO_ROOT, REPO_ROOT / "02-elt-and-orchestration" / "ingestion", REPO
 from contract_registry import CanonicalEntitySpec, load_canonical_entities
 from public_collector.contracts import PublicCollectorConfig
 from public_collector.sources import ALL_PUBLIC_SOURCES
-from scripts.governance_manifest import load_governance_manifest
+from eduoss.contracts.governance import load_governance_manifest
 
 
 def _sql_type_to_pandera_dtype(sql_type: str) -> object | None:

@@ -1,0 +1,1 @@
+"""EduOSS core Python package."""

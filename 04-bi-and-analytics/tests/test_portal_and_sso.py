@@ -77,7 +77,7 @@ def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     assert ide_settings["sqlfluff.linter.run"] == "onSave"
 
     # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
-    wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
+    wb_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/vscode_workbench.py"))
     recs = wb_mod["load_recommended_extensions"]()
     assert "bastienboutonnet.vscode-dbt" in recs
     assert "chuckjonas.duckdb" not in recs
@@ -174,7 +174,7 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         assert str(rec["email"]).endswith("@eduoss.local")
 
     # 3. validate_env.py rejects demo-auth / Dex issuer in production, allows in demo/dev
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     validate_fn = val_mod["validate_environment"]
     base_prod = {
         "EDUOSS_ENV": "production",
@@ -556,7 +556,7 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
     assert dict(om_non_admin_headers).get("Location") == "/signin"
 
     # 4. validate_env.py & provision_schema.py enforce cookie-secret byte length and standup constraints
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     bad_cookie_env = {
         "EDUOSS_ENV": "production",
         "SIS_POSTGRES_PASSWORD": "Prod_Pg_Strong_Pass_2026!",
@@ -577,7 +577,7 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
     with pytest.raises(ValidationError, match="OAUTH2_PROXY_COOKIE_SECRET"):
         val_mod["validate_environment"](bad_cookie_env)
 
-    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    prov_mod = runpy.run_path(str(REPO_ROOT / "eduoss/contracts/provision.py"))
     with pytest.raises(ValidationError, match="allowed_email_domains"):
         prov_mod["EduossProvisionConfig"](
             mode="sandbox",
@@ -586,7 +586,7 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
         )
 
     # 5. doctor.py check_oidc_and_mfa & break_glass.py audited emergency session
-    doc_mod = runpy.run_path(str(REPO_ROOT / "scripts/doctor.py"))
+    doc_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/doctor.py"))
     mfa_checks = doc_mod["check_oidc_and_mfa"](
         {
             "EDUOSS_ENV": "production",
@@ -599,7 +599,7 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
     )
     assert all(c.status == "PASS" for c in mfa_checks)
 
-    bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
+    bg_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/break_glass.py"))
     bg_audit = tmp_path / "break_glass.jsonl"
     bg_tok = tmp_path / "bg_tok.json"
     bg_res = bg_mod["issue_break_glass_session"](
@@ -643,7 +643,7 @@ def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_
     assert "for fq_tbl in sorted(exported_bi_tables):" in bs_src
     assert 'if sch in ("main_gold", "main_semantic") and tbl not in datasets:' in bs_src
 
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/stack.py"))
     assert "mail-demo" in demo_mod["DEMO_PROFILES"]
 
     seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
@@ -808,7 +808,7 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
     assert h_standup.status == 404
 
     # 3. check_frappe_seeded requires team, Kanban board, AND EduOSS Hub Workspace (not just HD Team)
-    import scripts.console_provisioners as cp
+    import eduoss.services.provisioners as cp
 
     class _ProbeSess:
         def __init__(self, missing: set[str]) -> None:
@@ -826,7 +826,7 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
     assert cp.check_frappe_seeded() is True
 
     # 4. Shared service_clients login_superset + login_openmetadata fallback
-    import scripts.service_clients as sc
+    import eduoss.core.clients as sc
 
     class _JsonResp:
         def __init__(self, ok: bool, payload: dict[str, object]) -> None:
@@ -866,7 +866,7 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     from datetime import UTC, datetime
 
     from ai_assistant.portal_ui import render_portal_html
-    from scripts.statutory_vault import (
+    from eduoss.engines.statutory_vault import (
         evaluate_platform_health,
         format_campus_clock,
         format_portal_refresh_line,
@@ -997,7 +997,7 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     # 6. build_platform_status_from_lakehouse resolves human term label & sums all quarantine tables
     import duckdb
 
-    from scripts.statutory_vault import build_platform_status_from_lakehouse
+    from eduoss.engines.statutory_vault import build_platform_status_from_lakehouse
 
     db_file = tmp_path / "lakehouse.duckdb"
     con = duckdb.connect(str(db_file))

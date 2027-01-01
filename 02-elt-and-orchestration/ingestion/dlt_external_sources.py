@@ -37,10 +37,10 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
             Path(val).mkdir(parents=True, exist_ok=True)
 
     repo_root = Path(__file__).resolve().parents[2]
-    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
+    for path_entry in (str(repo_root / "02-elt-and-orchestration")):
         if path_entry not in sys.path:
             sys.path.insert(0, path_entry)
-    from runtime_env import resolve_duckdb_path
+    from eduoss.core.env import resolve_duckdb_path
 
     rng = random.Random(seed)
     target_duckdb = duckdb_path if duckdb_path is not None else resolve_duckdb_path(repo_root)

@@ -13,8 +13,8 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import is_production_env
-from scripts.structured_log import get_logger, log_event
+from eduoss.core.env import is_production_env
+from eduoss.core.logging import get_logger, log_event
 from superset.client import SupersetClient
 from superset.duckdb_snapshots import resolve_analyst_access_policy
 
@@ -122,7 +122,7 @@ def ensure_rls_personas(
             break
         page += 1
 
-    from scripts.governance_manifest import load_governance_manifest
+    from eduoss.contracts.governance import load_governance_manifest
 
     gov = load_governance_manifest()
     college_scoped = gov.get_college_scoped_models()

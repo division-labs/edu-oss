@@ -186,7 +186,7 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
         assert st == 200 and "settings-close" in proj_html and "SOP Cycles" in proj_html
         assert "gantt-handle" not in proj_html and "pointermove" not in proj_html
         from ai_assistant.settings_ui import render_settings_html
-        from scripts.brand_tokens import WORKSPACE_SHELL_MAX_WIDTH, WORKSPACE_SHELL_OFFSET_PX
+        from eduoss.core.brand_tokens import WORKSPACE_SHELL_MAX_WIDTH, WORKSPACE_SHELL_OFFSET_PX
 
         sett_html = render_settings_html(
             principal_email="admin@eduoss.local",
@@ -388,7 +388,7 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
 
 def test_projects_rbac_caddy_and_frappe_custom_field_wiring() -> None:
     """Pin composable RBAC `projects` console matrix, Caddy routes, and Frappe custom fields."""
-    from scripts.provision_schema import ConsoleAccessMatrix, default_rbac_starter_templates
+    from eduoss.contracts.provision import ConsoleAccessMatrix, default_rbac_starter_templates
 
     assert "projects" in ConsoleAccessMatrix.model_fields
     roles = {r.role_id: r.permissions.consoles.projects for r in default_rbac_starter_templates()}
@@ -637,7 +637,7 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
         monkeypatch.setenv("EDUOSS_STATE_MODE", "ui_managed")
 
         # 6. Shared single-source-of-truth URL resolution parity (demo SSO bridge + subdomain + standup)
-        from scripts.service_urls import resolve_service_url
+        from eduoss.core.urls import resolve_service_url
 
         monkeypatch.setenv("EDUOSS_ENV", "demo")
         monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")

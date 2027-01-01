@@ -16,7 +16,7 @@ from orchestration.context import REPO_ROOT
 )
 def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
     """Sweep `Closed` Frappe tickets untouched >= 7 days to warm `Archived` status (preserving 5 Kanban columns)."""
-    from scripts.retention_engine import load_retention_policy, sweep_closed_tickets_to_archived
+    from eduoss.engines.retention import load_retention_policy, sweep_closed_tickets_to_archived
 
     policy = load_retention_policy()
     frappe_url = os.getenv("FRAPPE_URL", "").strip().rstrip("/")
@@ -60,7 +60,7 @@ def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]
 )
 def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
     """Sweep `Archived` Frappe tickets older than 365 days into `archive_itsm.*` with SHA-256 parity."""
-    from scripts.retention_engine import (
+    from eduoss.engines.retention import (
         archive_warm_tickets_to_sql,
         build_minio_worm_uploader,
         load_retention_policy,
@@ -130,7 +130,7 @@ def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
 )
 def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[str, Any]:
     """Generate annual FY-close Disposition Review Manifest honoring Legal Holds & GLBA 16 CFR 314.4(c)(6)(ii)."""
-    from scripts.retention_engine import (
+    from eduoss.engines.retention import (
         DEFAULT_ITSM_ARCHIVE_DB,
         evaluate_disposition_manifest,
         load_retention_policy,

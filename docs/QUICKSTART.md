@@ -90,21 +90,21 @@ make demo-up
 # Windows PowerShell (no make required)
 mkdir ~\projects; cd ~\projects
 git clone https://github.com/division-labs/edu-oss.git; cd edu-oss
-python scripts/eduoss_cli.py bootstrap
-python scripts/eduoss_cli.py demo-up
+python -m eduoss bootstrap
+python -m eduoss demo-up
 ```
 
-*(Pass `DEMO_SCALE=ci make demo-up` or `python scripts/eduoss_cli.py demo-up --scale ci` for a fast ~1k-student seed.)*
+*(Pass `DEMO_SCALE=ci make demo-up` or `python -m eduoss demo-up --scale ci` for a fast ~1k-student seed.)*
 
 | Action | macOS / Linux / WSL 2 | Windows PowerShell (no `make`) |
 | :--- | :--- | :--- |
-| Bootstrap `.venv` & `.env` | `make bootstrap` | `python scripts/eduoss_cli.py bootstrap` |
-| Launch Turnkey Portal (`https://localhost/`) | `make demo-up` | `python scripts/eduoss_cli.py demo-up` |
-| Pull latest GHCR images | `make demo-pull` | `python scripts/eduoss_cli.py demo-pull` |
-| Pause (keep data & volumes) | `make stop` | `python scripts/eduoss_cli.py stop` |
-| Remove containers (keep volumes & `data/`) | `make down` | `python scripts/eduoss_cli.py down` |
-| Factory reset (wipe containers, volumes & `data/`) | `make reset` | `python scripts/eduoss_cli.py reset` |
-| Restore exact fresh `git clone` | `make distclean CONFIRM=1` | `python scripts/eduoss_cli.py distclean --confirm` |
+| Bootstrap `.venv` & `.env` | `make bootstrap` | `python -m eduoss bootstrap` |
+| Launch Turnkey Portal (`https://localhost/`) | `make demo-up` | `python -m eduoss demo-up` |
+| Pull latest GHCR images | `make demo-pull` | `python -m eduoss demo-pull` |
+| Pause (keep data & volumes) | `make stop` | `python -m eduoss stop` |
+| Remove containers (keep volumes & `data/`) | `make down` | `python -m eduoss down` |
+| Factory reset (wipe containers, volumes & `data/`) | `make reset` | `python -m eduoss reset` |
+| Restore exact fresh `git clone` | `make distclean CONFIRM=1` | `python -m eduoss distclean --confirm` |
 
 ---
 

@@ -48,14 +48,14 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import SharedFrappeClient
-from scripts.api_contracts import (
+from eduoss.contracts.api import (
     EduAiEscalateRequest,
     EduAiFeedbackRequest,
     EduAiQueryRequest,
     format_validation_error,
 )
-from scripts.rbac_store import RbacPolicyStore
-from scripts.statutory_vault import (
+from eduoss.authz.store import RbacPolicyStore
+from eduoss.engines.statutory_vault import (
     DEFAULT_PLATFORM_STATUS_PATH,
     DEFAULT_RESTATEMENT_LEDGER_PATH,
     DEFAULT_VAULT_MIRROR_DIR,
@@ -68,8 +68,8 @@ from scripts.statutory_vault import (
     load_platform_status,
     validate_and_record_restatement,
 )
-from structured_log import append_compact_trace
-from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
+from eduoss.core.logging import append_compact_trace
+from eduoss.core.env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 COOKBOOK_MOD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py"
@@ -123,12 +123,9 @@ def _acquire_cookbook_lock(rel_path: str, actor: str, *, now: float | None = Non
 def _release_cookbook_lock(rel_path: str, actor: str, *, force: bool = False) -> dict[str, object]:
     """Release an active Cookbook edit lock held by `actor` (or any holder when `force=True`)."""
     return COOKBOOK_STORE.release_lock(rel_path, actor, force=force)
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from http_security import sanitize_header_pair, sanitize_header_value, sanitize_request_id
-from runtime_secrets import get_secret
-from structured_log import bound_request_id, get_logger, get_request_id, log_event, set_request_id
+from eduoss.core.http_security import sanitize_header_pair, sanitize_header_value, sanitize_request_id
+from eduoss.core.secrets import get_secret
+from eduoss.core.logging import bound_request_id, get_logger, get_request_id, log_event, set_request_id
 
 LOGGER = get_logger("eduoss.eduai")
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
@@ -1219,7 +1216,7 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
-    from scripts.service_urls import resolve_service_url
+    from eduoss.core.urls import resolve_service_url
 
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
     steward_name = resolve_steward_title(steward)

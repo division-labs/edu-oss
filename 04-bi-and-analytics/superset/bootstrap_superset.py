@@ -15,8 +15,8 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import origin_for_prefixed_url
-from scripts.runtime_secrets import get_secret
+from eduoss.core.env import origin_for_prefixed_url
+from eduoss.core.secrets import get_secret
 from superset.client import SupersetClient
 from superset.dashboard_specs import provision_certified_dashboard, register_certified_datasets
 from superset.duckdb_snapshots import (

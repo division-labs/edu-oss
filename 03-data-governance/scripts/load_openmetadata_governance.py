@@ -19,12 +19,12 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GOV_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR, str(REPO_ROOT / "scripts")):
+for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.governance_manifest import load_governance_manifest
-from scripts.runtime_env import origin_for_prefixed_url, resolve_blueprint_path
+from eduoss.contracts.governance import load_governance_manifest
+from eduoss.core.env import origin_for_prefixed_url, resolve_blueprint_path
 from om_http_client import (
     OM_BASE,
     OM_SESSION as _OM_SESSION,
@@ -45,8 +45,8 @@ from om_profiler_and_dq import (
     map_dbt_test_to_openmetadata as map_dbt_test_to_openmetadata,
     sync_profiles_sample_data_and_usage as _impl_sync_profiles_sample_data_and_usage,
 )
-from runtime_env import is_production_env as is_production_env
-from runtime_secrets import get_pg_connect_kwargs, get_secret
+from eduoss.core.env import is_production_env as is_production_env
+from eduoss.core.secrets import get_pg_connect_kwargs, get_secret
 
 __all__ = [
     "OM_BASE",
@@ -1183,7 +1183,7 @@ def load_superset_dashboards(
     sup_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     sup_chart_urls: dict[str, str] = {}
     try:
-        from service_clients import login_superset
+        from eduoss.core.clients import login_superset
 
         ss = requests.Session()
         s_tok = login_superset(

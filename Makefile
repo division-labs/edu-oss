@@ -41,7 +41,7 @@ help: ## Show grouped edu-oss commands
 
 REMOTE_QA ?= 0
 bootstrap: ## Create Python 3.12 .venv via uv & copy .env.example -> .env (REMOTE_QA=1 for thin remote client)
-	@$(PYTHON) scripts/eduoss_cli.py bootstrap $(if $(filter 1 true yes,$(REMOTE_QA)),--remote-qa,)
+	@$(PYTHON) -m eduoss bootstrap $(if $(filter 1 true yes,$(REMOTE_QA)),--remote-qa,)
 
 DEMO_SCALE ?= full
 PROVISION_CONFIG ?=
@@ -49,61 +49,61 @@ BUILD ?=
 DEV ?=
 HOST ?=
 demo-up: ## Launch turnkey Portal stack (HOST=..., DEMO_SCALE=full|ci, PULL=1, BUILD=1, DEV=1, V=1)
-	@$(VENV_PY) scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(HOST),--host $(HOST),) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(DEV)),--dev,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
+	@$(VENV_PY) -m eduoss.ops.stack up --scale $(DEMO_SCALE) $(if $(HOST),--host $(HOST),) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(DEV)),--dev,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
 
 demo-pull: ## Pull latest prebuilt multi-arch GHCR & upstream container images
-	@$(VENV_PY) scripts/demo_stack.py pull $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
+	@$(VENV_PY) -m eduoss.ops.stack pull $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
 
 prod-up: ## Launch unified standup/production stack (validates .env & internal TLS)
-	@$(VENV_PY) scripts/eduoss_cli.py prod-up
+	@$(VENV_PY) -m eduoss prod-up
 
 stop: ## Pause all Compose stacks & local Dagster/EduAI processes (preserves state & volumes)
-	@$(PY_OR_SYS) scripts/stop_stack.py stop
+	@$(PY_OR_SYS) -m eduoss stop
 
 down: ## Remove all Compose containers & networks across profiles (preserves volumes & data/)
-	@$(PY_OR_SYS) scripts/stop_stack.py down
+	@$(PY_OR_SYS) -m eduoss down
 
 ROTATE_CA ?= 0
 reset: ## Factory reset: remove containers, Docker volumes, data/, and logs/ (keeps .venv/.env; ROTATE_CA=1)
-	@$(PY_OR_SYS) scripts/eduoss_cli.py reset $(if $(filter 1 true yes,$(ROTATE_CA)),--rotate-ca,)
+	@$(PY_OR_SYS) -m eduoss reset $(if $(filter 1 true yes,$(ROTATE_CA)),--rotate-ca,)
 
 clean: ## Remove local Python, ruff, pytest, and dbt caches
-	@$(PY_OR_SYS) scripts/eduoss_cli.py clean
+	@$(PY_OR_SYS) -m eduoss clean
 
 CONFIRM ?= 0
 distclean: ## Restore repo to exact fresh git-clone state (reset + git clean -fdx; pass CONFIRM=1, dry-run otherwise)
-	@$(PY_OR_SYS) scripts/eduoss_cli.py distclean $(if $(filter 1 true yes,$(CONFIRM)),--confirm,)
+	@$(PY_OR_SYS) -m eduoss distclean $(if $(filter 1 true yes,$(CONFIRM)),--confirm,)
 
 ##@ Campus Operations & Cutover
 
 CONFIG ?=
 init-campus: ## Progressive Tier 1-3 campus onboarding & seed crosswalk wizard (CONFIG=...)
-	$(VENV_PY) scripts/init_campus.py $(if $(CONFIG),--config $(CONFIG),)
+	$(VENV_PY) -m eduoss.ops.init_campus $(if $(CONFIG),--config $(CONFIG),)
 
 purge-synthetic: ## Clean-wipe synthetic SIS/DuckDB/MinIO/demo tickets & stamp .campus_initialized
-	$(VENV_PY) scripts/init_campus.py --purge-synthetic
+	$(VENV_PY) -m eduoss.ops.init_campus --purge-synthetic
 
 transition-standup: ## Promote domain, TLS, OIDC & email across demo -> pilot -> standup (CONFIG=...)
-	$(VENV_PY) scripts/transition_standup.py promote --config "$(CONFIG)"
+	$(VENV_PY) -m eduoss.ops.transition_standup promote --config "$(CONFIG)"
 
 transition-email: ## Configure or transition Frappe Email-to-Ticket from Mailpit demo to campus IMAP/SMTP relay
 	$(VENV_PY) 05-service-delivery-and-pm/ticketing/configure_email.py
 
 export-ca: ## Export Caddy internal Root CA certificate for LAN/client trust
-	$(VENV_PY) scripts/transition_standup.py export-ca
+	$(VENV_PY) -m eduoss.ops.transition_standup export-ca
 
 WATCH ?= 0
 DOCTOR_INTERVAL ?= 30
 DOCTOR_ITERATIONS ?= 0
 doctor: ## Read-only preflight & health diagnostic (WATCH=1 for continuous soak polling)
-	$(VENV_PY) scripts/doctor.py $(if $(filter 1 true yes,$(WATCH)),--watch --interval $(DOCTOR_INTERVAL) --iterations $(DOCTOR_ITERATIONS) --notify,)
+	$(VENV_PY) -m eduoss.ops.doctor $(if $(filter 1 true yes,$(WATCH)),--watch --interval $(DOCTOR_INTERVAL) --iterations $(DOCTOR_ITERATIONS) --notify,)
 
 validate-env: ## Validate .env secrets and OIDC preflight via Pydantic
-	$(VENV_PY) scripts/validate_env.py
+	$(VENV_PY) -m eduoss.ops.validate_env
 
 BREAK_GLASS_REASON ?=
 break-glass: ## Issue an audited local break-glass emergency token during IdP outages (BREAK_GLASS_REASON="...")
-	$(VENV_PY) scripts/break_glass.py --confirm --reason "$(BREAK_GLASS_REASON)"
+	$(VENV_PY) -m eduoss.ops.break_glass --confirm --reason "$(BREAK_GLASS_REASON)"
 
 ##@ Data Pipeline, Governance & IaC
 
@@ -114,7 +114,7 @@ seed: ## Load deterministic synthetic SIS dataset (SCALE=full|ci, default full)
 DIRECT ?= 0
 NO_WAIT ?= 0
 dbt-build: ## Install dbt packages, run unified dbt Core build, and generate catalog.json (DIRECT=1, NO_WAIT=1)
-	$(VENV_PY) scripts/eduoss_cli.py dbt-build $(if $(filter 1 true yes,$(DIRECT)),--direct,) $(if $(filter 1 true yes,$(NO_WAIT)),--no-wait,)
+	$(VENV_PY) -m eduoss dbt-build $(if $(filter 1 true yes,$(DIRECT)),--direct,) $(if $(filter 1 true yes,$(NO_WAIT)),--no-wait,)
 
 LEGACY_SCHEMA ?=
 LEGACY_DB ?=
@@ -123,41 +123,41 @@ OFFRAMP ?=
 MARTS ?=
 STRICT ?= 0
 reconcile: ## Run contract-driven shadow reconciliation (LEGACY_SCHEMA=, LEGACY_DB=, LEGACY_SQL_URI=, OFFRAMP=, MARTS=, STRICT=1)
-	$(VENV_PY) scripts/eduoss_cli.py reconcile $(if $(LEGACY_SCHEMA),--legacy-schema "$(LEGACY_SCHEMA)",) $(if $(LEGACY_DB),--legacy-db "$(LEGACY_DB)",) $(if $(LEGACY_SQL_URI),--legacy-sql-uri "$(LEGACY_SQL_URI)",) $(if $(OFFRAMP),--offramp "$(OFFRAMP)",) $(if $(MARTS),--marts "$(MARTS)",) $(if $(filter 1 true yes,$(STRICT)),--strict,)
+	$(VENV_PY) -m eduoss reconcile $(if $(LEGACY_SCHEMA),--legacy-schema "$(LEGACY_SCHEMA)",) $(if $(LEGACY_DB),--legacy-db "$(LEGACY_DB)",) $(if $(LEGACY_SQL_URI),--legacy-sql-uri "$(LEGACY_SQL_URI)",) $(if $(OFFRAMP),--offramp "$(OFFRAMP)",) $(if $(MARTS),--marts "$(MARTS)",) $(if $(filter 1 true yes,$(STRICT)),--strict,)
 
 PROBE ?= 0
 SCAFFOLD ?=
 OUT ?=
 ERP ?=
 bronze-contract-check: ## Validate Bronze contracts against dbt specs (PROBE=1 for upstream probe, SCAFFOLD=<erp> for starter views)
-	$(VENV_PY) scripts/eduoss_cli.py bronze-contract-check $(if $(filter 1 true yes,$(PROBE)),--probe,) $(if $(SCAFFOLD),--scaffold "$(SCAFFOLD)",) $(if $(OUT),--out "$(OUT)",) $(if $(ERP),--erp "$(ERP)",)
+	$(VENV_PY) -m eduoss bronze-contract-check $(if $(filter 1 true yes,$(PROBE)),--probe,) $(if $(SCAFFOLD),--scaffold "$(SCAFFOLD)",) $(if $(OUT),--out "$(OUT)",) $(if $(ERP),--erp "$(ERP)",)
 
 MODE ?= quarterly
 audit: ## Generate governance & compliance reports (MODE=quarterly|signoff|access-review)
-	$(VENV_PY) scripts/compliance_audit_report.py $(if $(filter signoff access-review,$(MODE)),--mode $(MODE),)
+	$(VENV_PY) -m eduoss.engines.compliance_audit $(if $(filter signoff access-review,$(MODE)),--mode $(MODE),)
 
 CHECK ?= 0
 iac: ## Render or verify OpenTofu, Ansible CIS, cloud-init-cis & Helm IaC artifacts (CHECK=1 to verify)
-	$(VENV_PY) scripts/render_provision_iac.py $(if $(filter 1 true yes,$(CHECK)),--check,) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
+	$(VENV_PY) -m eduoss.engines.iac $(if $(filter 1 true yes,$(CHECK)),--check,) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
 
 ##@ Backups, Upgrades & DR
 
 backup-worm-init: ## Enable MinIO Object Lock WORM retention & off-site S3 replication
-	$(VENV_PY) scripts/backup_rollback.py worm-init
+	$(VENV_PY) -m eduoss.ops.backup_rollback worm-init
 
 restore-drill: ## Execute non-destructive backup restore drill into temp volumes & log RPO/RTO
-	./scripts/restore_drill.sh
+	./deploy/restore_drill.sh
 
 UPGRADE_TAG ?= 0.6.0
 deploy-upgrade: ## Checkpoint volumes/digests and run atomic upgrade with auto-rollback (UPGRADE_TAG=...)
-	$(VENV_PY) scripts/backup_rollback.py deploy-upgrade --target-tag "$(UPGRADE_TAG)"
+	$(VENV_PY) -m eduoss.ops.backup_rollback deploy-upgrade --target-tag "$(UPGRADE_TAG)"
 
 CHECKPOINT ?=
 rollback: ## Roll back images, volumes & DuckDB snapshots to a pre-upgrade checkpoint (CHECKPOINT=...)
-	$(VENV_PY) scripts/backup_rollback.py rollback $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)",)
+	$(VENV_PY) -m eduoss.ops.backup_rollback rollback $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)",)
 
 restore-live: ## Guarded live destructive restore (requires CONFIRM=1)
-	$(VENV_PY) scripts/backup_rollback.py restore-live $(if $(filter 1 true yes,$(CONFIRM)),--confirm,)
+	$(VENV_PY) -m eduoss.ops.backup_rollback restore-live $(if $(filter 1 true yes,$(CONFIRM)),--confirm,)
 
 ##@ Quality, Security & Docs
 
@@ -165,7 +165,7 @@ lint: ## Lint Python (ruff + pyright), contract parity, and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .
 	$(VENV_BIN)/pyright
 	$(VENV_PY) 02-elt-and-orchestration/ingestion/contract_registry.py --check
-	$(VENV_PY) scripts/reconcile_engine.py --check-macros
+	$(VENV_PY) -m eduoss.engines.reconcile --check-macros
 	$(VENV_BIN)/sqlfluff lint 02-elt-and-orchestration/university_analytics/models
 	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
@@ -174,7 +174,7 @@ test: ## Run pytest suite (LIVE=1 runs live PostgreSQL + PgBouncer RLS tests in-
 ifeq ($(filter 1 true yes,$(LIVE)),)
 	$(VENV_BIN)/pytest -n auto
 else
-	$(VENV_PY) scripts/verify_live_seams.py --only seam_6_postgres_pgbouncer_rls_live
+	$(VENV_PY) -m eduoss.verify.live_seams --only seam_6_postgres_pgbouncer_rls_live
 endif
 
 SUITE ?= seams
@@ -182,12 +182,12 @@ BASE_URL ?=
 DIAMOND_MODE ?= auto
 verify: ## Run live cross-service verification (SUITE=seams|diamond|all, default seams)
 ifeq ($(SUITE),seams)
-	$(VENV_PY) scripts/verify_live_seams.py
+	$(VENV_PY) -m eduoss.verify.live_seams
 else ifeq ($(SUITE),diamond)
-	$(VENV_PY) scripts/verify_diamond_e2e.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
+	$(VENV_PY) -m eduoss.verify.diamond_e2e --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
 else ifeq ($(SUITE),all)
-	$(VENV_PY) scripts/verify_live_seams.py
-	$(VENV_PY) scripts/verify_diamond_e2e.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
+	$(VENV_PY) -m eduoss.verify.live_seams
+	$(VENV_PY) -m eduoss.verify.diamond_e2e --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
 else
 	$(error Unknown SUITE='$(SUITE)'; expected seams, diamond, or all)
 endif
@@ -196,13 +196,13 @@ BROWSER ?=
 CA_CERT ?=
 verify-remote: ## Run strict-TLS remote certification suite (BASE_URL=https://..., DIAMOND_MODE=auto|demo|standup, BROWSER=...)
 	@test -n "$(BASE_URL)" || { echo "BASE_URL is required (e.g. make verify-remote BASE_URL=https://demo.university.edu)"; exit 1; }
-	$(VENV_PY) scripts/verify_remote.py --base-url "$(BASE_URL)" --mode $(DIAMOND_MODE) $(if $(BROWSER),--browser "$(BROWSER)",) $(if $(CA_CERT),--ca-cert "$(CA_CERT)",)
+	$(VENV_PY) -m eduoss.verify.remote --base-url "$(BASE_URL)" --mode $(DIAMOND_MODE) $(if $(BROWSER),--browser "$(BROWSER)",) $(if $(CA_CERT),--ca-cert "$(CA_CERT)",)
 
 REDTEAM ?= 0
 IMAGE_TAG ?= 0.6.0
 security: ## Run hardening, IaC parity, pip-audit, Trivy & GHCR supply-chain checks (REDTEAM=1 adds live Red-Team)
-	$(VENV_PY) scripts/check_container_hardening.py
-	$(VENV_PY) scripts/render_provision_iac.py --check
+	$(VENV_PY) -m eduoss.ops.hardening
+	$(VENV_PY) -m eduoss.engines.iac --check
 	@if command -v uv >/dev/null 2>&1; then uv run --with pip-audit pip-audit --desc on --ignore-vuln CVE-2026-137940; else $(VENV_PY) -m pip_audit --desc on --ignore-vuln CVE-2026-137940; fi
 	@if command -v trivy >/dev/null 2>&1; then trivy config --severity CRITICAL,HIGH --exit-code 1 deploy; else echo "NOTE: trivy CLI not installed locally (enforced in GitHub Actions security-scan job)."; fi
 	@if command -v cosign >/dev/null 2>&1; then \
@@ -214,11 +214,11 @@ security: ## Run hardening, IaC parity, pip-audit, Trivy & GHCR supply-chain che
 	fi
 	@if command -v syft >/dev/null 2>&1; then syft dir:. -o spdx-json=data/exports/eduoss-sbom.spdx.json; fi
 ifneq ($(filter 1 true yes,$(REDTEAM)),)
-	$(VENV_PY) scripts/security_redteam.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
+	$(VENV_PY) -m eduoss.verify.redteam --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
 endif
 
 pdf: ## Render edu-oss-playbook.pdf from docs/edu-oss-playbook.html via headless browser
-	$(VENV_PY) scripts/render_pdf.py $(if $(EDGE_BIN),--browser "$(EDGE_BIN)",)
+	$(VENV_PY) -m eduoss.ops.pdf $(if $(EDGE_BIN),--browser "$(EDGE_BIN)",)
 
 vscode-setup: ## Pre-install VS Code extensions (dbt, SQLFluff, Ruff, Python) and local ~/.pgpass
-	$(VENV_PY) scripts/setup_vscode_workbench.py
+	$(VENV_PY) -m eduoss.ops.vscode_workbench
