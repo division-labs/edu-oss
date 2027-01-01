@@ -2268,8 +2268,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
             ident = self.headers.get(hdr_name, "").strip().lower()
             if ident and ident in OIDC_IDENTITY_ROLE_MAP:
                 return OIDC_IDENTITY_ROLE_MAP[ident]
-        if pdp_role in ALLOWED_ROLES:
-            return pdp_role
+        if pdp_role:
+            from eduoss.authz.rls import resolve_role_rls_scope
+
+            known_pdp, _ = resolve_role_rls_scope(pdp_role)
+            if pdp_role in ALLOWED_ROLES or known_pdp:
+                return pdp_role
         return DEFAULT_ROLE
 
     def _is_standup_mode(self) -> bool:
