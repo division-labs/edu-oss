@@ -26,7 +26,7 @@ for _p in (
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import eval_cookbook_rag
+from eduoss.verify import eval_rag as eval_cookbook_rag
 from algorithm_sandbox import (
     PluginValidationError,
     StagePluginBinding,
@@ -37,8 +37,8 @@ from algorithm_sandbox import (
     load_stage_plugin,
 )
 from pandera_contracts import validate_ml_feature_dataframe
-from provision_schema import EduossProvisionConfig, RoleDefinition, WorkflowGatesMatrix, default_rbac_starter_templates
-from rbac_store import _merge_permissions, has_capability
+from eduoss.contracts.provision import EduossProvisionConfig, RoleDefinition, WorkflowGatesMatrix, default_rbac_starter_templates
+from eduoss.authz.store import _merge_permissions, has_capability
 
 
 def _sample_candidate(chunk_id: str, score: float = 0.75) -> dict[str, Any]:
@@ -273,7 +273,7 @@ def test_vscodium_container_mounts_internal_git_and_tabularis_parquet_handoff(tm
 
     # Hidden read-only /app/ mounts expose Pandera contracts, eval scripts, and Cookbook corpus natively in /ide/.
     for expected_ro in (
-        "../scripts:/app/scripts:ro",
+        "../eduoss:/app/eduoss:ro",
         "../04-bi-and-analytics/ai_assistant:/app/04-bi-and-analytics/ai_assistant:ro",
         "../02-elt-and-orchestration/ingestion:/app/02-elt-and-orchestration/ingestion:ro",
         "../contracts:/app/contracts:ro",
@@ -291,7 +291,7 @@ def test_vscodium_container_mounts_internal_git_and_tabularis_parquet_handoff(tm
     vsc_df = (REPO_ROOT / "deploy" / "vscodium.Dockerfile").read_text(encoding="utf-8")
     assert "GIT_CONFIG_GLOBAL=/home/eduoss/.config/git/config" in vsc_df
     assert "/etc/profile.d/eduoss-venv.sh" in vsc_df
-    assert 'PYTHONPATH="/app:/app/scripts:/app/02-elt-and-orchestration:/app/02-elt-and-orchestration/ingestion:' in vsc_df
+    assert 'PYTHONPATH="/app:/app/02-elt-and-orchestration:/app/02-elt-and-orchestration/ingestion:' in vsc_df
     assert "safe.directory" in vsc_df
     assert "git init --bare" in vsc_df
 

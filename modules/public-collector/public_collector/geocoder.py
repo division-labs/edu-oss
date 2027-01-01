@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import requests
 
 from public_collector.contracts import validate_geocoder_input_row
 from public_collector.http_client import STATE_FIPS_TO_POSTAL, haversine_miles
@@ -144,7 +143,9 @@ def _default_post_batch_csv(
         Raw CSV response body text returned by the Census Geocoder.
     """
     # Submit addressFile multipart CSV upload and raise on HTTP errors.
-    resp = requests.post(
+    from public_collector.http_client import _PUBLIC_HTTP_SESSION
+
+    resp = _PUBLIC_HTTP_SESSION.post(
         url,
         data=form_fields,
         # Attach CSV bytes under the Census-expected addressFile multipart field.

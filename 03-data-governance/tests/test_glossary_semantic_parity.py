@@ -270,7 +270,7 @@ def test_openmetadata_native_dq_containers_pipelines_glossary_and_qa_table() -> 
 
 def test_all_dbt_and_glossary_tags_match_classification_taxonomy() -> None:
     """Every dbt model/source/snapshot/seed and glossary tag must exist in ClassificationTaxonomy."""
-    from scripts.governance_manifest import load_classification_taxonomy
+    from eduoss.contracts.governance import load_classification_taxonomy
 
     tax = load_classification_taxonomy()
     valid_sens = {t.tag for t in tax.sensitivity_levels}
@@ -326,7 +326,7 @@ def test_discover_champion_mlflow_models_degrades_cleanly_without_mlflow_package
     if str(REPO_ROOT / "03-data-governance" / "scripts") not in sys.path:
         sys.path.insert(0, str(REPO_ROOT / "03-data-governance" / "scripts"))
     import om_profiler_and_dq
-    from scripts.service_clients import discover_mlflow_champion_models_rest
+    from eduoss.core.clients import discover_mlflow_champion_models_rest
 
     monkeypatch.setitem(sys.modules, "mlflow", None)
     monkeypatch.setitem(sys.modules, "mlflow.exceptions", None)

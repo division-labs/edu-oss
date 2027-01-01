@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize OpenMetadata and dbt column classifications into QA seed tables."""
+"""Synchronize OpenMetadata & dbt column classifications into downstream QA reference tables (#119)."""
 
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
+from eduoss.core.clients import get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.governance_manifest import (
+from eduoss.contracts.governance import (
     DEFAULT_SCHEMA_SPECS,
     load_classification_taxonomy,
     load_governance_manifest,
@@ -116,7 +118,7 @@ def _collect_live_openmetadata_tags(om_base: str, headers: dict[str, str]) -> di
         if after:
             params["after"] = after
         # Fetch page of OpenMetadata table entities and iterate `data`.
-        resp = requests.get(f"{om_base}/tables", headers=headers, params=params, timeout=15)
+        resp = get_http_session().get(f"{om_base}/tables", headers=headers, params=params, timeout=15)
         resp.raise_for_status()
         body = resp.json()
         for tbl in body.get("data", []):
@@ -370,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         from urllib.parse import urlparse
 
         # Normalize OpenMetadata host URL and refuse non-local plaintext HTTP.
-        raw_om = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").strip().rstrip("/")
+        raw_om = resolve_internal_service_url("openmetadata")
         parsed = urlparse(raw_om)
         host = (parsed.hostname or "").lower()
         # Reject plaintext HTTP outside loopback or `openmetadata-server` DNS.

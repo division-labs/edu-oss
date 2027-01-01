@@ -22,8 +22,8 @@ for _p in (str(REPO_ROOT), _BI_DIR, _AI_DIR, _TICKET_DIR):
 
 import frappe_webhook_router
 from ai_assistant import cookbook_api, cookbook_audit_store
-from scripts import verification_ledger
-from scripts.api_contracts import (
+from eduoss.verify import ledger as verification_ledger
+from eduoss.contracts.api import (
     BandCalibrationStats,
     CookbookCreateTabRequest,
     CookbookSaveRequest,
@@ -256,10 +256,10 @@ def test_projects_capacity_retention_export_contracts_and_stdlib_purity() -> Non
 
     # Keep minimal runtime helper scripts strictly stdlib-only (no pydantic imports).
     for rel in (
-        "scripts/runtime_env.py",
-        "scripts/brand_tokens.py",
-        "scripts/http_security.py",
-        "scripts/structured_log.py",
+        "eduoss/core/env.py",
+        "eduoss/core/brand_tokens.py",
+        "eduoss/core/http_security.py",
+        "eduoss/core/logging.py",
     ):
         src = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "import pydantic" not in src and "from pydantic" not in src, f"{rel} must stay stdlib-only"

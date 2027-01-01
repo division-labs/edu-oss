@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import dlt
-import duckdb
+from eduoss.core.clients import connect_duckdb
 from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
 from dotenv import load_dotenv
 
@@ -54,11 +54,11 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
 
     # Ensure `scripts/` is importable so `resolve_duckdb_path` locates the active DB.
     repo_root = Path(__file__).resolve().parents[2]
-    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
-        if path_entry not in sys.path:
-            sys.path.insert(0, path_entry)
+    elt_dir = str(repo_root / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
     # Import shared lakehouse path resolver once repo paths are on `sys.path`.
-    from runtime_env import resolve_duckdb_path
+    from eduoss.core.env import resolve_duckdb_path
 
     # Seed PRNG deterministically so CI and local snapshots emit identical rows.
     rng = random.Random(seed)
@@ -68,7 +68,7 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
 
     # Open DuckDB briefly to sample joined applicant/registration keys, then close
     # before dlt opens its own destination write connection (DuckDB single-writer lock).
-    con = duckdb.connect(str(target_duckdb), config={"memory_limit": mem_limit, "threads": 2})
+    con = connect_duckdb(target_duckdb, read_only=False, memory_limit=mem_limit, threads=2)
     # Sample up to 5,000 SIS applicants with person identity fields so Slate/NSC
     # records align 1:1 with real `person_id` and `university_id` keys.
     applicants = con.execute(

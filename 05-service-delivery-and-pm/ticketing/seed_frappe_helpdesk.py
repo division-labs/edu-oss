@@ -33,27 +33,24 @@ from kb_desk_loader import (
 load_dotenv()
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from service_urls import resolve_service_url
-from runtime_env import (
+from eduoss.core.urls import resolve_service_url, resolve_internal_service_url
+from eduoss.core.env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
 )
-from runtime_secrets import get_secret
-from service_clients import login_superset
+from eduoss.core.secrets import get_secret
+from eduoss.core.clients import login_superset
 
-FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+FRAPPE_URL = resolve_internal_service_url("frappe")
 FRAPPE_USER = os.getenv("FRAPPE_USER", "Administrator")
 FRAPPE_PASSWORD = get_secret("FRAPPE_PASSWORD", "admin")
-SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_URL = resolve_internal_service_url("superset")
 SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
 SUPERSET_PASSWORD = get_secret("SUPERSET_PASSWORD", "admin")
-DAGSTER_URL = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
-OPENMETADATA_UI_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+DAGSTER_URL = resolve_internal_service_url("dagster")
+OPENMETADATA_UI_URL = resolve_internal_service_url("openmetadata")
 EDUAI_URL = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}"
-COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
+COOKBOOK_URL = resolve_internal_service_url("cookbook")
 
 
 def resolve_public_urls() -> dict[str, str]:
@@ -62,12 +59,12 @@ def resolve_public_urls() -> dict[str, str]:
     Returns:
         Dictionary mapping service keys to normalized public base URLs.
     """
-    frappe_base = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    superset_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
-    dagster_base = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
+    frappe_base = resolve_internal_service_url("frappe")
+    superset_base = resolve_internal_service_url("superset")
+    dagster_base = resolve_internal_service_url("dagster")
     # Resolve OpenMetadata, Zensical Cookbook, and EduAI internal base URLs.
-    om_base = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
-    cookbook_base = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
+    om_base = resolve_internal_service_url("openmetadata")
+    cookbook_base = resolve_internal_service_url("cookbook")
     eduai_base = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}".rstrip("/")
     # Prefer `*_PUBLIC_URL` overrides (Caddy subdomain/path URLs) when configured.
     return {
@@ -96,8 +93,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.api_contracts import WORK_CATEGORY_LABELS
-from scripts.brand_tokens import (
+from eduoss.contracts.api import WORK_CATEGORY_LABELS
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FONT_SANS,
     KANBAN_STATUS_PILLS,
@@ -455,8 +452,8 @@ class FrappeClient(SharedFrappeClient):
                     timeout=15,
                 )
                 if put_resp.status_code == 417:
-                    # Frappe v16 forbids moving the last article out of a non-General category.
-                    # Deleting the obsolete category moves its final article to General automatically.
+                    # Frappe v16 forbids moving the last article out of a non-General category;
+                    # deleting the obsolete category moves its final article to General automatically.
                     cur_art = self.session.get(f"{self.base_url}/api/resource/HD Article/{art_name}", timeout=15)
                     old_cat = str((cur_art.json().get("data") or {}).get("category") or "") if cur_art.ok else ""
                     if old_cat and old_cat != category:
@@ -806,7 +803,7 @@ class FrappeClient(SharedFrappeClient):
 
         # Declare all 14 conditional HD Ticket custom fields chained in form display order.
         specs: list[tuple[str, str, str, str, str, str, str]] = [
-            # 1. Ad-Hoc Data Request: audience tier, public-release flag, and requested deadline.
+            # 1. Ad-Hoc Data Request
             (
                 "HD Ticket-custom_target_audience",
                 "custom_target_audience",
@@ -839,7 +836,7 @@ class FrappeClient(SharedFrappeClient):
                 cond_adhoc,
                 "",
             ),
-            # 2. Dashboard Access or Bug: target BI/AI/Cookbook surface and requested role tier.
+            # 2. Dashboard Access or Bug
             (
                 "HD Ticket-custom_dashboard_or_app",
                 "custom_dashboard_or_app",
@@ -861,7 +858,7 @@ class FrappeClient(SharedFrappeClient):
                 cond_bug,
                 "Provost\nDean (ENG)\nIR Analyst\nAdmin",
             ),
-            # 3. External Institutional Survey: statutory instrument selector and census snapshot version.
+            # 3. External Institutional Survey
             (
                 "HD Ticket-custom_external_survey_instrument",
                 "custom_external_survey_instrument",
@@ -883,7 +880,7 @@ class FrappeClient(SharedFrappeClient):
                 cond_ext_srv,
                 "",
             ),
-            # 4. Campus Human-Subjects Survey: instrument code, IRB approval, and contact window.
+            # 4. Campus Human-Subjects Survey
             (
                 "HD Ticket-custom_instrument_code",
                 "custom_instrument_code",
@@ -927,7 +924,7 @@ class FrappeClient(SharedFrappeClient):
                 cond_campus_srv,
                 "",
             ),
-            # 5. Strategic Project Proposal: executive sponsor, source scope, and HECVAT 4 review.
+            # 5. Strategic Project Proposal
             (
                 "HD Ticket-custom_executive_sponsor",
                 "custom_executive_sponsor",
@@ -960,7 +957,7 @@ class FrappeClient(SharedFrappeClient):
                 cond_proj,
                 "",
             ),
-            # 6. /projects/ Epics, Gantt Timeline & Opt-In Work Sizing Fields
+            # 6. /projects/ Epics, Gantt Timeline & Opt-In Work Sizing Fields (#301)
             (
                 "HD Ticket-custom_epic_id",
                 "custom_epic_id",
@@ -1813,13 +1810,11 @@ class FrappeClient(SharedFrappeClient):
             ".kn-board .kn-column-header { padding-left: 10px !important; padding-right: 4px !important; } "
             ".kn-board .kn-column-body { padding-left: 8px !important; padding-right: 8px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
             ".kn-board .kn-column-body::-webkit-scrollbar { display: none !important; } "
-            # Apply smooth top/bottom gradient fade masks driven by data-scroll-top/bottom attributes.
             ".kn-board .kn-column[data-scroll-top=\"0\"][data-scroll-bottom=\"1\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
             ".kn-board .kn-column[data-scroll-top=\"1\"][data-scroll-bottom=\"0\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); } "
             ".kn-board .kn-column[data-scroll-top=\"1\"][data-scroll-bottom=\"1\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
             ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
             ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
-            # Reveal floating chevron button whenever more cards sit below the column viewport.
             ".kn-board .kn-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
             ".eduoss-top-btn.eduoss-top-btn--stage { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
             ".eduoss-top-btn.eduoss-top-btn--stage:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(-1px); } "
@@ -1827,7 +1822,6 @@ class FrappeClient(SharedFrappeClient):
             f".kn-board .kn-card {{ padding: 10px !important; border-radius: 10px !important; border-color: {BRAND_PALETTE['border']} !important; transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important; }} "
             ".kn-board .kn-card:hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.18) !important; box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05) !important; } "
             ".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"] { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.45; text-decoration: none !important; } "
-            # Color-code Urgent, High, Medium, and Low priority badges on Kanban v2 cards.
             f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Urgent\"] {{ background: {p_urg.bg}; border: 1px solid {p_urg.border}; color: {p_urg.fg} !important; }} "
             f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"High\"] {{ background: {p_high.bg}; border: 1px solid {p_high.border}; color: {p_high.fg} !important; }} "
             f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Medium\"] {{ background: {p_med.bg}; border: 1px solid {p_med.border}; color: {p_med.fg} !important; }} "

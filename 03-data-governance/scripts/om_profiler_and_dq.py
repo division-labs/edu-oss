@@ -1,11 +1,11 @@
-"""OpenMetadata Data Quality test sync, MLflow mlModels lineage, KPI/alert, and DuckDB profiler."""
+"""OpenMetadata Data Quality test sync, MLflow mlModels lineage, KPI/alert, and DuckDB profiler (#221)."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
-import sys
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -13,26 +13,28 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-import psycopg2
 import requests
 
+_psycopg2: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+except ImportError:
+    _psycopg2 = None
+psycopg2 = _psycopg2
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-for _p in (str(REPO_ROOT), _SCRIPTS_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
-from runtime_secrets import get_pg_connect_kwargs
-from scripts.api_contracts import MlflowChampionModelRecord
-from scripts.governance_manifest import (
+from eduoss.core.secrets import get_pg_connect_kwargs
+from eduoss.contracts.api import MlflowChampionModelRecord
+from eduoss.contracts.governance import (
     load_classification_taxonomy,
     resolve_classification_tags,
     resolve_domain_owner,
 )
-from scripts.runtime_env import resolve_mlflow_tracking_uri
-from scripts.service_clients import discover_mlflow_champion_models_rest
-from structured_log import get_logger, log_event
+from eduoss.core.env import resolve_mlflow_tracking_uri
+from eduoss.core.clients import discover_mlflow_champion_models_rest, connect_duckdb
+from eduoss.core.logging import get_logger, log_event
 
 GOV_LOGGER = get_logger("eduoss.governance")
 
@@ -270,6 +272,15 @@ def load_storage_containers(
         model_ids_by_name: Lookup mapping Gold table names to OpenMetadata UUIDs.
         put_fn: Idempotent OpenMetadata PUT helper.
     """
+    # Load governance manifest and classification taxonomy so bucket tags stay schema-driven.
+    from eduoss.contracts.governance import load_classification_taxonomy, load_governance_manifest
+
+    gov = load_governance_manifest()
+    tax = load_classification_taxonomy()
+    # Select default owner ref and active sensitivity tier depth for container registration.
+    default_owner_ref = owners.get("IR_Director") or next(iter(owners.values()))
+    n_sens = len(tax.sensitivity_levels)
+    # Upsert the root MinIO storage service entity before attaching child buckets.
     put_fn(
         headers,
         "/services/storageServices",
@@ -280,22 +291,22 @@ def load_storage_containers(
             "serviceType": "S3",
             "description": "S3-compatible object storage hosting Bronze, Silver, versioned Gold Parquet, and ML buckets.",
             # Assign IR_Director ownership within the Institutional_Reporting domain.
-            "owners": [owners["IR_Director"]],
+            "owners": [default_owner_ref],
             "domain": "Institutional_Reporting",
         },
     )
     # Provision top-level lakehouse and isolated L2 ML buckets with Sensitivity/FERPA tags.
     bucket_specs = [
-        ("lakehouse-bronze", "Bronze Landing Parquet Bucket", "L4_Restricted", "T4_FERPA_Record", "IR_Director"),
-        ("lakehouse-silver", "Silver Conformed Parquet Bucket", "L3_Confidential", "T4_FERPA_Record", "IR_Director"),
+        ("lakehouse-bronze", "Bronze Landing Parquet Bucket", tax.highest_sensitivity_tag, tax.highest_privacy_tag),
+        ("lakehouse-silver", "Silver Conformed Parquet Bucket", tax.tag_for_level("sensitivity", max(1, n_sens - 1)), tax.highest_privacy_tag),
         # Curated Gold Parquet and L2-isolated ML feature/model buckets.
-        ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
-        ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
-        ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", "L2_Internal", "T1_Non_FERPA", "IR_Director"),
+        ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", tax.tag_for_level("sensitivity", min(2, n_sens)), tax.tag_for_level("privacy", 2)),
+        ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", tax.tag_for_level("sensitivity", min(2, n_sens)), tax.tag_for_level("privacy", 2)),
+        ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", tax.tag_for_level("sensitivity", min(2, n_sens)), tax.lowest_privacy_tag),
     ]
     # Collect registered bucket container UUIDs so child Parquet exports can reference parent buckets.
     bucket_ids: dict[str, str] = {}
-    for b_name, b_disp, sens, ferpa, owner_key in bucket_specs:
+    for b_name, b_disp, sens, ferpa in bucket_specs:
         # Upsert bucket container entity and record its UUID.
         res = put_fn(
             headers,
@@ -308,12 +319,12 @@ def load_storage_containers(
                 "prefix": f"s3://{b_name}/",
                 # Attach file format, steward owner, and governance domain metadata.
                 "fileFormats": ["parquet"],
-                "owners": [owners[owner_key]],
+                "owners": [default_owner_ref],
                 "domain": "Institutional_Reporting",
                 # Tag bucket with dual-axis Sensitivity and FERPA classification labels.
                 "tags": [
-                    {"tagFQN": f"Sensitivity.{sens}", "source": "Classification"},
-                    {"tagFQN": f"FERPA.{ferpa}", "source": "Classification"},
+                    {"tagFQN": tax.openmetadata_tag_fqn("sensitivity", sens), "source": "Classification"},
+                    {"tagFQN": tax.openmetadata_tag_fqn("privacy", ferpa), "source": "Classification"},
                 ],
                 "description": f"MinIO bucket s3://{b_name}/ ({sens} / {ferpa}).",
             },
@@ -324,14 +335,32 @@ def load_storage_containers(
     # Register certified Gold Parquet export containers and link table->container lineage.
     gold_id = bucket_ids["lakehouse-gold"]
     # Enumerate flagship Gold marts exported to `s3://lakehouse-gold/marts/*.parquet`.
-    for mart in (
-        "dim_academic_calendar",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        # Include gateway bottleneck and net tuition aid Parquet exports.
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-    ):
+    gold_marts = sorted(
+        # Discover all Gold models dynamically from GovernanceManifest that exist in OpenMetadata.
+        spec.name
+        for spec in gov.models.values()
+        if spec.schema == "main_gold" and spec.name in model_ids_by_name
+    )
+    # Fall back to canonical core Gold marts when schema contracts were not preloaded.
+    if not gold_marts:
+        gold_marts = [
+            m
+            for m in (
+                # Core calendar, census control, and IPEDS retention Gold Parquet exports.
+                "dim_academic_calendar",
+                "mart_census_control_totals",
+                "mart_ipeds_retention",
+                # Include gateway bottleneck and net tuition aid Parquet exports.
+                "mart_course_bottlenecks",
+                "mart_net_tuition_aid",
+            )
+            if m in model_ids_by_name
+        ]
+    # Register one child Parquet container per Gold mart with its manifest sensitivity and owner.
+    for mart in gold_marts:
+        spec = gov.models.get(f"main_gold.{mart}")
+        sens_tag = spec.sensitivity_level if spec and spec.sensitivity_level else tax.tag_for_level("sensitivity", 2)
+        owner_ref = owners.get(spec.domain_owner if spec else "", owners["IR_Director"])
         # Upsert child Parquet container under `lakehouse-gold`.
         child = put_fn(
             headers,
@@ -346,10 +375,10 @@ def load_storage_containers(
                 "prefix": f"s3://lakehouse-gold/marts/{mart}.parquet",
                 "fullPath": f"s3://lakehouse-gold/marts/{mart}.parquet",
                 "fileFormats": ["parquet"],
-                "owners": [owners["IR_Director"]],
+                "owners": [owner_ref],
                 # Tag exported Gold Parquet artifact as L2_Internal under Institutional_Reporting.
                 "domain": "Institutional_Reporting",
-                "tags": [{"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"}],
+                "tags": [{"tagFQN": tax.openmetadata_tag_fqn("sensitivity", sens_tag), "source": "Classification"}],
                 "description": f"Zstd Parquet export of main_gold.{mart} written by Dagster gold_marts_to_minio_parquet.",
             },
         )
@@ -923,9 +952,9 @@ def sync_profiles_sample_data_and_usage(
     # Open read-only DuckDB (+ BI snapshot if present) and PostgreSQL connections.
     now_ms = int(time.time() * 1000)
     today_str = datetime.now(UTC).strftime("%Y-%m-%d")
-    duck = duckdb.connect(str(duckdb_path), read_only=True)
+    duck = connect_duckdb(duckdb_path, read_only=True)
     # Attach BI DuckDB snapshot and PostgreSQL OLTP handle for sample/row-count reads.
-    bi_duck = duckdb.connect(str(bi_duckdb_path), read_only=True) if bi_duckdb_path.exists() else None
+    bi_duck = connect_duckdb(bi_duckdb_path, read_only=True) if bi_duckdb_path.exists() else None
     pg = psycopg2.connect(**get_pg_connect_kwargs())
 
     # Iterate registered tables to publish tableProfile, columnProfile, sampleData, and usage.
@@ -938,8 +967,14 @@ def sync_profiles_sample_data_and_usage(
             source = str(entry["source"])
             schema = str(entry["schema"])
             tname = str(entry["table"])
-            # Resolve column names and enforce L1/L2-only sample row gate.
-            sensitivity = str(entry.get("sensitivity") or "L3_Confidential")
+            # Resolve default confidential sensitivity tier dynamically from the active taxonomy.
+            from eduoss.contracts.governance import load_classification_taxonomy
+
+            _default_sens = load_classification_taxonomy().tag_for_level(
+                "sensitivity", max(1, len(load_classification_taxonomy().sensitivity_levels) - 1)
+            )
+            # Determine table sensitivity, column list, and whether sample rows are permitted.
+            sensitivity = str(entry.get("sensitivity") or _default_sens)
             raw_col_names = entry.get("col_names")
             col_names = [str(c) for c in raw_col_names] if isinstance(raw_col_names, list) else []
             allow_samples = is_sample_data_allowed(sensitivity)

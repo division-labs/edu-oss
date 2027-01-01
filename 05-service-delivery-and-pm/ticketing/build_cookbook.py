@@ -131,7 +131,7 @@ def _load_bi_snapshot_summary() -> dict[str, object]:
     }
 
 
-from scripts.governance_manifest import load_governance_manifest
+from eduoss.contracts.governance import load_governance_manifest
 
 
 def _render_business_glossary_markdown() -> str:
@@ -236,6 +236,10 @@ def _render_medallion_catalog_markdown() -> str:
         "",
     ]
 
+    # Resolve BI-eligible sensitivity tags from the active institutional taxonomy.
+    from eduoss.contracts.governance import load_classification_taxonomy
+
+    bi_allowed_sens = load_classification_taxonomy().bi_allowed_sensitivity_tags()
     # Emit one sensitivity matrix section per Medallion layer in architectural order.
     for section_title, entries in gov.models_by_layer():
         lines.append(f"## {section_title}")
@@ -246,7 +250,7 @@ def _render_medallion_catalog_markdown() -> str:
         # Populate one catalog row per model with BI export status and truncated description.
         for m in entries:
             # Derive BI export status from L1/L2 sensitivity and normalize summary text.
-            bi_ok = "Allowed" if m.sensitivity_level in {"L1_Public", "L2_Internal"} else "Blocked"
+            bi_ok = "Allowed" if m.sensitivity_level in bi_allowed_sens else "Blocked"
             desc = m.description.replace("\n", " ").strip()
             if len(desc) > 120:
                 desc = desc[:117] + "..."
@@ -259,7 +263,7 @@ def _render_medallion_catalog_markdown() -> str:
         # Emit collapsible column dictionaries ONLY for BI-eligible L1/L2 models.
         for m in entries:
             # Inspect model sensitivity tier before exposing column names in Cookbook.
-            if m.sensitivity_level in {"L1_Public", "L2_Internal"} and m.columns:
+            if m.sensitivity_level in bi_allowed_sens and m.columns:
                 lines.append(f'??? info "Column Dictionary: `{m.name}` ({len(m.columns)} columns)"')
                 lines.append("")
                 # Emit indented 2-column table header for column name & description.

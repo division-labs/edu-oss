@@ -8,7 +8,7 @@ services:
     volumes:
       - ../data:/app/data:rw
       - dbt_target:/app/02-elt-and-orchestration/university_analytics/target:ro
-      - ../scripts:/app/scripts:ro
+      - ../eduoss:/app/eduoss:ro
       - ../01-oltp-olap-and-dba:/app/01-oltp-olap-and-dba:ro
       - ../02-elt-and-orchestration/university_analytics/models:/app/02-elt-and-orchestration/university_analytics/models:ro
       - ../02-elt-and-orchestration/university_analytics/seeds:/app/02-elt-and-orchestration/university_analytics/seeds:ro

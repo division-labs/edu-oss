@@ -39,6 +39,14 @@ def build_evidence_table(
     # Index execution status (`success`, `fail`, `error`) by dbt unique_id.
     status_by_uid = {r["unique_id"]: r["status"] for r in run_results.get("results", [])}
 
+    # Resolve taxonomy-driven fallback FERPA tier while defaulting unowned models to `"admin"`.
+    from eduoss.contracts.governance import load_classification_taxonomy
+
+    tax = load_classification_taxonomy(repo_root=REPO_ROOT)
+    default_owner = "admin"
+    # Use tier-2 privacy label as the fallback when a Gold model omits explicit `ferpa_tier`.
+    default_ferpa = tax.tag_for_level("privacy", 2)
+
     rows: list[dict[str, str]] = []
     for uid, node in sorted(manifest.get("nodes", {}).items()):
         # Skip non-model nodes and models lacking accreditation_standards metadata.
@@ -55,8 +63,8 @@ def build_evidence_table(
                 "model": str(node["name"]),
                 "standards": ", ".join(str(s) for s in standards),
                 # Default domain owner and FERPA tier conservatively when omitted.
-                "domain_owner": str(meta.get("domain_owner", "IR_Director")),
-                "ferpa_tier": str(meta.get("ferpa_tier", "T2_Deidentified_Suppressed")),
+                "domain_owner": str(meta.get("domain_owner", default_owner)),
+                "ferpa_tier": str(meta.get("ferpa_tier", default_ferpa)),
                 "build_status": str(status_by_uid.get(uid, "unknown")),
             }
         )

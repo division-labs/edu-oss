@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.brand_tokens import brand_css_replacements, render_edit_lock_client_js
+from eduoss.core.brand_tokens import brand_css_replacements, render_edit_lock_client_js
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 

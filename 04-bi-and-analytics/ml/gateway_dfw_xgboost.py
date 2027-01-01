@@ -1,4 +1,4 @@
-"""Gateway & Developmental Course DFW Risk XGBoost Pipeline.
+"""Gateway & Developmental Course DFW Risk XGBoost Pipeline (Issue #123).
 
 Implements strictly L2-de-identified Arrow zero-copy feature extraction from
 `main_gold.mart_course_bottlenecks`, `main_gold.mart_ipeds_retention`, and
@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 import mlflow
 import mlflow.xgboost as mlflow_xgboost
 import numpy as np
@@ -131,7 +131,7 @@ def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
         raise FileNotFoundError(f"DuckDB lakehouse not found: {duckdb_path}")
 
     # Open read-only so concurrent BI readers are never blocked during extraction.
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Join course bottlenecks with college Pell/retention priors and term flags.
         query = """
@@ -437,6 +437,7 @@ def run_gateway_dfw_pipeline(
 
     # Retain tuned hyperparameter dict and clip calibrated probabilities away from 0/1.
     xgb_params = tuned_xgb_params
+
     calibrated_probs = np.clip(calibrated_probs, 0.0001, 0.9999)
 
     # Compute exact TreeSHAP attributions for all rows in the feature matrix.
@@ -540,7 +541,7 @@ def run_gateway_dfw_pipeline(
 
     # Optionally materialize the scored mart directly into the writable DuckDB lakehouse.
     if should_write_duckdb:
-        con_w = duckdb.connect(str(resolved_db))
+        con_w = connect_duckdb(resolved_db, read_only=False)
         try:
             # Register the Arrow table zero-copy and atomically replace the Gold ML mart.
             con_w.execute("CREATE SCHEMA IF NOT EXISTS main_gold")

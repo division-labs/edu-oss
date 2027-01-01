@@ -503,11 +503,11 @@ class ScorecardIpedsSource(PublicEnrichmentSource):
                 "id,ope6_id,school.name,school.state,school.carnegie_basic,school.ownership,"
                 "latest.student.retention_rate.four_year.full_time,"
                 "latest.completion.completion_rate_4yr_150nt,"
-                # Request Pell share, median debt, and 10-year median earnings.
+                # Include Pell grant share, median completer debt, and 10-year median earnings.
                 "latest.aid.pell_grant_rate,"
                 "latest.aid.median_debt.completers.overall,"
                 "latest.earnings.10_yrs_after_entry.median,"
-                # Request public net price, in-state tuition, and 4-digit CIP array.
+                # Include net price, in-state tuition, and 4-digit CIP program metrics.
                 "latest.cost.avg_net_price.public,"
                 "latest.cost.tuition.in_state,"
                 "latest.programs.cip_4_digit"
@@ -792,7 +792,7 @@ class BlsOewsCpiSource(PublicEnrichmentSource):
                 {
                     "calendar_year": yr,
                     "cpi_u_annual_avg": round(sum(vals) / len(vals), 3),
-                    "deflator_to_2025": round(base_avg / (sum(vals) / len(vals)), 4),
+                    "cpi_deflator": round(base_avg / (sum(vals) / len(vals)), 4),
                     # Attach Higher-Ed Employment Cost Index level, YoY pct, and vintage.
                     "higher_ed_eci_index": eci_val,
                     "higher_ed_eci_yoy_pct": eci_yoy,

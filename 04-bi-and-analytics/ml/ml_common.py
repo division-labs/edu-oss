@@ -65,7 +65,7 @@ plt.rcParams.update(
 _FILE_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = (
     _FILE_ROOT
-    if (_FILE_ROOT / "scripts").is_dir()
+    if (_FILE_ROOT / "eduoss").is_dir()
     else (Path("/app") if Path("/app/scripts").is_dir() else _FILE_ROOT)
 )
 for _root_cand in (
@@ -76,17 +76,17 @@ for _root_cand in (
     if _root_cand.is_dir() and str(_root_cand) not in sys.path:
         sys.path.insert(0, str(_root_cand))
 
-from scripts.api_contracts import MlflowExperimentSpec as MlflowExperimentSpec
-from scripts.governance_manifest import (
+from eduoss.contracts.api import MlflowExperimentSpec as MlflowExperimentSpec
+from eduoss.contracts.governance import (
     BASELINE_DIRECT_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
 )
-from scripts.governance_manifest import (
+from eduoss.contracts.governance import (
     load_governance_manifest,
     resolve_classification_tags,
     resolve_domain_owner,
 )
-from scripts.runtime_secrets import get_minio_client
-from scripts.service_clients import (
+from eduoss.core.secrets import get_minio_client
+from eduoss.core.clients import (
     ensure_mlflow_experiment,
     resolve_reachable_mlflow_uri,
 )

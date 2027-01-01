@@ -1,4 +1,4 @@
-"""Read-only v1.4.0 DuckDB BI and IR Analyst snapshot builders backed by `scripts/governance_manifest.py`."""
+"""Read-only v1.4.0 DuckDB BI and IR Analyst snapshot builders backed by `eduoss/contracts/governance.py`."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.governance_manifest import (
+from eduoss.contracts.governance import (
     DEFAULT_COLUMN_CATALOG_REL,
     load_classification_taxonomy,
     load_governance_manifest,
 )
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 
 SRC_DUCKDB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 BI_DUCKDB = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
@@ -175,7 +175,7 @@ def build_bi_duckdb_snapshot(
 
     # Copy only allowlisted BI tables into a v1.4.0 DuckDB file readable by Superset.
     exported: list[str] = []
-    conn = duckdb.connect(":memory:")
+    conn = connect_duckdb(":memory:")
     try:
         # Attach source warehouse read-only and target staging DB with v1.4.0 format.
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
@@ -184,9 +184,10 @@ def build_bi_duckdb_snapshot(
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS bi.{schema}")
             # Enumerate tables in the source BI schema in deterministic alphabetical order.
             tables = conn.execute(
+                # Query DuckDB catalog tables inside the attached read-only source warehouse.
                 "SELECT table_name FROM information_schema.tables "
-                # Filter catalog query to the attached source warehouse and current BI schema.
                 "WHERE table_catalog = 'src' AND table_schema = ? "
+                # Sort alphabetically so BI snapshot creation order stays deterministic.
                 "ORDER BY table_name",
                 [schema],
             ).fetchall()
@@ -354,24 +355,25 @@ def build_analyst_duckdb_snapshot(
     # Open in-memory DuckDB coordinator to copy filtered tables and log redactions.
     exported: list[str] = []
     redacted_records: list[tuple[str, str, str, str, str]] = []
-    conn = duckdb.connect(":memory:")
+    conn = connect_duckdb(":memory:")
     try:
         # Attach unified source warehouse read-only and v1.4.0 Analyst staging file.
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
         conn.execute(f"ATTACH '{tmp_duckdb}' AS anl (STORAGE_VERSION 'v1.4.0')")
 
         def _copy_filtered_table(src_schema: str, dst_schema: str, tbl: str) -> None:
-            """Project and copy ``src_schema.tbl`` to ``dst_schema.tbl`` minus redacted cols.
+            """Copy a source table into the Analyst snapshot with policy-excluded PII columns stripped.
 
             Args:
-                src_schema: Source schema name in the attached ``src`` DuckDB.
-                dst_schema: Target schema name in the attached ``anl`` DuckDB.
+                src_schema: Source schema name in the attached warehouse database.
+                dst_schema: Destination schema name in the Analyst snapshot.
                 tbl: Table name to project and copy.
             """
+            # Enumerate source columns in physical ordinal order from DuckDB metadata.
             cols_rows = conn.execute(
                 "SELECT column_name FROM information_schema.columns "
-                # Filter column metadata to the current source schema and table.
                 "WHERE table_catalog = 'src' AND table_schema = ? AND table_name = ? "
+                # Preserve exact column order from the source warehouse table.
                 "ORDER BY ordinal_position",
                 [src_schema, tbl],
             ).fetchall()
@@ -403,8 +405,8 @@ def build_analyst_duckdb_snapshot(
             for snap_schema in ("snapshots", "main_snapshots"):
                 # Discover physical snapshot tables under either dbt snapshot schema name.
                 snap_tables = conn.execute(
+                    # Filter source catalog tables to the active dbt snapshot schema.
                     "SELECT table_name FROM information_schema.tables "
-                    # Query snapshot tables in alphabetical order for deterministic output.
                     "WHERE table_catalog = 'src' AND table_schema = ? ORDER BY table_name",
                     [snap_schema],
                 ).fetchall()
@@ -416,10 +418,11 @@ def build_analyst_duckdb_snapshot(
 
             # Copy dim_academic_calendar to derive census/midterm/eot milestone dates.
             has_cal = conn.execute(
+                # Verify `dim_academic_calendar` exists before projecting it into snapshots.
                 "SELECT COUNT(*) FROM information_schema.tables "
-                # Check whether Gold academic calendar exists in the source warehouse.
                 "WHERE table_catalog = 'src' AND table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
             ).fetchone()
+            # Copy the academic calendar spine when present in the source warehouse.
             if has_cal and has_cal[0] > 0:
                 _copy_filtered_table("main_gold", "main_snapshots", "dim_academic_calendar")
 
@@ -462,8 +465,8 @@ def build_analyst_duckdb_snapshot(
             for silver_src_schema in ("main_silver", "main_silver_staging"):
                 # Discover conformed Silver unit-record tables in alphabetical order.
                 silver_tables = conn.execute(
+                    # Inspect the attached source catalog for conformed Silver tables.
                     "SELECT table_name FROM information_schema.tables "
-                    # Restrict catalog scan to the active source Silver schema.
                     "WHERE table_catalog = 'src' AND table_schema = ? ORDER BY table_name",
                     [silver_src_schema],
                 ).fetchall()
@@ -578,7 +581,7 @@ def materialize_workspace_sql_exports(
     export_prefix = f"{exports_dir.resolve().as_posix()}/"
     exported: list[Path] = []
     # Open read-only DuckDB connection and execute each discovered export script.
-    con = duckdb.connect(str(source_duckdb), read_only=True)
+    con = connect_duckdb(source_duckdb, read_only=True)
     try:
         for script_path in scripts:
             # Skip missing paths while rewriting container export paths to host directory.

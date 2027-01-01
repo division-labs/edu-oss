@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BI_ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +17,7 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 from superset.client import SupersetClient
 from superset.duckdb_snapshots import BI_DUCKDB, load_column_governance_descriptions
 
@@ -451,7 +453,7 @@ def _bi_has_non_null(schema_table: str, column: str, *, bi_duckdb: Path = BI_DUC
         return True
     try:
         # Open read-only connection and count non-null values in the target metric column.
-        con = duckdb.connect(str(bi_duckdb), read_only=True)
+        con = connect_duckdb(bi_duckdb, read_only=True)
         try:
             row = con.execute(f"SELECT COUNT({column}) FROM {schema_table}").fetchone()
             return bool(row and int(row[0]) > 0)
@@ -563,7 +565,62 @@ def register_certified_datasets(
     return datasets, analyst_dataset_ids
 
 
-def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
+def _resolve_latest_kpi_anchors(bi_duckdb: Path | None = None) -> tuple[str, int]:
+    """Dynamically resolve latest census `term_code` and `academic_year` from BI DuckDB.
+
+    Args:
+        bi_duckdb: Optional explicit BI DuckDB snapshot path overriding tier resolution.
+
+    Returns:
+        Tuple `(latest_term_code, latest_academic_year)` anchoring Tab 1 KPI callouts.
+    """
+    from eduoss.core.clients import connect_duckdb, resolve_analytics_duckdb_path
+
+    # Resolve target BI DuckDB snapshot path and initialize empty anchor accumulators.
+    target = bi_duckdb if bi_duckdb is not None else resolve_analytics_duckdb_path("bi")
+    latest_term = ""
+    latest_ay = 0
+    if target.is_file():
+        # Open the read-only BI snapshot to query live census term and academic year watermarks.
+        con = connect_duckdb(target, read_only=True)
+        try:
+            try:
+                # Query maximum census enrollment term code from the semantic KPI view.
+                r_t = con.execute(
+                    "SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'"
+                ).fetchone()
+                # Record the discovered census term code when non-empty.
+                if r_t and r_t[0]:
+                    latest_term = str(r_t[0])
+            except duckdb.Error:
+                # Ignore missing semantic view during partial bootstrap runs.
+                pass
+            try:
+                # Query maximum academic year present in the net tuition and aid mart.
+                r_ay = con.execute("SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid").fetchone()
+                if r_ay and r_ay[0] is not None:
+                    latest_ay = int(r_ay[0])
+            except duckdb.Error:
+                # Ignore missing net-tuition mart during partial bootstrap runs.
+                pass
+        finally:
+            # Always release read-only DuckDB handles before returning.
+            con.close()
+    # Fall back to environment overrides when the BI snapshot is absent or empty.
+    if not latest_term:
+        latest_term = os.getenv("EDUOSS_LATEST_CENSUS_TERM", "20253").strip() or "20253"
+    # Fall back to configured academic year override when mart_net_tuition_aid returned no anchor.
+    if latest_ay <= 0:
+        latest_ay = int(os.getenv("EDUOSS_LATEST_ACADEMIC_YEAR", "2025") or "2025")
+    return latest_term, latest_ay
+
+
+def build_tab1_enrollment_charts(
+    client: SupersetClient,
+    datasets: dict[str, int],
+    *,
+    bi_duckdb: Path | None = None,
+) -> dict[str, int]:
     """Provision Tab 1 (Enrollment & Census) KPI cards, bar charts, and census table.
 
     Args:
@@ -573,6 +630,7 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
     Returns:
         Mapping from Tab 1 chart key to provisioned Superset chart ID.
     """
+    latest_term, latest_ay = _resolve_latest_kpi_anchors(bi_duckdb)
     census_eq = _census_filter()
     latest_term_filter = [
         *census_eq,
@@ -583,7 +641,7 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
             # Anchor KPI total cards to Fall 2025 so cross-term trends stay readable.
             "subject": "term_code",
             "operator": "==",
-            "comparator": "20253",
+            "comparator": latest_term,
         },
     ]
     # Define shared enrollment, instructional SCH, and net tuition aggregate metrics.
@@ -592,7 +650,7 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
     m_net = _simple_metric("net_tuition_revenue", "SUM", "Net Tuition Revenue")
     # Provision headline KPI card for Fall 2025 unduplicated student-campus headcount.
     kpi_headcount = client.ensure_chart(
-        "Latest Fall Census Headcount (Term 20253)",
+        f"Latest Fall Census Headcount (Term {latest_term})",
         datasets["sem_enrollment_kpis"],
         "big_number_total",
         {
@@ -610,16 +668,16 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
                 "metrics": [m_hc],
                 "filters": [
                     {"col": "snapshot_type", "op": "==", "val": "census"},
-                    {"col": "term_code", "op": "==", "val": "20253"},
+                    {"col": "term_code", "op": "==", "val": latest_term},
                 ],
             }
         ],
         # Document official 10th-day census grain in chart metadata.
-        description="Official 10th-day census unduplicated headcount across all campuses for Fall 2025 (20253).",
+        description=f"Official 10th-day census unduplicated headcount across all campuses for Term {latest_term}.",
     )
     # Provision headline KPI card for Fall 2025 attempted instructional SCH.
     kpi_sch = client.ensure_chart(
-        "Latest Fall Instructional SCH (Term 20253)",
+        f"Latest Fall Instructional SCH (Term {latest_term})",
         datasets["sem_enrollment_kpis"],
         "big_number_total",
         {
@@ -637,23 +695,23 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
                 "metrics": [m_sch],
                 "filters": [
                     {"col": "snapshot_type", "op": "==", "val": "census"},
-                    {"col": "term_code", "op": "==", "val": "20253"},
+                    {"col": "term_code", "op": "==", "val": latest_term},
                 ],
             }
         ],
         # Document official 10th-day census attempted credit hours grain.
-        description="Official 10th-day census attempted student credit hours (SCH) for Fall 2025 (20253).",
+        description=f"Official 10th-day census attempted student credit hours (SCH) for Term {latest_term}.",
     )
     # Provision headline KPI card for Academic Year 2025 net tuition revenue.
     kpi_net_tuition = client.ensure_chart(
-        "Latest Official Net Tuition Revenue (AY 2025)",
+        f"Latest Official Net Tuition Revenue (AY {latest_ay})",
         datasets["mart_net_tuition_aid"],
         "big_number_total",
         {
             # Format net tuition revenue as whole USD dollars with methodology subheader.
             "viz_type": "big_number_total",
             "metric": m_net,
-            "subheader": "Gross Tuition minus Unfunded Institutional Discounts (AY 2025)",
+            "subheader": f"Gross Tuition minus Unfunded Institutional Discounts (AY {latest_ay})",
             "y_axis_format": "$,.0f",
             # Restrict headline financial KPI strictly to Academic Year 2025.
             "adhoc_filters": [
@@ -663,7 +721,7 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
                     # Filter academic_year equality to AY 2025.
                     "subject": "academic_year",
                     "operator": "==",
-                    "comparator": "2025",
+                    "comparator": str(latest_ay),
                 }
             ],
         },
@@ -671,11 +729,11 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
             {
                 # Mirror AY 2025 predicate in query_context for chart data API queries.
                 "metrics": [m_net],
-                "filters": [{"col": "academic_year", "op": "==", "val": 2025}],
+                "filters": [{"col": "academic_year", "op": "==", "val": latest_ay}],
             }
         ],
         # Describe NACUBO-aligned net tuition calculation on the chart card.
-        description="Official net tuition revenue for Academic Year 2025 after unfunded institutional discounts.",
+        description=f"Official net tuition revenue for Academic Year {latest_ay} after unfunded institutional discounts.",
     )
     # Provision multi-term stacked bar chart for census headcount by student campus.
     bar_headcount = client.ensure_chart(
@@ -1741,7 +1799,7 @@ def build_dashboard_position_json(
             "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5", "TAB-6"],
             "parents": ["ROOT_ID", "GRID_ID"],
         },
-        # Tab 1: Enrollment & Census (KPI strip + dual bars + control totals table)
+        # Tab 1
         "TAB-1": {
             "type": "TAB",
             "id": "TAB-1",
@@ -1785,7 +1843,7 @@ def build_dashboard_position_json(
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         f"CHART-{tbl_census}": _chart_node(tbl_census, 12, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-TBL"]),
-        # Tab 2: Retention & Equity Gaps (5-col equity chart + 7-col suppressed table)
+        # Tab 2
         "TAB-2": {
             "type": "TAB",
             "id": "TAB-2",
@@ -1806,7 +1864,7 @@ def build_dashboard_position_json(
         # Size Tab 2 panels at 5 columns (bar chart) and 7 columns (detail table).
         f"CHART-{t2_bar}": _chart_node(t2_bar, 5, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
         f"CHART-{t2_tbl}": _chart_node(t2_tbl, 7, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
-        # Tab 3: Course Bottlenecks & DFW (2 top charts + full-width course table)
+        # Tab 3
         "TAB-3": {
             "type": "TAB",
             "id": "TAB-3",
@@ -1837,7 +1895,7 @@ def build_dashboard_position_json(
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         f"CHART-{tbl_dfw}": _chart_node(tbl_dfw, 12, 46, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-BOT"]),
-        # Tab 4: Net Tuition & Aid (7-col revenue + 5-col donut over full-width rate trend)
+        # Tab 4
         "TAB-4": {
             "type": "TAB",
             "id": "TAB-4",
@@ -1868,7 +1926,7 @@ def build_dashboard_position_json(
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         f"CHART-{line_discount_rate}": _chart_node(line_discount_rate, 12, 44, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-BOT"]),
-        # Tab 5: Admissions & 6-Yr Grad (CDS funnel/rates over IPEDS completion charts)
+        # Tab 5
         "TAB-5": {
             "type": "TAB",
             "id": "TAB-5",
@@ -1909,7 +1967,7 @@ def build_dashboard_position_json(
             )
             for cid in t5_bot_charts
         },
-        # Tab 6: Planning & Refresh (2x2 grid for milestones, surveys, SLA, and calendar)
+        # Tab 6
         "TAB-6": {
             "type": "TAB",
             "id": "TAB-6",

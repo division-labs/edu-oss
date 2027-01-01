@@ -51,6 +51,9 @@ def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float
     return round(2.0 * r_miles * math.asin(math.sqrt(a)), 2)
 
 
+_PUBLIC_HTTP_SESSION = requests.Session()
+
+
 def default_fetch_json(url: str, params: dict[str, str], timeout: float) -> Any:
     """Execute one privacy-validated HTTP GET request returning parsed JSON.
 
@@ -63,7 +66,7 @@ def default_fetch_json(url: str, params: dict[str, str], timeout: float) -> Any:
         Decoded JSON payload from the response body.
     """
     safe_params = validate_public_query_params(params)
-    resp = requests.get(url, params=safe_params, timeout=timeout)
+    resp = _PUBLIC_HTTP_SESSION.get(url, params=safe_params, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
 
@@ -80,7 +83,7 @@ def default_post_json(url: str, payload: dict[str, Any], timeout: float) -> Any:
         Decoded JSON payload from the response body.
     """
     safe_payload = validate_bls_post_payload(payload)
-    resp = requests.post(url, json=safe_payload, timeout=timeout)
+    resp = _PUBLIC_HTTP_SESSION.post(url, json=safe_payload, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
 

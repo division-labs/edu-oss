@@ -13,8 +13,8 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import is_production_env
-from scripts.structured_log import get_logger, log_event
+from eduoss.core.env import is_production_env
+from eduoss.core.logging import get_logger, log_event
 from superset.client import SupersetClient
 from superset.duckdb_snapshots import resolve_analyst_access_policy
 
@@ -134,6 +134,96 @@ def filter_dean_role_permissions(
     return sorted(set(base_gamma + dean_ds_perm_ids))
 
 
+def build_scoped_rls_specs(
+    *,
+    datasets: dict[str, int],
+    college_scoped: dict[str, str],
+    roles_by_name: dict[str, int],
+    scoped_role_bindings: list[tuple[str, str, str]] | None = None,
+) -> list[tuple[str, str, int, int, str]]:
+    """Compile Superset RLS filter tuples from declarative `rls_scope` specs via `eduoss.authz.rls`.
+
+    Args:
+        datasets: Mapping of lowercase Superset dataset table names to dataset IDs.
+        college_scoped: Mapping of governed `<schema>.<table>` keys to RLS column names.
+        roles_by_name: Mapping of Superset role names to numeric Superset role IDs.
+        scoped_role_bindings: Optional explicit `(superset_role, rule_prefix, raw_scope)` triples.
+
+    Returns:
+        List of `(rule_name, description, dataset_id, role_id, sql_clause)` tuples for Superset RLS API.
+    """
+    from eduoss.authz.rls import parse_rls_scope
+
+    # Seed bindings from explicit caller tuples or default starter Engineering Dean scope.
+    bindings: list[tuple[str, str, str]] = (
+        list(scoped_role_bindings)
+        if scoped_role_bindings is not None
+        else [("EduOSS_Dean_ENG", "Dean_ENG", "college:ENG")]
+    )
+    # Dynamically append any custom scoped roles persisted in the live SQLite RBAC store.
+    if scoped_role_bindings is None:
+        try:
+            from eduoss.authz.store import DEFAULT_RBAC_DB_PATH, RbacPolicyStore
+
+            # Inspect persisted RBAC roles only when the store DB already exists on disk.
+            if DEFAULT_RBAC_DB_PATH.is_file():
+                store = RbacPolicyStore(DEFAULT_RBAC_DB_PATH)
+                for rdef in store.list_roles():
+                    # Skip unrestricted roles and the already-seeded default Dean role.
+                    scope = parse_rls_scope(rdef.permissions.data_perimeter.rls_scope)
+                    if not scope.is_restricted or rdef.role_id == "dean_eng_user":
+                        continue
+                    # Register custom scoped role bindings when a matching Superset role exists.
+                    sup_role = f"EduOSS_{rdef.role_id}"
+                    if sup_role in roles_by_name:
+                        bindings.append((sup_role, rdef.role_id, scope.raw))
+        except (OSError, ValueError, ImportError):
+            # Proceed cleanly with base bindings if the RBAC store is unavailable.
+            pass
+
+    # Compile SQL WHERE predicates for every bound Superset role and scoped dataset.
+    rls_specs: list[tuple[str, str, int, int, str]] = []
+    for sup_role_name, rule_prefix, raw_scope in bindings:
+        # Resolve the target Superset role ID and skip roles not provisioned in Superset.
+        role_id = roles_by_name.get(sup_role_name)
+        if role_id is None:
+            continue
+        # Parse declarative scope string and skip unrestricted roles safely.
+        scope_spec = parse_rls_scope(raw_scope)
+        if scope_spec.is_unrestricted:
+            continue
+        seen_rls_ds: set[int] = set()
+        # Attach canonical retention and bottleneck RLS filters first with stable rule names.
+        for tbl_name, rls_col, label in (
+            ("mart_ipeds_retention", "entry_college_code", "Retention"),
+            ("mart_course_bottlenecks", "college_code", "Bottlenecks"),
+        ):
+            # Compile SQL predicate and record rule tuple when dataset exists in Superset.
+            ds_id = datasets.get(tbl_name)
+            if ds_id is not None:
+                clause = scope_spec.sql_predicate(rls_col)
+                seen_rls_ds.add(ds_id)
+                # Append Superset RLS specification tuple for idempotent upsert.
+                rls_specs.append(
+                    (f"RLS_{rule_prefix}_{label}", f"Scope {sup_role_name} to {clause}", ds_id, role_id, clause)
+                )
+        # Attach dynamic RLS filters across every remaining college-scoped Gold/Semantic dataset.
+        for fq, rls_col in sorted(college_scoped.items()):
+            if not rls_col:
+                continue
+            tbl = fq.split(".", maxsplit=1)[-1]
+            # Avoid duplicate filters on datasets already covered by canonical rules above.
+            ds_id = datasets.get(tbl)
+            if ds_id is not None and ds_id not in seen_rls_ds:
+                seen_rls_ds.add(ds_id)
+                clause = scope_spec.sql_predicate(rls_col)
+                # Append dynamic per-table Superset RLS specification tuple.
+                rls_specs.append(
+                    (f"RLS_{rule_prefix}_{tbl}", f"Scope {sup_role_name} on {tbl} to {clause}", ds_id, role_id, clause)
+                )
+    return rls_specs
+
+
 def ensure_rls_personas(
     client: SupersetClient,
     datasets: dict[str, int],
@@ -193,7 +283,7 @@ def ensure_rls_personas(
         page += 1
 
     # Discover college-scoped models from the governance manifest for Dean RLS.
-    from scripts.governance_manifest import load_governance_manifest
+    from eduoss.contracts.governance import load_governance_manifest
 
     gov = load_governance_manifest()
     college_scoped = gov.get_college_scoped_models()
@@ -307,32 +397,14 @@ def ensure_rls_personas(
         .json()
         .get("result", [])
     }
-    # Define college-level RLS clauses restricting EduOSS_Dean_ENG strictly to ENG rows.
-    rls_specs = [
-        ("RLS_Dean_ENG_Retention", "Scope Engineering Dean to entry_college_code = 'ENG'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ENG"], "entry_college_code = 'ENG'"),
-        ("RLS_Dean_ENG_Bottlenecks", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
-    ]
-    # Append dynamic RLS clauses for additional college-scoped datasets from governance.
-    seen_rls_ds = {datasets["mart_ipeds_retention"], datasets["mart_course_bottlenecks"]}
-    for fq, rls_col in sorted(college_scoped.items()):
-        if not rls_col:
-            continue
-        # Resolve dataset ID for the unqualified table name if registered in Superset.
-        tbl = fq.split(".", maxsplit=1)[-1]
-        ds_id = datasets.get(tbl)
-        if ds_id is not None and ds_id not in seen_rls_ds:
-            seen_rls_ds.add(ds_id)
-            # Register regular ENG filter rule bound to the Dean role and RLS column.
-            rls_specs.append(
-                (
-                    f"RLS_Dean_ENG_{tbl}",
-                    f"Scope Engineering Dean on {tbl} to {rls_col} = 'ENG'",
-                    ds_id,
-                    # Bind rule to EduOSS_Dean_ENG role ID and ENG equality filter.
-                    roles_by_name["EduOSS_Dean_ENG"],
-                    f"{rls_col} = 'ENG'",
-                )
-            )
+    # Compile declarative college-level RLS clauses for starter and custom scoped Superset roles.
+    rls_specs = build_scoped_rls_specs(
+        datasets=datasets,
+        # Forward dynamic college-scoped models and discovered Superset role IDs.
+        college_scoped=college_scoped,
+        roles_by_name=roles_by_name,
+    )
+    # Upsert each compiled RLS rule idempotently against the Superset RLS API.
     for name, desc, tbl_id, role_id, clause in rls_specs:
         payload = {
             # Identify RLS filter name, description, and Regular filter mode.

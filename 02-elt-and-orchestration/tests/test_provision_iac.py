@@ -13,10 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.provision_schema import EduossProvisionConfig, load_provision_config, provision_to_env_overrides
-from scripts.render_provision_iac import main as render_main
-from scripts.render_provision_iac import render_all_iac
-from scripts.setup_center_node import (
+from eduoss.contracts.provision import EduossProvisionConfig, load_provision_config, provision_to_env_overrides
+from eduoss.ops.iac import main as render_main
+from eduoss.ops.iac import render_all_iac
+from eduoss.ops.center_node import (
     build_colima_start_command,
     check_disk_encryption_status,
     render_ollama_firewall_rules,
@@ -117,7 +117,7 @@ def test_setup_center_node_cross_platform_helpers(monkeypatch: pytest.MonkeyPatc
     assert ok is True and "On" in msg
 
     # macOS root/firewall-only guard never launches Colima under sudo
-    from scripts import setup_center_node as scn
+    from eduoss.ops import center_node as scn
 
     colima_calls: list[list[str]] = []
     monkeypatch.setattr(scn, "check_disk_encryption_status", lambda *_a, **_kw: (True, "FileVault is On."))

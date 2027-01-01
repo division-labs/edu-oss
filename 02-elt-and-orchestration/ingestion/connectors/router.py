@@ -12,6 +12,7 @@ References:
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import logging
@@ -27,19 +28,27 @@ from urllib.parse import quote_plus
 
 import dlt
 import duckdb
-import psycopg2
 from dlt.common.schema.typing import TSchemaContractDict, TSchemaEvolutionMode
 from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
-from psycopg2 import sql
 from pydantic import BaseModel, Field, model_validator
+
+from eduoss.core.clients import connect_duckdb
+
+_psycopg2: Any = None
+_pg_sql: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+    _pg_sql = importlib.import_module("psycopg2.sql")
+except ImportError:
+    _psycopg2 = None
+    _pg_sql = None
+psycopg2 = _psycopg2
+sql = _pg_sql
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 
-from structured_log import get_logger, log_event
+from eduoss.core.logging import get_logger, log_event
 
 ELT_RECOVERY_AUDIT_PATH = REPO_ROOT / "data" / "audit" / "elt_recovery_audit.jsonl"
 _RECOVERY_LOGGER = get_logger("eduoss.elt.recovery")
@@ -173,12 +182,7 @@ def get_connector_secret(key: str, default: str = "") -> str:
     Returns:
         Resolved secret string value.
     """
-    # Ensure `scripts/` is on `sys.path` when connectors run outside repo root.
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    # Delegate fail-closed `<KEY>_FILE` vs env lookup to shared `runtime_secrets`.
-    from runtime_secrets import get_secret
+    from eduoss.core.secrets import get_secret
 
     return get_secret(key, default)
 
@@ -189,11 +193,7 @@ def get_ods_pg_connect_kwargs() -> dict[str, Any]:
     Returns:
         Dictionary of ``psycopg2`` connection arguments (host, port, dbname, user, password, sslmode).
     """
-    # Ensure `scripts/` is on `sys.path` to load shared secret and Postgres kwargs helpers.
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs, get_secret
+    from eduoss.core.secrets import get_pg_connect_kwargs, get_secret
 
     # Start from local `SIS_POSTGRES_*` connection defaults and overlay `ODS_POSTGRES_*` overrides.
     kwargs: dict[str, Any] = dict(get_pg_connect_kwargs())
@@ -256,13 +256,7 @@ IngestionTier = Literal[1, 2, 3]
 class LoggerLike(Protocol):
     """Minimal structured logger interface compatible with Dagster AssetExecutionContext.log."""
 
-    def info(self, msg: object) -> None:
-        """Emit an informational log message.
-
-        Args:
-            msg: Structured or string log message object.
-        """
-        ...
+    def info(self, msg: object) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -314,6 +308,7 @@ def _make_unimplemented_connector(erp: str) -> CampusConnectorFn:
     hint = _DEFAULT_ISSUE_HINTS.get(erp, "M0.2.3")
 
     def _unimplemented(config: ConnectorConfig) -> Mapping[str, object]:
+        # Surface actionable registration guidance if an unknown/unwired ERP is invoked.
         """Raise ``NotImplementedError`` describing the unimplemented campus connector.
 
         Args:
@@ -322,7 +317,6 @@ def _make_unimplemented_connector(erp: str) -> CampusConnectorFn:
         Raises:
             NotImplementedError: Always raised when invoked before registration.
         """
-        # Surface actionable registration guidance if an unknown/unwired ERP is invoked.
         raise NotImplementedError(
             f"Campus connector for SOURCE_ERP={config.source_erp!r} (tier={config.ingestion_tier}, "
             f"target={config.ingestion_target}) is scheduled in {hint}; register a custom extractor "
@@ -381,8 +375,8 @@ def get_campus_connector(source_erp: str) -> CampusConnectorFn:
 
 
 def _register_builtin_connectors() -> None:
-    """Register built-in SQL ERP, Workday/CSV, and Ellucian Ethos connectors."""
     # Defer imports until registry initialization so sub-modules can import `router` cleanly.
+    """Register built-in SQL ERP, Workday/CSV, and Ellucian Ethos connectors."""
     from ingestion.connectors.ethos import register_ethos_connector
     from ingestion.connectors.rest_external import register_csv_connector
     from ingestion.connectors.sql_sis import register_sql_sis_connectors
@@ -413,6 +407,7 @@ class ConnectorConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_combinations(self) -> ConnectorConfig:
+        # Prevent campus deployments from accidentally pointing at the synthetic generator.
         """Enforce mutual consistency between ``source_mode`` and ``source_erp``.
 
         Returns:
@@ -421,7 +416,6 @@ class ConnectorConfig(BaseModel):
         Raises:
             ValueError: If ``campus`` mode uses ``synthetic`` ERP or vice versa.
         """
-        # Prevent campus deployments from accidentally pointing at the synthetic generator.
         if self.source_mode == "campus" and self.source_erp == "synthetic":
             # Reject mismatched `SOURCE_ERP` when running in synthetic mode.
             raise ValueError(
@@ -711,7 +705,7 @@ def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_nam
         # Table or `_ods_source_load_id` column missing on initial sync -> full replace.
         return None
     # Open DuckDB read-only to read the high-watermark before launching dlt write pipeline.
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Query max mirrored `_ods_source_load_id`; falls back to None if missing.
         row = con.execute(
@@ -733,6 +727,7 @@ def _iter_postgres_ods_table(
     since_dlt_load_id: str | None = None,
     batch_size: int = 10_000,
 ) -> Iterator[list[dict[str, object]]]:
+    # Build identifier-safe `psycopg2.sql` SELECT filtered by `_dlt_load_id` when incremental.
     """Stream rows from a Server 1 PostgreSQL ODS table in bounded batches.
 
     Args:
@@ -747,7 +742,6 @@ def _iter_postgres_ods_table(
         Lists of row dictionaries with ``_ods_source_load_id`` and
         ``_ods_source_row_id`` lineage columns attached.
     """
-    # Build identifier-safe `psycopg2.sql` SELECT filtered by `_dlt_load_id` when incremental.
     if since_dlt_load_id is not None:
         query: sql.Composed = sql.SQL('SELECT * FROM {}.{} WHERE "_dlt_load_id" > %s').format(
             # Safely quote ODS schema and table identifiers for parameterized query.
@@ -797,6 +791,7 @@ def _iter_postgres_ods_table(
 
 
 def _get_pg_table_columns(conn: psycopg2.extensions.connection, ods_schema: str, table_name: str) -> set[str]:
+    # Query `information_schema.columns` so dynamic column alignment matches ODS schema.
     """Query lowercase column names for ``ods_schema.table_name`` from Postgres catalogs.
 
     Args:
@@ -807,14 +802,15 @@ def _get_pg_table_columns(conn: psycopg2.extensions.connection, ods_schema: str,
     Returns:
         Set of lowercase column names (empty if cursor mocks omit ``fetchall``).
     """
-    # Query `information_schema.columns` so dynamic column alignment matches ODS schema.
+    # Query PostgreSQL information_schema for existing column names on the target ODS table.
     with conn.cursor() as cur:
-        cur.execute(  # Parameterize schema/table filter against Postgres catalog view.
+        cur.execute(
             """
             SELECT column_name
             FROM information_schema.columns
             WHERE table_schema = %s AND table_name = %s;
             """,
+            # Bind schema and table name as parameterized SQL arguments.
             (ods_schema, table_name),
         )
         # Normalize column identifiers to lowercase for case-insensitive matching.

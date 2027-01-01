@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 import requests
 from dotenv import load_dotenv
 from pydantic import ValidationError
@@ -48,14 +49,14 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import SharedFrappeClient
-from scripts.api_contracts import (
+from eduoss.contracts.api import (
     EduAiEscalateRequest,
     EduAiFeedbackRequest,
     EduAiQueryRequest,
     format_validation_error,
 )
-from scripts.rbac_store import RbacPolicyStore
-from scripts.statutory_vault import (
+from eduoss.authz.store import RbacPolicyStore
+from eduoss.governance.statutory_vault import (
     DEFAULT_PLATFORM_STATUS_PATH,
     DEFAULT_RESTATEMENT_LEDGER_PATH,
     DEFAULT_VAULT_MIRROR_DIR,
@@ -68,8 +69,9 @@ from scripts.statutory_vault import (
     load_platform_status,
     validate_and_record_restatement,
 )
-from structured_log import append_compact_trace
-from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
+from eduoss.core.logging import append_compact_trace
+from eduoss.core.urls import resolve_internal_service_url
+from eduoss.core.env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 COOKBOOK_MOD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py"
@@ -142,22 +144,19 @@ def _acquire_cookbook_lock(rel_path: str, actor: str, *, now: float | None = Non
 def _release_cookbook_lock(rel_path: str, actor: str, *, force: bool = False) -> dict[str, object]:
     """Release an active Cookbook edit lock held by `actor` (or any holder when `force=True`)."""
     return COOKBOOK_STORE.release_lock(rel_path, actor, force=force)
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from http_security import sanitize_header_pair, sanitize_header_value, sanitize_request_id
-from runtime_secrets import get_secret
-from structured_log import bound_request_id, get_logger, get_request_id, log_event, set_request_id
+from eduoss.core.http_security import sanitize_header_pair, sanitize_header_value, sanitize_request_id
+from eduoss.core.secrets import get_secret
+from eduoss.core.logging import bound_request_id, get_logger, get_request_id, log_event, set_request_id
 
 LOGGER = get_logger("eduoss.eduai")
-FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+FRAPPE_URL = resolve_internal_service_url("frappe")
 FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", FRAPPE_URL).rstrip("/")
 FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", f"{FRAPPE_PUBLIC_ORIGIN}/cookbook").rstrip("/")
-SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_URL = resolve_internal_service_url("superset")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
-OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+OPENMETADATA_URL = resolve_internal_service_url("openmetadata")
 OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", OPENMETADATA_URL).rstrip("/")
 MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://minio:9001").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_ledger.jsonl"
@@ -246,9 +245,11 @@ def _load_oidc_group_role_map() -> dict[str, str]:
                     # Skip malformed non-dict office entries safely.
                     if not isinstance(off, dict):
                         continue
-                    # Route dean-scoped database roles to dean persona and others to IR analyst.
-                    pg_role = str(off.get("pgbouncer_role") or "").strip().lower()
-                    target = "dean_eng_user" if "dean" in pg_role else "ir_analyst_user"
+                    # Resolve office target role dynamically from office spec, defaulting to admin.
+                    target = str(
+                        off.get("role_id") or off.get("office_id") or off.get("pgbouncer_role") or "admin"
+                    ).strip().lower()
+                    # Bind each configured OIDC group for this office unless overridden explicitly.
                     for grp in off.get("oidc_groups") or []:
                         cleaned = str(grp).strip().lower()
                         # Preserve higher-precedence explicit role overrides already in `merged`.
@@ -1320,29 +1321,23 @@ def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
     Returns:
         Tuple of `(steward_key, frappe_agent_group)`.
     """
-    s = sql.lower()
+    from eduoss.contracts.governance import resolve_owner_for_sql
     # Route curriculum/DFW bottleneck queries to Provost Academic Affairs.
-    if "mart_course_bottlenecks" in s:
-        return "Provost_Academic_Affairs", "ir-steward-curriculum"
+    from frappe_webhook_router import resolve_queue_for_steward
+
     # Route census, enrollment KPI, and calendar queries to the University Registrar.
-    if "mart_census_control_totals" in s or "sem_enrollment_kpis" in s or "dim_academic_calendar" in s:
-        return "University_Registrar", "ir-steward-registrar"
-    # Route net tuition/aid queries to CFO Budget & Finance.
-    if "mart_net_tuition_aid" in s:
-        return "CFO_Budget", "ir-core-analytics"
-    # Default remaining semantic/gold drafts to the IR Director core analytics queue.
-    return "IR_Director", "ir-core-analytics"
+    owner = resolve_owner_for_sql(sql)
+    return owner, resolve_queue_for_steward(owner)
 
 
-FRAPPE_ROLE_EMAILS: dict[str, str] = {
-    "admin": "admin@eduoss.local",
-    "provost_user": "provost_user@eduoss.local",
-    "dean_eng_user": "dean_eng_user@eduoss.local",
-    "ir_analyst_user": "ir_analyst@eduoss.local",
-}
-
-
-def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
+def _submit_to_frappe(
+    role: str,
+    question: str,
+    sql: str,
+    superset_url: str | None = None,
+    *,
+    caller_email: str = "",
+) -> tuple[str, str]:
     """Create a Frappe Helpdesk steward verification ticket for an EduAI sandbox query.
 
     Args:
@@ -1356,7 +1351,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     """
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
-    from scripts.service_urls import resolve_service_url
+    from eduoss.core.urls import resolve_service_url
 
     # Initialize the shared Frappe client and resolve the human-readable steward title.
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
@@ -1373,7 +1368,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     q_snip = (question or "Sandbox Query")[:48]
     # Map EduAI role to a seeded Frappe Contact/User email so `raised_by` passes
     # Frappe's DocType Link/Email validation.
-    raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    raised_by = _get_rbac_store().resolve_caller_email(role, caller_email=caller_email)
     # Render a deliverable-first TipTap HTML verification brief including the draft SQL.
     description = render_ticket_brief_html(
         summary="An EduAI sandbox query was submitted for Domain Steward verification prior to distribution.",
@@ -1438,6 +1433,7 @@ def _submit_cookbook_cycle_to_frappe(
     Returns:
         Tuple of `(frappe_ticket_id, frappe_ticket_url)`.
     """
+    resolved_actor = _get_rbac_store().resolve_caller_email(role, caller_email=actor_email)
     return _cookbook_api.submit_cookbook_cycle_to_frappe(
         # Identify target SOP template path, display title, planning cycle, and checklist steps.
         page_path,
@@ -1447,13 +1443,13 @@ def _submit_cookbook_cycle_to_frappe(
         # Forward exact template provenance and verified actor metadata.
         template_sha256=template_sha256,
         template_revision=template_revision,
-        actor_email=actor_email,
+        actor_email=resolved_actor,
         role=role,
         # Forward active Frappe/Cookbook origin bindings and role-email map.
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
-        role_emails=FRAPPE_ROLE_EMAILS,
+        role_emails={role: resolved_actor},
         # Forward optional typed Frappe queue, priority, and SOP spec ID overrides.
         frappe_queue=frappe_queue,
         priority=priority,
@@ -1472,23 +1468,15 @@ def _projects_rbac_level(email: str, role: str) -> str:
         Console access level (`none`, `read`, `write_trigger`, or `admin`).
     """
     try:
-        store = _get_rbac_store()
-        eff = store.resolve_effective_access(email=email or role, groups=[role] if role else [])
+        eff = _get_rbac_store().resolve_access_for_caller(email=email, role=role)
         lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
         # Honor explicit `none` policies for matched roles so Provost/Dean stay restricted.
-        if lvl in {"none", "read", "write_trigger", "admin"} and (eff.role_ids or lvl != "none"):
+        if eff.is_active and lvl in {"none", "read", "write_trigger", "admin"}:
             return lvl
     except (OSError, ValueError, RuntimeError):
         pass
     # Fall back to canonical static defaults when the RBAC policy store is unavailable.
-    if role == "admin":
-        return "admin"
-    if role == "ir_analyst_user":
-        return "write_trigger"
-    # Auditors receive read-only inspection while Provost/Dean default to no access.
-    if role == "internal_auditor":
-        return "read"
-    return "none"
+    return "admin" if role == "admin" else "none"
 
 
 def _projects_ctx() -> _projects_api.ProjectsContext:
@@ -1534,7 +1522,7 @@ def _cookbook_ctx() -> _cookbook_api.CookbookContext:
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
-        role_emails=FRAPPE_ROLE_EMAILS,
+        role_emails={},
         # Pass structured logger, calendar provider, and cycle submission hook.
         logger=LOGGER,
         calendar_provider=get_institutional_calendar_context,
@@ -2314,7 +2302,7 @@ def get_institutional_calendar_context(
     if db_candidate.is_file():
         # Open DuckDB with `read_only=True` so portal reads never contend for write
         # locks with Superset or dbt/Dagster pipeline runs.
-        con = duckdb.connect(str(db_candidate), read_only=True)
+        con = connect_duckdb(db_candidate, read_only=True)
         try:
             # Probe `information_schema.tables` before querying so partial builds
             # degrade gracefully instead of raising `CatalogException`.
@@ -2799,6 +2787,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _resolve_role(self) -> str:
+        # Role is enforced server-side from verified IdP/proxy/PDP assertions, never user-selectable.
         """Resolve verified server-side RBAC role from PDP or OIDC proxy assertions.
 
         Returns:
@@ -2828,9 +2817,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
             ident = self.headers.get(hdr_name, "").strip().lower()
             if ident and ident in OIDC_IDENTITY_ROLE_MAP:
                 return OIDC_IDENTITY_ROLE_MAP[ident]
-        # Accept standalone PDP role header when allowlisted, otherwise use default demo role.
-        if pdp_role in ALLOWED_ROLES:
-            return pdp_role
+        # Accept standalone PDP role header when allowlisted or recognized by `resolve_role_rls_scope`.
+        if pdp_role:
+            from eduoss.authz.rls import resolve_role_rls_scope
+
+            # Allow custom campus roles persisted in the RBAC store alongside built-in defaults.
+            known_pdp, _ = resolve_role_rls_scope(pdp_role)
+            if pdp_role in ALLOWED_ROLES or known_pdp:
+                return pdp_role
         return DEFAULT_ROLE
 
     def _is_standup_mode(self) -> bool:
@@ -2973,10 +2967,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # Return RBAC-gated statutory filing vault manifests and recent restatement ledger entries.
         if api_path == "/api/statutory-vault/status":
             # Restrict statutory vault inspection to stewards, IR analysts, and executive leadership.
-            if role not in {"admin", "ir_analyst_user", "provost_user"}:
+            from eduoss.authz.store import check_permission
+
+            eff = _get_rbac_store().resolve_access_for_caller(email=self._resolve_user_email(), role=role)
+            can_dl = role == "admin" or check_permission(eff, "workflow:statutory_download")[0] or check_permission(eff, "workflow:statutory_approve")[0]
+            if not can_dl:
                 # Emit HTTP 403 JSON error for non-governance callers.
                 self._send_bytes(
-                    b'{"error":"Statutory filing vault requires admin, IR analyst, or executive access."}',
+                    b'{"error":"Statutory filing vault requires statutory_download, statutory_approve, or admin access."}',
                     "application/json",
                     # Deny callers outside the governance and leadership roles.
                     HTTPStatus.FORBIDDEN,
@@ -2994,7 +2992,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
                 ),
                 "restatements": list_recent_restatements(ledger_path),
-                "can_dual_approve": role in {"admin", "ir_analyst_user"},
+                "can_dual_approve": role == "admin" or check_permission(eff, "workflow:restatement_dual_approve")[0],
             }
             # Emit JSON summary for vault status consumers.
             self._send_bytes(json.dumps(vault_payload, default=str).encode("utf-8"), "application/json")
@@ -3074,15 +3072,28 @@ class AssistantHandler(BaseHTTPRequestHandler):
             payload: Escalation payload containing `sql`.
             question: Original user natural-language question.
         """
+        from eduoss.authz.store import check_permission
+
         sql = str(payload.get("sql", ""))
         mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
+        caller_email = self._resolve_user_email()
         try:
             # Verify SQL passes role/FERPA AST rules, then create Superset query + Frappe ticket.
             mod["validate_role_scoped_sql"](sql, role=role)
             superset_url = _create_superset_sandbox_query(role, question, sql)
-            ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
+            ticket_id, steward = _submit_to_frappe(
+                # Submit the escalation ticket with Superset sandbox link and caller attribution.
+                role,
+                question,
+                sql,
+                # Forward sandbox URL and resolved email to the Helpdesk integration.
+                superset_url=superset_url,
+                caller_email=caller_email,
+            )
             # Route Agents to the Helpdesk Desk ticket view and Customers to the v16 /help/my-tickets view.
-            ticket_prefix = "/helpdesk/tickets" if role in {"admin", "ir_analyst_user"} else "/help/my-tickets"
+            eff = _get_rbac_store().resolve_access_for_caller(email=caller_email, role=role)
+            is_agent = role == "admin" or check_permission(eff, "console:helpdesk:write_trigger")[0]
+            ticket_prefix = "/helpdesk/tickets" if is_agent else "/help/my-tickets"
             ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}{ticket_prefix}/{ticket_id}"
             # Serialize ticket + Superset sandbox links for the EduAI escalation card.
             out = json.dumps(
@@ -3332,10 +3343,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # POST Route 6a: Validate two-principal RBAC dual-control restatement and append hash-chained ledger proof.
         if api_post_path == "/api/restatement/approve":
             # Gate restatement sign-off strictly to authorized steward and IR analyst roles.
-            if role not in {"admin", "ir_analyst_user"}:
+            from eduoss.authz.store import check_permission
+
+            eff = _get_rbac_store().resolve_access_for_caller(email=self._resolve_user_email(), role=role)
+            if role != "admin" and not check_permission(eff, "workflow:restatement_dual_approve")[0]:
                 # Reject unauthorized callers with HTTP 403 before parsing restatement fields.
                 self._send_bytes(
-                    b'{"error":"Dual-control restatement requires an authorized Data Steward or IR Analyst role."}',
+                    b'{"error":"Dual-control restatement requires restatement_dual_approve or admin access."}',
                     "application/json",
                     # Deny caller lacking steward or IR analyst role.
                     HTTPStatus.FORBIDDEN,

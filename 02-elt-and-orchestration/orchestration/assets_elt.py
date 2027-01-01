@@ -8,13 +8,14 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
 import requests
 from dagster import AssetExecutionContext, AssetKey, asset
 from dagster_dbt import DagsterDbtTranslator, DagsterDbtTranslatorSettings, DbtCliResource, dbt_assets
 
 from orchestration.context import REPO_ROOT, _duckdb_path, _existing_gold_tables, dbt_project
-from runtime_secrets import get_secret
+from eduoss.core.clients import connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_internal_service_url
+from eduoss.core.secrets import get_secret
 
 
 @asset(group_name="bronze_ingestion")
@@ -35,15 +36,15 @@ def sis_and_external_bronze(context: AssetExecutionContext) -> str:
     # Log resolved schema, source mode, ERP adapter, and ingestion tier summary.
     context.log.info(
         f"Loaded Bronze schema '{result.raw_schema}' "
+        # Record active mode, ERP adapter, ingestion target, and tier for run observability.
         f"(mode={result.source_mode}, erp={result.source_erp}, "
-        # Include resolved ingestion target and active data tier.
         f"target={result.ingestion_target}, tier={result.ingestion_tier})."
     )
     return result.as_asset_value()
 
 
 class _EduOssDbtTranslator(DagsterDbtTranslator):
-    """Map dbt Bronze sources onto upstream ingestion Dagster asset keys."""
+    """Map dbt Bronze sources onto `sis_and_external_bronze` or `public_enrichment_bronze` so dbt never races upstream loads."""
 
     def get_asset_key(self, dbt_resource_props: dict[str, object]) -> AssetKey:
         """Resolve a dbt resource node to its Dagster ``AssetKey``.
@@ -115,8 +116,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
 
     import pyarrow.parquet as pq
 
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from runtime_secrets import get_minio_client
+    from eduoss.core.secrets import get_minio_client
 
     # Discover materialized Gold tables and initialize MinIO destination bucket.
     duckdb_path = _duckdb_path()
@@ -129,7 +129,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
 
     # Open DuckDB read-only and stream each Gold mart into MinIO as Zstd Parquet.
     exported = 0
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Iterate sorted Gold marts so export ordering is deterministic.
         for mart in sorted(available_gold):
@@ -192,8 +192,8 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
     # Log evaluation metrics, fairness parity, and artifact publication flags.
     context.log.info(
         f"XGBoost DFW scoring run={metrics.run_id} rows={metrics.row_count} "
+        # Report ROC-AUC, Brier calibration, Fairlearn parity diff, and artifact sink flags.
         f"roc_auc={metrics.roc_auc} brier={metrics.brier_score} "
-        # Include demographic parity diff and MLflow/MinIO logging status.
         f"dp_diff={metrics.demographic_parity_diff} mlflow={metrics.mlflow_logged} minio={metrics.minio_logged}"
     )
     return f"ml_scored:{metrics.run_id}"
@@ -244,7 +244,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")
 
     try:
-        from scripts.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
+        from eduoss.governance.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
 
         # Update platform status JSON used by the Portal header and campus clock.
         status_summary = build_platform_status_from_lakehouse(_duckdb_path())
@@ -267,9 +267,9 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
             context.log.warning(f"Tabularis mirror sync hook skipped ({exc}).")
 
     # Probe Superset health and pre-warm chart data endpoints in Redis if online.
-    superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    superset_url = resolve_internal_service_url("superset")
     try:
-        health = requests.get(f"{superset_url}/health", timeout=3)
+        health = get_http_session().get(f"{superset_url}/health", timeout=3)
         if health.ok:
             # Authenticate and request up to 50 chart definitions to warm query cache.
             client = SupersetClient(
@@ -306,9 +306,9 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
         Sync status string (``"openmetadata_synced"`` or ``"openmetadata_skipped"``).
     """
     # Check OpenMetadata API reachability; skip or raise depending on OM_STRICT_SYNC.
-    om_url = os.getenv("OPENMETADATA_API_URL", "http://localhost:8585/api/v1").rstrip("/")
+    om_url = resolve_internal_service_url("openmetadata_api")
     try:
-        health = requests.get(f"{om_url}/system/version", timeout=5)
+        health = get_http_session().get(f"{om_url}/system/version", timeout=5)
         health.raise_for_status()
     # Handle unreachable OpenMetadata gracefully unless OM_STRICT_SYNC is enabled.
     except requests.RequestException as exc:
@@ -340,8 +340,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     Returns:
         Summary marker string containing the count of archived export artifacts.
     """
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from runtime_secrets import get_minio_client
+    from eduoss.core.secrets import get_minio_client
 
     # Inspect materialized Gold marts to determine which statutory packages can run.
     available_gold = _existing_gold_tables(_duckdb_path())
@@ -406,7 +405,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
 
     if artifacts:
-        from scripts.statutory_vault import (
+        from eduoss.governance.statutory_vault import (
             # Import statutory vault publisher and Portal status persistence helpers.
             build_platform_status_from_lakehouse,
             publish_statutory_filing_vault,
@@ -450,8 +449,8 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     Returns:
         Summary string containing the count of audited EduAI ledger entries.
     """
-    from scripts.compliance_audit_report import generate_compliance_report
-    from scripts.runtime_secrets import get_minio_client
+    from eduoss.governance.compliance_audit import generate_compliance_report
+    from eduoss.core.secrets import get_minio_client
 
     # Render quarterly JSON and Markdown compliance reports on disk.
     json_path, md_path, report = generate_compliance_report()
@@ -488,8 +487,8 @@ def program_review_packets(context: AssetExecutionContext) -> str:
     Returns:
         Summary marker string with the count of rendered department packets.
     """
-    from scripts.render_program_review import generate_program_review_packets
-    from scripts.runtime_secrets import get_minio_client
+    from eduoss.governance.program_review import generate_program_review_packets
+    from eduoss.core.secrets import get_minio_client
 
     # Resolve output directory, optional MLflow summary path, and HTML-only toggle.
     output_dir = Path(os.getenv("EDUOSS_PROGRAM_REVIEW_DIR", str(REPO_ROOT / "data" / "program_reviews")))

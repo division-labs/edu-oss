@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
@@ -44,7 +44,7 @@ def _validate_nsc_field(value: object, *, name: str, max_len: int, pattern: re.P
     return s
 
 
-def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20203") -> str:
+def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "") -> str:
     """Select the default 6-year UG fall cohort term present in Silver cohort entries.
 
     Args:
@@ -55,22 +55,39 @@ def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str 
         Five-digit fall cohort term code (preferring ``"20203"`` when present).
     """
     # Query Silver UG fall cohort terms in read-only DuckDB mode.
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
+        # Prefer `dim_academic_calendar` so fall cohort selection stays calendar-neutral.
+        has_cal = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
+        ).fetchone()
+        # Query earliest UG fall cohort start date when the academic calendar table exists.
+        if has_cal and int(has_cal[0]) > 0:
+            # Join Silver entry cohorts against calendar dates filtered strictly to FALL terms.
+            rows = con.execute(
+                """
+                SELECT DISTINCT ce.cohort_term_code, MIN(cal.calendar_date) AS term_start
+                FROM main_silver.int_cohort_entry AS ce
+                INNER JOIN main_gold.dim_academic_calendar AS cal
+                    ON ce.cohort_term_code = cal.term_code
+                WHERE ce.career_code = 'UG'
+                  AND UPPER(COALESCE(cal.term_season_name, '')) = 'FALL'
+                GROUP BY ce.cohort_term_code
+                ORDER BY term_start ASC
+                """
+            ).fetchall()
+            # Return the earliest available fall cohort term for longitudinal 6-year tracking.
+            if rows:
+                return str(rows[0][0])
         # Look up the newest fall UG cohort term code (`YYYY3`).
         row = con.execute(
-            "SELECT MAX(cohort_term_code) FROM main_silver.int_cohort_entry "
-            "WHERE career_code = 'UG' AND cohort_term_code LIKE '%3'"
+            "SELECT MIN(cohort_term_code) FROM main_silver.int_cohort_entry WHERE career_code = 'UG'"
         ).fetchone()
         # Require at least a 2020+ fall cohort before probing for the 6-yr `20203` anchor.
-        if row and row[0] and int(str(row[0])[:4]) >= 2020:
+        if row and row[0]:
             # Prefer a 6-year UG cohort (e.g., 20203) when available; otherwise fall back safely
-            has_20203 = con.execute(
-                "SELECT 1 FROM main_silver.int_cohort_entry "
-                "WHERE cohort_term_code = '20203' AND career_code = 'UG' LIMIT 1"
-            ).fetchone()
-            # Return `20203` if populated, else the latest UG fall cohort term.
-            return "20203" if has_20203 else str(row[0])
+            return str(row[0])
         return fallback
     finally:
         con.close()
@@ -102,8 +119,8 @@ def generate_nsc_request_file(
         cohort_term_code or os.getenv("NSC_COHORT_TERM_CODE") or _resolve_default_cohort_term(duckdb_path),
         name="cohort_term_code",
         # Reject non-5-digit term codes before formatting the fixed-width NSC header.
-        max_len=6,
-        pattern=re.compile(r"\d{5}"),
+        max_len=12,
+        pattern=re.compile(r"[A-Za-z0-9_-]{3,12}"),
     )
     # Zero-pad 6-to-8-digit institutional OPEID to the 8-byte NSC header field width.
     resolved_opeid = _validate_nsc_field(
@@ -125,8 +142,44 @@ def generate_nsc_request_file(
 
     # Open read-only DuckDB connection and query Silver UG cohort with FERPA opt-out filter.
     limit_clause = f"LIMIT {int(row_limit)}" if row_limit is not None else ""
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
+        # Prefer the ERP-agnostic staged student view when present, else fall back to raw SIS identity.
+        has_stg = con.execute(
+            # Check information_schema for the conformed Silver staging students view.
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_silver_staging' AND table_name = 'stg_sis__students'"
+        ).fetchone()
+        # Select staging students when available, falling back to raw SIS identity table.
+        student_rel = (
+            # Choose conformed Silver staging table when materialized by dbt.
+            "main_silver_staging.stg_sis__students"
+            if (has_stg and int(has_stg[0]) > 0)
+            else "raw_sis.sis_person_identity"
+        )
+        # Derive the NSC search-begin YYYYMMDD date dynamically from `dim_academic_calendar`.
+        search_begin = ""
+        has_cal = con.execute(
+            # Probe whether `dim_academic_calendar` is materialized in this lakehouse build.
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
+        ).fetchone()
+        if has_cal and int(has_cal[0]) > 0:
+            # Fetch the earliest calendar date for the selected cohort term code.
+            sb_row = con.execute(
+                # Format the term start date into NSC's required YYYYMMDD string layout.
+                "SELECT STRFTIME(MIN(calendar_date), '%Y%m%d') "
+                "FROM main_gold.dim_academic_calendar WHERE term_code = ?",
+                [resolved_term],
+            ).fetchone()
+            # Record formatted YYYYMMDD begin date when calendar lookup succeeds.
+            if sb_row and sb_row[0]:
+                search_begin = str(sb_row[0])
+        # Fall back to extracting a 4-digit year from `resolved_term` if calendar dates are absent.
+        if not search_begin:
+            yr_match = re.search(r"(19|20)\d{2}", resolved_term)
+            search_begin = f"{yr_match.group(0)}0825" if yr_match else "20200825"
+
         # Join Silver cohort entries with raw identity, strictly excluding FERPA opt-outs.
         rows = con.execute(
             f"""
@@ -135,10 +188,10 @@ def generate_nsc_request_file(
                 pi.legal_first_name,
                 pi.legal_last_name,
                 STRFTIME(pi.birth_date, '%Y%m%d') AS dob_yyyymmdd,
-                ? || '0825' AS search_begin_yyyymmdd,
+                ? AS search_begin_yyyymmdd,
                 CAST(pi.person_id AS VARCHAR) AS requester_return_field
             FROM main_silver.int_cohort_entry AS ce
-            INNER JOIN raw_sis.sis_person_identity AS pi
+            INNER JOIN {student_rel} AS pi
                 ON ce.person_id = pi.person_id
             WHERE ce.cohort_term_code = ?
               AND pi.has_ferpa_directory_opt_out IS FALSE
@@ -146,7 +199,7 @@ def generate_nsc_request_file(
             {limit_clause}
             """,
             # Bind 4-digit cohort year for search-begin date and full term code filter.
-            [resolved_term[:4], resolved_term],
+            [search_begin, resolved_term],
         ).fetchall()
     finally:
         con.close()
@@ -186,7 +239,7 @@ def validate_nsc_return_file(duckdb_path: Path = DUCKDB_PATH) -> Path:
     """
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     # Read staged NSC StudentTracker return outcomes from DuckDB.
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Query staged NSC outcomes table before closing read-only DuckDB connection.
         rows = con.execute(

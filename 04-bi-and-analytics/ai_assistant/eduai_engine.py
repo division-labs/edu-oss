@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import duckdb
+from eduoss.core.clients import connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 import requests
 import sqlglot
 from dotenv import load_dotenv
@@ -28,7 +30,7 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SELF_DIR = str(Path(__file__).resolve().parent)
-for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts"), _SELF_DIR):
+for _p in (str(REPO_ROOT), _SELF_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -55,12 +57,18 @@ from mlflow_genai import (
     set_span_token_usage,
 )
 from prompt_registry import get_prompt_catalog
-from scripts.governance_manifest import (
+from eduoss.authz.rls import (
+    DEFAULT_ROLE_RLS_SCOPES,
+    RlsScopeSpec,
+    parse_rls_scope,
+    resolve_role_rls_scope,
+)
+from eduoss.contracts.governance import (
     GlossaryTermSpec,
     load_classification_taxonomy,
     load_governance_manifest,
 )
-from structured_log import append_compact_trace, get_logger, log_event
+from eduoss.core.logging import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
 EDUAI_TRACE_PATH = Path(
@@ -94,7 +102,7 @@ def _emit_eduai_trace(
         append_compact_trace(trace_path or EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
     except OSError as exc:
         LOGGER.warning("Skipping eduai_traces.jsonl append: %s", exc)
-OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_URL = resolve_internal_service_url("ollama")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
@@ -143,7 +151,28 @@ def _load_dean_scoped_models() -> dict[str, str]:
 
 
 DEAN_SCOPED_MODELS = frozenset(_load_dean_scoped_models())
-KNOWN_AI_ROLES = frozenset({"admin", "provost_user", "dean_eng_user", "ir_analyst_user"})
+KNOWN_AI_ROLES = frozenset(DEFAULT_ROLE_RLS_SCOPES.keys())
+
+
+def _resolve_ai_role_scope(
+    role: str,
+    *,
+    rls_scope: str | None = None,
+) -> RlsScopeSpec:
+    """Validate `role` against built-in defaults or active `RbacPolicyStore` and return its `RlsScopeSpec`.
+
+    Args:
+        role: Caller role identifier to authorize for EduAI access.
+        rls_scope: Optional explicit `X-Eduoss-RLS-Scope` override header value.
+
+    Returns:
+        Validated `RlsScopeSpec` for the caller.
+    """
+    # Resolve role existence and RLS scope via the shared authz RLS compiler.
+    known, spec = resolve_role_rls_scope(role, explicit_rls_scope=rls_scope)
+    if not known:
+        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    return spec
 
 
 def load_sensitivity_catalog(
@@ -177,6 +206,8 @@ def get_allowed_tables_for_role(
     role: str,
     manifest_path: Path = DBT_MANIFEST_PATH,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
+    *,
+    rls_scope: str | None = None,
 ) -> dict[str, str]:
     r"""Return {schema.table: sensitivity_level} dynamically filtered to L1_Public/L2_Internal.
 
@@ -188,11 +219,10 @@ def get_allowed_tables_for_role(
     Returns:
         Dictionary mapping authorized `schema.table` names to sensitivity labels.
     """
-    if role not in KNOWN_AI_ROLES:
-        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    scope_spec = _resolve_ai_role_scope(role, rls_scope=rls_scope)
     catalog, _ = load_sensitivity_catalog(manifest_path=manifest_path, analytics_dir=analytics_dir)
     # Engineering Dean is restricted strictly to academic/retention/DFW marts (no NTR/finance).
-    if role == "dean_eng_user":
+    if scope_spec.is_restricted:
         return {fq: tier for fq, tier in catalog.items() if fq in DEAN_SCOPED_MODELS}
     return catalog
 
@@ -488,10 +518,26 @@ def extract_role_scoped_metadata(
     # Resolve governed Business Glossary terms from the unified governance manifest.
     gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=GLOSSARY_PATH, prefer_manifest=False)
     glossary = gov.glossary_terms
+    term_examples: list[str] = []
     try:
-        con = duckdb.connect(str(target_db), read_only=True)
+        con = connect_duckdb(target_db, read_only=True)
         # Query column schemas only (never data rows) from DuckDB catalog.
         table_columns = _load_schema_columns(con, allowed)
+        try:
+            # Sample recent term labels directly from `dim_academic_calendar` so prompts stay calendar-neutral.
+            cal_rows = con.execute(
+                "SELECT DISTINCT term_code, term_season_name, MAX(calendar_year)::INTEGER "
+                "FROM main_gold.dim_academic_calendar "
+                # Filter out null metadata rows and sort most recent terms first.
+                "WHERE term_code IS NOT NULL AND term_season_name IS NOT NULL "
+                "GROUP BY term_code, term_season_name "
+                "ORDER BY term_code DESC LIMIT 6"
+            ).fetchall()
+            # Format live term-to-code mapping examples for LLM grounding.
+            term_examples = [f"'{str(r[1]).strip().title()} {int(r[2])}' -> '{r[0]}'" for r in cal_rows if r[0] and r[1] and r[2]]
+        except duckdb.Error:
+            # Degrade silently if the academic calendar table is not yet materialized.
+            pass
         try:
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
             # Record max enrollment term when semantic KPI view is populated.
@@ -578,10 +624,16 @@ def extract_role_scoped_metadata(
     else:
         glossary_lines = [line for _, line in scored_glossary]
 
+    # Build calendar-neutral term-code guidance grounded in `dim_academic_calendar` when available.
+    term_mapping_line = (
+        "- Recent Term Code Mappings (from dim_academic_calendar): " + ", ".join(term_examples) + "."
+        if term_examples
+        else "- Resolve human term labels (e.g., Fall/Spring/Summer/Winter YYYY) via `dim_academic_calendar` or the Live Available Dimension Values above."
+    )
     # Provide canonical term-code and campus metric mappings to anchor Text-to-SQL.
     alias_lines = [
         # Map seasonal term labels (`Fall YYYY`) to numeric Banner/EduOSS `YYYY3` codes.
-        "- 'Fall YYYY' -> term_code = 'YYYY3'; 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
+        term_mapping_line,
         "- 'students / enrollment / headcount' -> headcount_by_student_campus (or unduplicated_headcount).",
         "- 'credit hours / SCH / credits' -> sch_by_class_campus (or total_attempted_credits).",
         # Distinguish student home campus vs instructional class campus columns.
@@ -590,7 +642,7 @@ def extract_role_scoped_metadata(
         "- 'Pell / low-income' -> is_entry_pell_eligible.",
         # Map DFW and IPEDS retention cohort vs measurement term columns explicitly.
         "- 'drop fail withdraw / DFW' -> dfw_rate_pct (or weighted SUM(dfw_n) * 100.0 / NULLIF(SUM(enrollment_n), 0) when aggregating).",
-        "- 'retention' -> in mart_ipeds_retention, retention_term_code = 'YYYY3' (or retention_academic_year = YYYY) is the measurement term/year when retention is evaluated; cohort_term_code = 'YYYY3' (or cohort_academic_year = YYYY) is the initial entry cohort term/year.",
+        "- 'retention' -> in mart_ipeds_retention, retention_term_code (or retention_academic_year) is the measurement term/year when retention is evaluated; cohort_term_code (or cohort_academic_year) is the initial entry cohort term/year.",
     ]
     # Append live warehouse high-watermarks when at least one term bound was observed.
     if max_enroll_term or max_ret_cohort or max_ret_term:
@@ -606,14 +658,13 @@ def extract_role_scoped_metadata(
             bounds.append(f"latest retained entry cohort_term_code = '{max_ret_cohort}'")
         alias_lines.append("- Active Warehouse Bounds: " + "; ".join(bounds) + ".")
     # Surface explicit college RLS scope note for Engineering Dean sessions.
-    rls_note = ""
-    if role == "dean_eng_user":
-        rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
+    scope_spec = _resolve_ai_role_scope(role)
+    rls_note = scope_spec.prompt_constraint(("college_code", "entry_college_code"))
     # Assemble complete prompt context with schema, live domain bounds, glossary, and term aliases.
     bounds_block = f"\n\nLive Available Dimension Values:\n{domain_bounds}" if domain_bounds else ""
     return (
         f"Role: {role}\n{rls_note}\n\n"
-        # Present only L1/L2 certified tables permitted for the caller's RBAC tier.
+        # List only L1/L2 certified tables visible to this role.
         "Allowed Certified Tables (Level 1 Public / Level 2 Internal Aggregated ONLY):\n"
         + "\n".join(schema_lines)
         # Append live up-front domain values and governed Business Glossary definitions.
@@ -779,7 +830,12 @@ def validate_role_scoped_sql(
         raise ValueError("Query must reference at least one schema-qualified Certified table.")
 
 
-def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:
+def _open_role_scoped_connection(
+    role: str,
+    duckdb_path: Path = BI_DUCKDB_PATH,
+    *,
+    rls_scope: str | None = None,
+) -> duckdb.DuckDBPyConnection:
     r"""Open an isolated in-memory DuckDB connection with read-only BI DB attached and RLS applied.
 
     Args:
@@ -790,7 +846,8 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
         Locked-down in-memory `duckdb.DuckDBPyConnection`.
     """
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
-    con = duckdb.connect(":memory:")
+    scope_spec = _resolve_ai_role_scope(role, rls_scope=rls_scope)
+    con = connect_duckdb(":memory:")
     con.execute(f"ATTACH '{target_db}' AS bi (READ_ONLY)")
     # Mirror semantic & gold schemas in `:memory:` so views match dbt qualified names.
     con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
@@ -804,18 +861,18 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
         ).fetchall()
     }
     # Apply physical row-level security (`college_code = 'ENG'`) for Dean persona.
-    if role == "dean_eng_user":
+    if scope_spec.is_restricted:
         for fq, rls_col in _load_dean_scoped_models().items():
             schema, tbl = fq.split(".", maxsplit=1)
             # Skip models absent from minimal BI test fixtures.
             if (schema.lower(), tbl.lower()) not in existing_bi:
                 continue
             # Mount ENG-filtered view when `rls_col` is defined, else expose read-only view.
-            where_sql = f" WHERE {rls_col} = 'ENG'" if rls_col else ""
+            where_sql = f" WHERE {scope_spec.sql_predicate(rls_col)}" if rls_col else ""
             con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}{where_sql}")
     else:
         # Expose views strictly for authorized L1/L2 models (never uncertified tables).
-        for fq in get_allowed_tables_for_role(role):
+        for fq in get_allowed_tables_for_role(role, rls_scope=rls_scope):
             schema, tbl = fq.split(".", maxsplit=1)
             # Create the view only when the table exists in the attached BI snapshot.
             if (schema.lower(), tbl.lower()) in existing_bi:
@@ -930,6 +987,42 @@ def _ast_count_output_columns(sql: str | None) -> set[str]:
     return out_cols
 
 
+def _is_role_suppressed(role: str | None, suppressed_roles: frozenset[str]) -> bool:
+    """Fail-safe FERPA small-cell check driven purely by `RoleDefinition` permissions (only `admin` exempt by default).
+
+    Args:
+        role: Caller role identifier, or `None` when anonymous/unresolved.
+        suppressed_roles: Explicit role IDs forced to apply small-cell suppression.
+
+    Returns:
+        `True` when FERPA small-cell suppression must be applied to query results.
+    """
+    # Fail closed to suppressed output for missing or explicitly suppressed roles.
+    if role is None:
+        return True
+    if role in suppressed_roles:
+        return True
+    # Built-in platform admin is the sole default exemption from small-cell suppression.
+    if role == "admin":
+        return False
+    try:
+        # Look up the caller's declarative `RoleDefinition` from RBAC storage or starter templates.
+        from eduoss.authz.store import lookup_role_definition
+
+        rdef = lookup_role_definition(role)
+        # Exempt only roles explicitly granted settings admin or FERPA student-record access.
+        if rdef is not None and (
+            rdef.permissions.consoles.settings == "admin"
+            or rdef.permissions.data_perimeter.allow_ferpa_student_records
+        ):
+            # Allow unsuppressed counts for authorized admin or student-record stewards.
+            return False
+    except (OSError, ValueError, RuntimeError):
+        # Fail closed to suppressed output if RBAC lookup cannot be completed.
+        pass
+    return True
+
+
 def _suppress_small_cells(
     rows: list[dict[str, object]],
     *,
@@ -961,7 +1054,7 @@ def _suppress_small_cells(
     # Bypass suppression when disabled globally or caller's role has full analyst clearance.
     if not eff_enabled:
         return [dict(row) for row in rows]
-    if role is not None and role not in suppressed_roles:
+    if not _is_role_suppressed(role, suppressed_roles):
         return [dict(row) for row in rows]
 
     # Combine AST-detected aggregate columns with count-like column name heuristics.
@@ -1063,15 +1156,15 @@ def load_column_governance_rules(
     # Prefer live `main_gold.dim_column_governance` inside DuckDB when materialized.
     if duckdb_path.exists():
         try:
-            con = duckdb.connect(str(duckdb_path), read_only=True)
+            con = connect_duckdb(duckdb_path, read_only=True)
             try:
                 # Probe catalog before querying so unbuilt snapshots fall back to CSV cleanly.
                 tbls = {
                     # Collect lowercase table names in `main_gold` matching `dim_column_governance`.
                     str(r[0]).lower()
                     for r in con.execute(
+                        # Inspect DuckDB information_schema for the materialized column catalog table.
                         "SELECT table_name FROM information_schema.tables "
-                        # Limit lookup to the Gold governance dimension table.
                         "WHERE table_schema = 'main_gold' AND table_name = 'dim_column_governance'"
                     ).fetchall()
                 }
@@ -1079,8 +1172,8 @@ def load_column_governance_rules(
                     # Fetch sensitivity flags for every governed column across warehouse layers.
                     cur = con.execute(
                         "SELECT table_schema, column_name, sensitivity_level, "
+                        # Include PII, RHI, PHI, FERPA, and Title IV regime indicator columns.
                         "is_pii, is_rhi, is_phi, is_ferpa_record, is_title_iv "
-                        # Query live materialized column governance dimension.
                         "FROM main_gold.dim_column_governance"
                     )
                     cols = [d[0] for d in cur.description]
@@ -1250,8 +1343,13 @@ def evaluate_deterministic_preflight(
                 flags[flag_name] = True
                 reasons.append(f"'{m.group(0)}' ({flag_name})")
 
-    # Enforce college-scoped Finance/NTR restrictions on Engineering Dean queries.
-    if role == "dean_eng_user":
+    # Enforce college-scoped Finance/NTR restrictions on restricted-scope roles.
+    try:
+        preflight_scope = _resolve_ai_role_scope(role)
+    except ValueError:
+        # Fall back to unrestricted scope if role lookup fails during heuristic preflight.
+        preflight_scope = parse_rls_scope("all")
+    if preflight_scope.is_restricted:
         gov_fin = load_governance_manifest(
             repo_root=REPO_ROOT,
             # Load Finance/NTR model restrictions from dbt governance manifest.
@@ -1304,12 +1402,12 @@ def _ollama_generate_post(
     active_model = str(payload.get("model") or OLLAMA_MODEL)
     req_payload = {"think": _trace_thinking_enabled(), **payload, "model": active_model}
     # Retry `/api/generate` against the resolved model tag (and strip `think` if 400).
-    resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     # Strip `think` flag if older Ollama binary returns 400 on resolved model.
     if resp.status_code == 400 and "think" in req_payload:
         # Older Ollama servers (< thinking support) return 400 Unknown field 'think'.
         req_payload = {k: v for k, v in req_payload.items() if k != "think"}
-        resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+        resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     if resp.status_code == 404:
         # Requested tag wasn't pulled verbatim; look up closest installed model via /api/tags.
         resolved = resolve_ollama_model(active_model, target_url)
@@ -1321,10 +1419,10 @@ def _ollama_generate_post(
             if req_payload.get("keep_alive") == 0 and active_model == OLLAMA_MODEL:
                 req_payload.pop("keep_alive", None)
             # Retry `/api/generate` against resolved Ollama tag (stripping `think` on HTTP 400).
-            resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+            resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
             if resp.status_code == 400 and "think" in req_payload:
                 req_payload = {k: v for k, v in req_payload.items() if k != "think"}
-                resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+                resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     # Return final HTTP response along with the active model tag used.
     return resp, active_model
 
@@ -1369,7 +1467,7 @@ def evaluate_ollama_decider(
         "keep_alive": 0,
     }
     # Call `/v1/systemone` endpoint with 15s budget; 404/405 triggers JSON fallback.
-    sys1_resp = requests.post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
+    sys1_resp = get_http_session().post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
     if sys1_resp.status_code == 200:
         try:
             body = sys1_resp.json()
@@ -1665,7 +1763,7 @@ def resolve_ollama_model(
     """
     try:
         # Query locally pulled Ollama models while filtering out embedding-only tags.
-        tags_resp = requests.get(f"{ollama_url}/api/tags", timeout=5)
+        tags_resp = get_http_session().get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
             return requested_model
         # Ignore embedding models (`nomic-embed-text`, etc.) unsuitable for Text-to-SQL.
@@ -2078,7 +2176,7 @@ def _check_result_invariants(
                     # Instruct repair loop to aggregate with weighted formulas or project/filter the term column.
                     return (
                         f"Query returned duplicate '{first_dim}' rows across hidden multiple periods because it neither "
-                        # Suggest GROUP BY with weighted rate formulas or explicit term filtering.
+                        # Suggest GROUP BY with weighted ratio formulas or explicit temporal projection.
                         f"aggregated with GROUP BY nor included/filtered '{tcol}'. Aggregate with GROUP BY (using weighted "
                         f"SUM(numerator)*100.0/NULLIF(SUM(denominator),0) for rates) or include/filter '{tcol}'."
                     )
@@ -2092,14 +2190,12 @@ def _is_security_guardrail_error(msg: str) -> bool:
 
 class _HttpResponseLike(Protocol):
     """Minimal structural protocol for injectable HTTP responses in tests."""
-
     def raise_for_status(self) -> object: ...
     def json(self) -> Any: ...
 
 
 class _OllamaPoster(Protocol):
     """Callable protocol for injectable Ollama `/api/generate` transport wrappers."""
-
     def __call__(self, base_url: str, payload: dict[str, object], *, timeout: int = ...) -> tuple[_HttpResponseLike, str]: ...
 
 
@@ -2330,7 +2426,7 @@ def generate_and_run_text_to_sql(
         target_db = effective_bi_path if effective_bi_path.exists() else FALLBACK_DUCKDB_PATH
         # Open short-lived read-only connection only if a DuckDB file exists on disk.
         if target_db.exists():
-            meta_con = duckdb.connect(str(target_db), read_only=True)
+            meta_con = connect_duckdb(target_db, read_only=True)
             # Load authorized column metadata and close connection before LLM inference.
             try:
                 table_columns = _load_schema_columns(meta_con, allowed_tables)
@@ -2462,8 +2558,8 @@ def generate_and_run_text_to_sql(
                         # Build concise AST-repair prompt for the next LLM iteration.
                         user_prompt = (
                             "Revise the previous DuckDB SQL query that failed validation. "
+                            # Require strict SQL-only output or an explicit policy refusal.
                             "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
-                            # Include original question, rejected SQL, and AST diagnostic.
                             f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}"
                         )
                         continue
@@ -2497,8 +2593,8 @@ def generate_and_run_text_to_sql(
                     # Ask LLM to replace unknown columns using diagnostic hints.
                     user_prompt = (
                         "Revise the previous DuckDB SQL query to use valid column names from the schema. "
+                        # Enforce clean SQL-only reply containing the corrected column references.
                         "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
-                        # Include question, rejected SQL, and live schema column hints.
                         f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}"
                     )
                     continue
@@ -2532,7 +2628,7 @@ def generate_and_run_text_to_sql(
                         # Ask LLM to revise query using DuckDB error and live dimension bounds.
                         user_prompt = (
                             "Revise the previous DuckDB SQL query that failed execution. "
-                            # Require raw DuckDB SELECT output or explicit REFUSE sentinel.
+                            # Include DuckDB execution diagnostics and sampled live domain values.
                             "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
                             f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}{bounds_txt}"
                         )
@@ -2567,7 +2663,6 @@ def generate_and_run_text_to_sql(
                             "Revise the previous DuckDB SQL query that returned 0 rows. "
                             "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
                             f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}\n"
-                            # Append observed categorical/term values from the referenced tables.
                             f"Actual Available Dimension Values:\n{domain_bounds}"
                         )
                         continue
@@ -2581,8 +2676,8 @@ def generate_and_run_text_to_sql(
                     # Request grain/disclosure repair before finalizing SQL execution.
                     user_prompt = (
                         "Revise the previous DuckDB SQL query to fix the analytical grain or disclosure diagnostic. "
+                        # Feed exact invariant error back so the retry aggregates or filters cleanly.
                         "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
-                        # Include question, rejected SQL, and grain/disclosure diagnostic.
                         f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}"
                     )
                     continue
@@ -3067,8 +3162,9 @@ def ask_eduai(
             sql_recipe_id=sql_recipe_id,
         )
     except DeciderBlockedError as exc:
-        # In Auto mode, fall back to Cookbook Guidance if SQL refused solely as a conceptual
-        # definition while passing PII/FERPA guardrails (never bypass security blocks).
+        # In Auto mode, if the SQL generator only refused because a benign prompt asked for a
+        # conceptual definition rather than a table query (and passed PII/FERPA guardrails),
+        # fall back gracefully to Cookbook Guidance instead of showing a red RBAC error.
         if (
             force_mode is None
             and exc.verdict.get("source") == "sql_refuse_sentinel"

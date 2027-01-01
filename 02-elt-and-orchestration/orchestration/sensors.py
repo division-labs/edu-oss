@@ -23,11 +23,11 @@ from dagster import (
 from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
-from runtime_secrets import get_secret
-from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
-from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
-from service_urls import resolve_service_url
+from eduoss.core.secrets import get_secret
+from eduoss.contracts.api import MlflowExperimentSpec
+from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
+from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri, connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_service_url, resolve_internal_service_url
 
 
 @run_failure_sensor(
@@ -152,7 +152,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     if webhook_url:
         try:
             # Deliver webhook JSON payload with bounded 400-char failure excerpt.
-            requests.post(
+            get_http_session().post(
                 webhook_url,
                 # Format short Slack/Teams-compatible text payload with run ID.
                 json={
@@ -165,7 +165,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
             context.log.warning(f"Failed to deliver alert webhook to {webhook_url}: {exc}")
 
     # Open urgent Frappe Helpdesk ticket assigned to IR Core Analytics stewards.
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         # Create Urgent Frappe HD Ticket summarizing the failed Dagster job.
@@ -201,7 +201,7 @@ def evaluate_calendar_milestones(
     # Skip safely until DuckDB lakehouse file has been materialized.
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Prefer dim_institutional_calendar when present; fall back to dim_academic_calendar.
         has_inst = con.execute(
@@ -214,9 +214,9 @@ def evaluate_calendar_milestones(
         # Select R2T4 and campus-break flags directly when institutional calendar exists.
         cols = (
             "career_code, term_code, is_census_day, is_midterm_day, is_eot_day, "
-            # Include R2T4 60% and campus-break booleans on institutional calendar.
             "is_r2t4_60pct_day, is_campus_break_or_closure, CAST(calendar_date AS VARCHAR) AS milestone_date"
             if use_inst
+            # Synthesize FALSE placeholders when falling back to legacy `dim_academic_calendar`.
             else "career_code, term_code, is_census_day, is_midterm_day, is_eot_day, "
             "FALSE AS is_r2t4_60pct_day, FALSE AS is_campus_break_or_closure, CAST(calendar_date AS VARCHAR) AS milestone_date"
         )
@@ -320,7 +320,7 @@ def evaluate_statutory_deadline_alerts(
     # Return empty immediately if the lakehouse database is absent.
     if not duckdb_path.exists():
         return []
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Verify fct_institutional_planning_events exists before querying deadlines.
         has_ev = con.execute(
@@ -463,12 +463,11 @@ def evaluate_intraday_census_delta(
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         # Ensure dim_institutional_calendar is materialized before querying flags.
         has_inst = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
-            # Query DuckDB information_schema for dim_institutional_calendar presence.
             "WHERE table_schema = 'main_gold' AND table_name = 'dim_institutional_calendar'"
         ).fetchone()
         # Skip until dim_institutional_calendar exists in main_gold.
@@ -557,17 +556,24 @@ def evaluate_quarantine_triage(
     if not duckdb_path.exists():
         return json.dumps(prev_counts, sort_keys=True), [], "Lakehouse DuckDB not initialized yet."
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    # Open the lakehouse DuckDB read-only and map canonical quarantine views to alert codes.
+    con = connect_duckdb(duckdb_path, read_only=True)
     current_counts: dict[str, int] = {}
+    # Provide human-friendly alert codes for known quarantine models; custom views default to uppercased names.
+    _known_alert_codes = {
+        "quarantine_unmapped_programs": "UNMAPPED_PROGRAM_CODE",
+        "quarantine_orphan_aid": "UNMAPPED_FUND_CODE",
+        "quarantine_unmapped_cip_codes": "UNMAPPED_CIP_CODE",
+    }
     try:
         # Query row counts for each canonical quarantine view if materialized.
-        for tbl, code in (
-            ("main_quarantine.quarantine_unmapped_programs", "UNMAPPED_PROGRAM_CODE"),
-            ("main_quarantine.quarantine_orphan_aid", "UNMAPPED_FUND_CODE"),
-        ):
+        from eduoss.contracts.governance import discover_quarantine_tables
+
+        for q_schema, q_table in discover_quarantine_tables(con):
+            code = _known_alert_codes.get(q_table.lower(), q_table.upper())
             try:
                 # Record non-zero quarantine counts keyed by triage rule code.
-                row = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
+                row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone()
                 cnt = int(row[0]) if row else 0
                 if cnt > 0:
                     current_counts[code] = cnt
@@ -656,7 +662,7 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
         ``SkipReason`` summarizing whether tickets were opened or skipped.
     """
     duckdb_path = _duckdb_path()
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     # Track open ticket subjects and Frappe client handle across probe and creation.
     open_subjects: set[str] = set()
     client: Any = None
@@ -849,7 +855,7 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     Returns:
         ``SkipReason`` reporting how many governance comments were posted.
     """
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         # Query open HD Tickets with survey date custom fields from Frappe.
         client = _open_frappe_client(frappe_url, timeout=10)
@@ -1120,7 +1126,7 @@ def ml_retention_drift_sensor(context: SensorEvaluationContext) -> SkipReason:
         return SkipReason(f"Model {model_name} within PSI/calibration thresholds (max_psi={decision['max_psi']:.4f}).")
 
     # Deduplicate against existing open ML drift tickets before creating a new one.
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         # Search for open drift triage tickets targeting this model name.

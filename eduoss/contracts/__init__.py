@@ -1,0 +1,1 @@
+"""EduOSS contracts package."""

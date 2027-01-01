@@ -50,7 +50,7 @@ def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) ->
     import pytest
     from pydantic import ValidationError
 
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     validate_fn = mod["validate_environment"]
 
     # Demo mode permits .env.example defaults
@@ -198,8 +198,8 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
     # Guard against stale default image tags across CLI, broker, cloud-init, and Helm outputs.
     assert f"IMAGE_TAG ?= {active_tag}" in (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert f"UPGRADE_TAG ?= {active_tag}" in (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "scripts/workspace_broker.py").read_text(encoding="utf-8")
-    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "scripts/backup_rollback.py").read_text(encoding="utf-8")
+    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "eduoss/ops/workspace_broker.py").read_text(encoding="utf-8")
+    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "eduoss/ops/backup_rollback.py").read_text(encoding="utf-8")
     assert f"EDUOSS_IMAGE_TAG={active_tag}" in (REPO_ROOT / "deploy/cloud-init.yaml").read_text(encoding="utf-8")
     assert f"tag: {active_tag}" in (REPO_ROOT / "deploy/helm/eduoss/values.yaml").read_text(encoding="utf-8")
 
@@ -207,7 +207,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
 def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
 
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/secrets.py"))
     pg_pw_file = tmp_path / "pg_pw"
     pg_pw_file.write_text("Tls_Pg_Secret_2026!\n", encoding="utf-8")
     monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(pg_pw_file))
@@ -232,7 +232,7 @@ def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: 
 def test_minio_iam_policies_least_privilege() -> None:
     import runpy
 
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/minio_iam.py"))
     policies = mod["build_iam_policies"]()
     assert set(policies) == {
         "bronze-writer",
@@ -267,7 +267,7 @@ def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_pat
     web_app._append_ledger({"role": "provost_user", "question": "Fall 2025 headcount", "status": "ok"}, ledger_path=ledger, audit_path=audit)
     web_app._append_ledger({"role": "dean_eng_user", "question": "SSN lookup", "status": "blocked: sensitivity"}, ledger_path=ledger, audit_path=audit)
 
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/compliance_audit_report.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/governance/compliance_audit.py"))
     json_path, md_path, report = mod["generate_compliance_report"](
         out_dir=tmp_path / "out",
         audit_path=audit,
@@ -312,7 +312,7 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     assert non_scratch and all(":/backup/" in v and v.endswith(":ro") for v in non_scratch)
 
     # 2. Restore drill script passes bash syntax check & emits structured dry-run RPO/RTO report
-    drill_script = REPO_ROOT / "scripts/restore_drill.sh"
+    drill_script = REPO_ROOT / "deploy/restore_drill.sh"
     assert subprocess.run(["bash", "-n", str(drill_script)], check=False).returncode == 0
     report_out = tmp_path / "restore_drill_report.json"
     proc = subprocess.run(
@@ -511,7 +511,7 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
         "docker-compose.gpu-nvidia.yml",
         "--profile demo-auth",
         "make validate-env",
-        "scripts/doctor.py --json",
+        "-m eduoss.ops.doctor --json",
         "make doctor",
     ):
         assert expected in boot_script
@@ -521,7 +521,7 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
         assert sqllab_route in caddy_cfg, f"Superset SQL Lab route {sqllab_route} missing from deploy/Caddyfile"
 
     # Validate GPU topology resolution: Apple Silicon MLX, host/container NVIDIA, and 2-bit CPU fallback
-    rt_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_env.py"))
+    rt_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/env.py"))
     topo_mac = rt_mod["resolve_ollama_topology"](
         system_name="Darwin",
         machine_arch="arm64",
@@ -560,7 +560,7 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
     from types import SimpleNamespace
 
     monkeypatch.setattr(
-        eng_mod["requests"],
+        eng_mod["get_http_session"](),
         "get",
         lambda *a, **kw: SimpleNamespace(
             ok=True,
@@ -574,7 +574,7 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
     )
     assert eng_mod["resolve_ollama_model"]("gemma4:26b", prefer_mlx=True) == "gemma4:26b-mlx"
     monkeypatch.setattr(
-        eng_mod["requests"],
+        eng_mod["get_http_session"](),
         "get",
         lambda *a, **kw: SimpleNamespace(
             ok=True,
@@ -589,8 +589,8 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
 ) -> None:
     import runpy
 
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
-    stop_mod = runpy.run_path(str(REPO_ROOT / "scripts/stop_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/stack.py"))
+    stop_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/stop_stack.py"))
 
     # 1. build_demo_env enforces turnkey OIDC/proxy/Portal defaults without mutating caller .env
     monkeypatch.delenv("EDUOSS_DOMAIN", raising=False)
@@ -754,10 +754,10 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert "om_search_config" in compose["volumes"]
     assert "/var/lib/nginx:mode=1777" in services["frappe-frontend"]["tmpfs"]
     assert services["openmetadata-server"]["environment"]["AUTHORIZER_PRINCIPAL_DOMAIN"] == "${OM_PRINCIPAL_DOMAIN:-open-metadata.org}"
-    demo_src = (REPO_ROOT / "scripts/demo_stack.py").read_text(encoding="utf-8")
+    demo_src = (REPO_ROOT / "eduoss/ops/stack.py").read_text(encoding="utf-8")
     assert "test -d dbt_packages/dbt_utils || dbt deps" in demo_src
     assert "MINIO_BACKUP_WRITER_ACCESS_KEY" in demo_src
-    iam_src = (REPO_ROOT / "scripts/provision_minio_iam.py").read_text(encoding="utf-8")
+    iam_src = (REPO_ROOT / "eduoss/ops/minio_iam.py").read_text(encoding="utf-8")
     assert "MinioAdminException" in iam_src
     om_prof_src = (REPO_ROOT / "03-data-governance/scripts/om_profiler_and_dq.py").read_text(encoding="utf-8")
     assert "keep_idx" in om_prof_src
@@ -778,7 +778,7 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     from pydantic import ValidationError
 
     # 1. Production secret parity enforces SUPERSET_DB_PASSWORD, TABULARIS_*, BACKUP_GPG_PASSPHRASE, and MLFLOW_DB_PASSWORD
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     validate_fn = val_mod["validate_environment"]
     valid_prod = {
         "EDUOSS_ENV": "production",
@@ -824,14 +824,14 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     assert tickets3 == []
 
     # 3. Structured JSON logging helper emits valid JSON lines
-    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    log_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/logging.py"))
     logger = log_mod["get_logger"]("eduoss.test_json", fmt="json", level="INFO")
     log_mod["log_event"](logger, logging.INFO, "probe_event", role="admin")
     rec = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert rec["message"] == "probe_event" and rec["role"] == "admin"
 
     # 4. Playwright E2E plan matrix covers all 4 roles and expected RBAC bounds
-    e2e_mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_portal_e2e.py"))
+    e2e_mod = runpy.run_path(str(REPO_ROOT / "eduoss/verify/portal_e2e.py"))
     plan = e2e_mod["build_e2e_plan"]("https://localhost", include_mlflow=True, include_ide=True)
     assert plan["persona_count"] == 4
     by_role = {row["role_id"]: row for row in plan["matrix"]}
@@ -847,7 +847,7 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
 
     import yaml
 
-    hard_mod = runpy.run_path(str(REPO_ROOT / "scripts/check_container_hardening.py"))
+    hard_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/hardening.py"))
     violations = hard_mod["audit_compose_hardening"](REPO_ROOT)
     assert violations == [], f"Container hardening violations: {violations}"
 
@@ -908,7 +908,7 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
     assert "ALTER ROLE dean_eng_user SET statement_timeout = '30s';" in rls_dev_sql
 
     # Scoped MinIO IAM includes ml-pipeline-rw and statutory-reader, mapped cleanly in runtime_secrets
-    iam_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
+    iam_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/minio_iam.py"))
     policies = iam_mod["build_iam_policies"]()
     assert set(policies) == {
         "bronze-writer",
@@ -918,12 +918,12 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
         "backup-writer",
         "ml-pipeline-rw",
     }
-    sec_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    sec_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/secrets.py"))
     assert "ml-pipeline-rw" in sec_mod["MINIO_SERVICE_ACCOUNT_ENV_MAP"]
     assert "statutory-reader" in sec_mod["MINIO_SERVICE_ACCOUNT_ENV_MAP"]
 
     # demo_stack build_demo_env provisions scoped MinIO service-account defaults
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/stack.py"))
     demo_env = demo_mod["build_demo_env"]({})
     assert demo_env["MINIO_ML_PIPELINE_ACCESS_KEY"] == "eduoss-ml-pipeline"
     assert demo_env["MINIO_BACKUP_WRITER_ACCESS_KEY"] == "eduoss-backup-writer"
@@ -941,14 +941,14 @@ def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
     from pydantic import ValidationError
 
     # 1. PQC crypto-agility registry & provision_schema integration
-    cp_mod = runpy.run_path(str(REPO_ROOT / "scripts/crypto_policy.py"))
+    cp_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/crypto.py"))
     pol_hyb = cp_mod["resolve_crypto_policy"]("pqc_hybrid")
     assert pol_hyb.min_tls_protocol == "tls1.3"
     assert "X25519MLKEM768" in pol_hyb.tls_curves
     assert pol_hyb.backup_cipher_backend == "age"
     assert pol_hyb.audit_hash_algorithm == "sha384"
 
-    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    prov_mod = runpy.run_path(str(REPO_ROOT / "eduoss/contracts/provision.py"))
     cfg = prov_mod["EduossProvisionConfig"](
         mode="sandbox",
         security={"crypto_profile": "pqc_hybrid", "internal_tls_enabled": True, "require_file_secrets": True},
@@ -964,7 +964,7 @@ def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
     assert ov["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://otel-collector:4318"
 
     # 2. validate_env enforces EDUOSS_REQUIRE_FILE_SECRETS=true against inline plaintext secrets
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     sec_keys = (
         "SIS_POSTGRES_PASSWORD",
         "MINIO_ROOT_PASSWORD",
@@ -996,7 +996,7 @@ def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
         val_mod["validate_environment"]({**file_env, "SIS_POSTGRES_PASSWORD": "Inline_Password_2026!"})
 
     # 3. Cloud S3 / SSE-KMS config & *_FILE overlays
-    rs_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    rs_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/secrets.py"))
     monkeypatch.setenv("EDUOSS_S3_ENDPOINT", "https://s3.us-east-1.amazonaws.com")
     monkeypatch.setenv("EDUOSS_S3_USE_IAM_ROLE", "true")
     monkeypatch.setenv("MINIO_SSE_MODE", "SSE-KMS")
@@ -1015,7 +1015,7 @@ def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
     assert tls_overlay["services"]["sis-pgbouncer"]["environment"]["SERVER_TLS_SSLMODE"] == "verify-full"
 
     # 4. X-Request-ID correlation in structured_log & GET /metrics Prometheus exposition
-    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    log_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/logging.py"))
     log_mod["set_request_id"]("req-trace-9988")
     buf = io.StringIO()
     lgr = logging.getLogger("eduoss.reqid_test")
@@ -1089,7 +1089,7 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
         assert key in vb["environment"]
 
     # 2. doctor.py fails in standup if latest backup archive > 26 hours old
-    doc_mod = runpy.run_path(str(REPO_ROOT / "scripts/doctor.py"))
+    doc_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/doctor.py"))
     stale_res = doc_mod["check_backup_readiness"](
         {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup"},
         backup_inspector=lambda _e: (True, True, datetime.now(UTC) - timedelta(hours=27)),
@@ -1097,7 +1097,7 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     assert stale_res[0].status == "FAIL" and "26h SLA" in stale_res[0].detail
 
     # 3. backup_rollback.py WORM dry-run, heartbeat, hot PITR dry-run, guarded restore-live & simulated failed upgrade auto-rollback
-    br_mod = runpy.run_path(str(REPO_ROOT / "scripts/backup_rollback.py"))
+    br_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/backup_rollback.py"))
     # Verify disk headroom check rejects genuinely low disk and handles macOS APFS purgeable capacity
     with monkeypatch.context() as mp:
         mp.setitem(br_mod["check_disk_headroom"].__globals__, "_available_disk_bytes", lambda _p=REPO_ROOT: (50 * 1024**3, 1000 * 1024**3))
@@ -1178,7 +1178,7 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     assert (tmp_path / "data/exports/rollback_audit.jsonl").is_file()
 
     # 4. restore_drill.sh supports .age/.gpg dynamically without upfront gpg requirement, fails closed on missing *_FILE, passes bash -n and --dry-run
-    rd_script = REPO_ROOT / "scripts/restore_drill.sh"
+    rd_script = REPO_ROOT / "deploy/restore_drill.sh"
     assert subprocess.run(["bash", "-n", str(rd_script)], check=False).returncode == 0
     rd_text = rd_script.read_text(encoding="utf-8")
     assert "AGE_KEY_FILE" in rd_text and "PGPASSWORD=" in rd_text
@@ -1215,19 +1215,19 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
     assert "/mlflow/health" in str(ml_svc["healthcheck"]["test"])
 
     # 3. demo_stack auto-enables `ml` via resolve_profiles on >=10 GiB Docker VM
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/stack.py"))
     env_with_ml = demo_mod["build_demo_env"]({}, extra_profiles=("ml",))
     assert env_with_ml["EDUOSS_ML_ENABLED"] == "true"
     env_no_ml = demo_mod["build_demo_env"]({})
     assert env_no_ml["EDUOSS_ML_ENABLED"] == "false"
 
     # 4. Windows paths & no-crash guards in cross-platform CLI helpers
-    for mod_rel in ("scripts/eduoss_cli.py", "scripts/console_ui.py", "scripts/runtime_env.py", "scripts/runtime_secrets.py"):
+    for mod_rel in ("eduoss/cli.py", "eduoss/core/console_ui.py", "eduoss/core/env.py", "eduoss/core/secrets.py"):
         src_mod = (REPO_ROOT / mod_rel).read_text(encoding="utf-8")
         assert "from typing import TYPE_CHECKING, NotRequired" not in src_mod
         assert "from typing import Self" not in src_mod or "if TYPE_CHECKING:" in src_mod
-    cli_mod = runpy.run_path(str(REPO_ROOT / "scripts/eduoss_cli.py"))
-    bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
+    cli_mod = runpy.run_path(str(REPO_ROOT / "eduoss/cli.py"))
+    bg_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/break_glass.py"))
     with monkeypatch.context() as mp:
         mp.setattr(cli_mod["os"], "name", "nt")
         assert cli_mod["venv_bin_dir"](tmp_path) == tmp_path.joinpath(".venv", "Scripts")
@@ -1243,7 +1243,7 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
         )
         assert res["host"] and (tmp_path / "tok.json").is_file()
 
-    pdf_mod = runpy.run_path(str(REPO_ROOT / "scripts/render_pdf.py"))
+    pdf_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/pdf.py"))
     assert callable(pdf_mod["find_chromium_executable"])
     portal_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/portal_ui.py").read_text(encoding="utf-8")
     assert "%-d" not in portal_src
@@ -1261,7 +1261,7 @@ def test_audit_secrets_compose_rls_and_break_glass(
 
     import yaml
 
-    rs_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    rs_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/secrets.py"))
     missing_file = tmp_path / "missing_secret"
     monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(missing_file))
     monkeypatch.setenv("SIS_POSTGRES_PASSWORD", "fallback_should_not_be_used")
@@ -1280,7 +1280,7 @@ def test_audit_secrets_compose_rls_and_break_glass(
     with pytest.raises(RuntimeError, match="SIS_POSTGRES_PASSWORD"):
         rs_mod["get_pg_connect_kwargs"]()
 
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
     with pytest.raises(ValueError, match="missing or unreadable"):
         val_mod["resolve_secret"]({"SIS_POSTGRES_PASSWORD_FILE": str(missing_file)}, "SIS_POSTGRES_PASSWORD", "fallback")
 
@@ -1293,7 +1293,7 @@ def test_audit_secrets_compose_rls_and_break_glass(
     assert "admin" not in str(prod_doc["services"]["frappe-mariadb"]["environment"])
     assert not prod_doc["services"]["frappe-frontend"].get("ports")
 
-    bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
+    bg_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/break_glass.py"))
     audit_log = tmp_path / "bg_audit.jsonl"
     tok_file = tmp_path / "bg_token.json"
     bg_mod["issue_break_glass_session"](
@@ -1372,8 +1372,8 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
 
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
-    from scripts import check_container_hardening as cch
-    from scripts import runtime_env
+    from eduoss.core import env as runtime_env
+    from eduoss.ops import hardening as cch
 
     # 1. Mechanical Caddyfile <-> Caddyfile.subdomains upstream parity (including keycloak:8080)
     c_main = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")

@@ -9,8 +9,9 @@ import time
 from collections.abc import Callable, Sequence
 
 import requests
+from eduoss.core.clients import get_http_session
 
-from scripts.brand_tokens import (
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FLAT_PILL_BUTTONS,
     FONT_SANS,
@@ -18,8 +19,8 @@ from scripts.brand_tokens import (
     render_corner_trigger_css,
     render_health_dot_css,
 )
-from scripts.service_urls import resolve_service_url
-from scripts.statutory_vault import (
+from eduoss.core.urls import resolve_service_url
+from eduoss.governance.statutory_vault import (
     evaluate_platform_health,
     format_campus_clock,
     format_portal_refresh_line,
@@ -56,7 +57,7 @@ def _is_mlflow_enabled() -> bool:
         ok = False
         try:
             # Fast 600ms HTTP health check prevents portal stalls if `--profile ml` is off.
-            resp = requests.get(health_url, timeout=0.6)
+            resp = get_http_session().get(health_url, timeout=0.6)
             ok = resp.status_code == 200
         # Treat timeouts and DNS/connection errors as MLflow disabled.
         except requests.RequestException:
@@ -635,12 +636,24 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
-    # Gate the lower-left Projects corner trigger via live RBAC (Admin & IR Analyst by default).
-    has_projects_access = (
-        console_levels.get("projects", "none") != "none"
-        if console_levels is not None
-        else role in {"admin", "ir_analyst_user"}
-    )
+    # Gate the lower-left Projects corner trigger via live RBAC (`console_levels` or `lookup_role_definition`).
+    if console_levels is not None:
+        has_projects_access = console_levels.get("projects", "none") != "none"
+    elif role == "admin":
+        has_projects_access = True
+    else:
+        # Resolve non-admin Projects visibility dynamically from the active RBAC role definition.
+        has_projects_access = False
+        try:
+            from eduoss.authz.store import lookup_role_definition
+
+            # Grant corner trigger visibility whenever the role holds non-`"none"` Projects access.
+            rdef = lookup_role_definition(role)
+            if rdef is not None:
+                has_projects_access = rdef.permissions.consoles.projects != "none"
+        except (OSError, ValueError, RuntimeError):
+            # Fail closed when RBAC role metadata cannot be read.
+            has_projects_access = False
     # Render subtle page-turn corner trigger when the caller can open `/projects/`.
     projects_corner_html = (
         f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">

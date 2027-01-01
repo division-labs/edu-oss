@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from scripts.brand_tokens import (
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FONT_MONO,
     FONT_SANS,

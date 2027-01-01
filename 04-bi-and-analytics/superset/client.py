@@ -11,11 +11,10 @@ from typing import Any
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.service_clients import login_superset
+from eduoss.core.clients import login_superset
 
 
 class SupersetClient:
@@ -325,13 +324,16 @@ class SupersetClient:
         Returns:
             Numeric Superset dashboard ID.
         """
+        from eduoss.contracts.governance import resolve_domain_owner
+
+        certified_by = resolve_domain_owner("sem_enrollment_kpis") or "admin"
         # Stamp official IR_Director certification badge and census snapshot governance metadata.
         payload = {
             "dashboard_title": title,
             "slug": slug,
             "published": True,
             # Attach certification attribution and serialized layout/metadata blobs.
-            "certified_by": "IR_Director",
+            "certified_by": certified_by,
             "certification_details": "Institutionally Certified | snapshot_type = 'census' | snapshot_version = 1",
             "position_json": json.dumps(position_json),
             # Serialize native filter metadata and attach optional custom dashboard CSS.

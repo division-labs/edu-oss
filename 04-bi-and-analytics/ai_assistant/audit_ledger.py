@@ -225,7 +225,7 @@ def _resolve_audit_hash_alg() -> str:
     profile = os.getenv("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern"
     # Delegate to central crypto policy helper, falling back to profile defaults if unavailable.
     try:
-        from scripts.crypto_policy import resolve_crypto_policy
+        from eduoss.core.crypto import resolve_crypto_policy
 
         return str(resolve_crypto_policy(profile).audit_hash_algorithm)
     except (ImportError, ValueError):

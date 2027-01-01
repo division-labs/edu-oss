@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,7 @@ import dlt
 from dlt.common.configuration.specs.sftp_credentials import SFTPCredentials
 from dlt.sources.filesystem import filesystem, read_csv
 
+from eduoss.core.urls import resolve_internal_service_url
 from ingestion.connectors.router import (
     ConnectorConfig,
     resolve_dlt_destination as _resolve_destination,
@@ -154,13 +154,9 @@ def _resolve_fs_credentials(bucket_url: str, prefix: str = "NSC") -> Any:
     Returns:
         S3 dict, ``dlt`` ``SFTPCredentials`` spec, or ``None`` for local ``file://`` URIs.
     """
-    # Ensure `scripts/` is importable so `runtime_secrets` resolves S3/SFTP credentials.
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
     # Resolve S3/MinIO or SFTP authentication credentials for remote fsspec schemes.
     if bucket_url.startswith("s3://"):
-        from runtime_secrets import get_minio_credentials
+        from eduoss.core.secrets import get_minio_credentials
 
         # Fetch least-privilege MinIO `bronze-writer` access/secret keys.
         ak, sk = get_minio_credentials("bronze-writer")
@@ -169,10 +165,10 @@ def _resolve_fs_credentials(bucket_url: str, prefix: str = "NSC") -> Any:
             "aws_access_key_id": ak,
             "aws_secret_access_key": sk,
             # Default MinIO endpoint to loopback port 9000 when env override is absent.
-            "endpoint_url": os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000"),
+            "endpoint_url": resolve_internal_service_url("minio"),
         }
     if bucket_url.startswith("sftp://"):
-        from runtime_secrets import get_secret
+        from eduoss.core.secrets import get_secret
 
         # Upper-case feed prefix (`NSC` or `POWERFAIDS`) for env var lookup.
         pfx = prefix.strip().upper()

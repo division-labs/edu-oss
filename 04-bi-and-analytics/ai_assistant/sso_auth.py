@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import re
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -18,14 +17,11 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 
-from http_security import sanitize_header_value
-from runtime_secrets import get_secret
-from service_clients import login_openmetadata
-from structured_log import get_logger, log_event
+from eduoss.core.http_security import sanitize_header_value
+from eduoss.core.secrets import get_secret
+from eduoss.core.clients import login_openmetadata
+from eduoss.core.logging import get_logger, log_event
 
 AUTH_LOGGER = get_logger("eduoss.auth")
 
@@ -177,16 +173,9 @@ def verify_mfa_claims(
 
 class _SsoRequestHandler(Protocol):
     """Minimal HTTP request-handler protocol required by unified demo SSO bridge handlers."""
-
     path: str
 
-    def _is_standup_mode(self) -> bool:
-        """Return whether the runtime is enforcing standup/production security posture.
-
-        Returns:
-            ``True`` when standup/production controls are active.
-        """
-        ...
+    def _is_standup_mode(self) -> bool: ...
 
     def _send_bytes(
         self,
@@ -196,37 +185,21 @@ class _SsoRequestHandler(Protocol):
         *,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
-        """Write an HTTP response with status, content type, and optional extra headers.
+        """Write raw response bytes with content type, status code, and optional headers.
 
         Args:
             body: Encoded response payload bytes.
             content_type: MIME content-type header value.
-            status: HTTP status code (defaults to 200 OK).
-            extra_headers: Optional extra HTTP response headers.
+            status: HTTP status code (default `200 OK`).
+            extra_headers: Optional additional response headers.
         """
         ...
 
-    def send_response(self, code: int, message: str | None = None) -> None:
-        """Send an HTTP status line to the client.
+    def send_response(self, code: int, message: str | None = None) -> None: ...
 
-        Args:
-            code: Numeric HTTP status code.
-            message: Optional reason phrase.
-        """
-        ...
+    def send_header(self, keyword: str, value: str) -> None: ...
 
-    def send_header(self, keyword: str, value: str) -> None:
-        """Write a single HTTP response header.
-
-        Args:
-            keyword: Header field name.
-            value: Header field value.
-        """
-        ...
-
-    def end_headers(self) -> None:
-        """Finalize response header block."""
-        ...
+    def end_headers(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -442,8 +415,20 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
     # Enforce dev/demo-only bridge guard and governance RBAC (Dean excluded).
     if not _allow_demo_bridge(handler, ctx):
         return
-    # Reject Engineering Dean and unauthorized callers with HTTP 403.
-    if role not in {"admin", "ir_analyst_user", "provost_user"}:
+    # Evaluate OpenMetadata governance console permission dynamically from RBAC role definitions.
+    has_gov_access = role == "admin"
+    if not has_gov_access:
+        try:
+            # Resolve non-admin governance access via the shared `lookup_role_definition` helper.
+            from eduoss.authz.store import lookup_role_definition
+
+            rdef = lookup_role_definition(role)
+            has_gov_access = rdef is not None and rdef.permissions.consoles.governance != "none"
+        except (OSError, ValueError, RuntimeError):
+            # Fail closed on RBAC lookup errors so unauthorized principals are never bridged.
+            has_gov_access = False
+    # Reject unauthorized callers with HTTP 403 before touching OpenMetadata credentials.
+    if not has_gov_access:
         handler.send_response(HTTPStatus.FORBIDDEN)
         handler.end_headers()
         return

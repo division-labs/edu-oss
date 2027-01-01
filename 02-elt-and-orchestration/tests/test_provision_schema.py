@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.provision_schema import (
+from eduoss.contracts.provision import (
     EduossProvisionConfig,
     check_secret_refs_present,
     load_provision_config,
@@ -145,8 +145,8 @@ def test_resolve_profiles_and_secret_ref_preflight(tmp_path: Path) -> None:
 def test_demo_stack_and_init_campus_config_cli_parity(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
-    init_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "init_campus.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "stack.py"))
+    init_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "init_campus.py"))
 
     (tmp_path / ".env").write_text("EDUOSS_ENV=demo\n", encoding="utf-8")
     plan = demo_mod["demo_up"](
@@ -222,7 +222,7 @@ def test_console_ui_spinner_verbose_and_strict_pull(
     import io
     import subprocess
 
-    from scripts.console_ui import StepProgress, is_verbose
+    from eduoss.core.console_ui import StepProgress, is_verbose
 
     assert is_verbose({"EDUOSS_VERBOSE": "1"}) is True
     assert is_verbose({"V": "1"}) is True
@@ -271,7 +271,7 @@ def test_console_ui_spinner_verbose_and_strict_pull(
     assert "boom-line" in err_out
 
     # Strict pull_policy="always" must fail loudly instead of silently booting stale images
-    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    demo_mod = runpy.run_path(str(REPO_ROOT / "eduoss" / "ops" / "stack.py"))
 
     def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if "config" in cmd:

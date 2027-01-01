@@ -105,9 +105,7 @@ SIS_TABLES = [
     "sis_financial_aid_events",
 ]
 
-# Explicit dlt column type hints for nullable columns that may be 100% NULL in
-# small `--scale ci` synthetic loads. Without these hints, dlt omits or types
-# all-NULL Parquet columns unpredictably, breaking downstream dbt staging casts.
+# Explicit column type hints for nullable columns that may be all-NULL in synthetic/CI loads
 TABLE_COLUMN_HINTS: dict[str, dict[str, dict[str, str]]] = {
     "ref_residency_codes": {"effective_to_term": {"data_type": "text"}},
     "ref_aid_fund_codes": {"effective_to_term": {"data_type": "text"}},
@@ -286,10 +284,7 @@ def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
         psycopg2.Error: If connecting or streaming via server cursor fails.
     """
     # Ensure `scripts/` is on `sys.path` so `runtime_secrets` resolves Postgres kwargs.
-    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs
+    from eduoss.core.secrets import get_pg_connect_kwargs
 
     # Escape any double-quotes inside identifier and open read-only Postgres connection.
     safe_tbl = table_name.replace('"', '""')
@@ -347,12 +342,12 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
     _ensure_staging_dirs()
     repo_root = Path(__file__).resolve().parents[2]
     # Add shared repo scripts and Phase 2 ingestion root to `sys.path` if absent.
-    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
-        if path_entry not in sys.path:
-            sys.path.insert(0, path_entry)
+    elt_dir = str(repo_root / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
     # Load DuckDB path and Postgres ODS secret helpers after updating `sys.path`.
-    from runtime_env import resolve_duckdb_path
-    from runtime_secrets import get_pg_connect_kwargs
+    from eduoss.core.env import resolve_duckdb_path
+    from eduoss.core.secrets import get_pg_connect_kwargs
 
     # Resolve DuckDB destination file and ensure parent directory exists before dlt init.
     target_duckdb = duckdb_path if duckdb_path is not None else resolve_duckdb_path(repo_root)

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 import sqlglot
 import yaml
 from sqlglot import errors as sqlglot_errors
@@ -150,11 +150,12 @@ class UpstreamProbeReport:
         Returns:
             Formatted multi-line summary of table probe statuses and coverage.
         """
+        # Format probe header summarizing overall pass/fail, mode, ERP adapter, and coverage.
         status_word = "PASSED" if self.passed else "GAPS DETECTED"
         lines = [
             (
                 f"Upstream contract probe {status_word} "
-                # Include probe backend, source mode, ERP slug, and ingestion tier.
+                # Include probe backend, source mode, ERP family, tier, and column coverage %.
                 f"(backend={self.probe_backend}, mode={self.source_mode}, erp={self.source_erp}, "
                 f"tier={self.ingestion_tier}, tables={self.checked_tables}, coverage={self.coverage_pct:.1f}%)"
             )
@@ -631,7 +632,7 @@ def validate_bronze_schema_contract(
         return report
 
     # Open DuckDB read-only and snapshot all present `(schema, table, column)` tuples.
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         # Query DuckDB `information_schema.columns` once for all loaded Bronze schemas.
         rows = con.execute(
@@ -704,7 +705,6 @@ def validate_bronze_schema_contract(
                         # Instruct operator to expose missing column in adapter view or config.
                         remediation=(
                             f"Add '{col_name}' to upstream extraction (`included_columns` / adapter view) "
-                            # Mention ERP permission issues when columns exist upstream but are hidden.
                             "or check ERP permissions for this field."
                         ),
                     )
@@ -826,7 +826,7 @@ def probe_upstream_sources(
         # Mode C: Fall back to read-only inspection of already-landed DuckDB Bronze tables.
         db_target = duckdb_path or cfg.duckdb_path
         if db_target.exists():
-            con = duckdb.connect(str(db_target), read_only=True)
+            con = connect_duckdb(db_target, read_only=True)
             try:
                 # Snapshot all materialized table/column identifiers from DuckDB information_schema.
                 rows = con.execute(

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -14,9 +13,6 @@ from urllib.parse import urlparse
 import requests
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 
 from frappe_webhook_router import resolve_steward_title as resolve_steward_title
 from kb_desk_loader import (
@@ -25,8 +21,8 @@ from kb_desk_loader import (
     render_ticket_brief_text as render_ticket_brief_text,
     render_tiptap_html as render_tiptap_html,
 )
-from runtime_secrets import get_secret
-from structured_log import get_logger, log_event
+from eduoss.core.secrets import get_secret
+from eduoss.core.logging import get_logger, log_event
 
 FRAPPE_LOGGER = get_logger("eduoss.frappe")
 

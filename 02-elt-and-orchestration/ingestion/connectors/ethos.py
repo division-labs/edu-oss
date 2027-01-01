@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import dlt
-import requests
+from eduoss.core.clients import get_http_session
 from dlt.sources.helpers.rest_client.paginators import OffsetPaginator
 from dlt.sources.rest_api import rest_api_source
 from dlt.sources.rest_api.typing import RESTAPIConfig
@@ -709,7 +709,7 @@ def exchange_ethos_api_key(base_url: str, api_key: str, timeout: int = 15) -> st
     """
     # Ethos Integration exchanges the API key in `Authorization: Bearer <api_key>`
     # for a ~5-minute JWT returned as plain text in the response body.
-    resp = requests.post(
+    resp = get_http_session().post(
         base_url.rstrip("/") + "/auth",
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=timeout,

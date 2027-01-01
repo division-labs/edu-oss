@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
@@ -337,7 +337,7 @@ def check_survey_window_conflicts(
     # Query authoritative planning events from DuckDB when built; else expand CSV.
     events: list[dict[str, object]] = []
     if duckdb_path.is_file():
-        con = duckdb.connect(str(duckdb_path), read_only=True)
+        con = connect_duckdb(duckdb_path, read_only=True)
         try:
             # Guard query against unbuilt DuckDB files lacking planning fact table.
             tbl_exists = con.execute(

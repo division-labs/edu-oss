@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import sys
 import time as time_mod
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -1496,10 +1495,7 @@ def build_sql_erp_connection_uri(source_erp: SqlErpName) -> str:
         RuntimeError: If both ``CAMPUS_SQL_URI`` and ``CAMPUS_SQL_HOST`` are missing.
         ValueError: If ``CAMPUS_SQL_DIALECT`` is unsupported.
     """
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_secret
+    from eduoss.core.secrets import get_secret
 
     # Prefer an explicit full SQLAlchemy URI (`CAMPUS_SQL_URI[_FILE]`) when supplied.
     explicit_uri = get_secret("CAMPUS_SQL_URI", "")

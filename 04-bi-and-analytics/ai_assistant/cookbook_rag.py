@@ -36,7 +36,8 @@ from cookbook_builder.metadata import (
     split_yaml_frontmatter,
 )
 from prompt_registry import get_prompt_catalog
-from scripts.sqlite_store import open_sqlite
+from eduoss.core.sqlite import open_sqlite
+from eduoss.core.urls import resolve_internal_service_url
 
 RagMode = Literal["fts5", "dense", "hybrid", "hybrid_rrf"]
 RerankMode = Literal["off", "systemone", "cross_encoder"]
@@ -47,7 +48,7 @@ _EMBED_MODEL_CACHE: dict[tuple[str, str], str] = {}
 
 DEFAULT_COOKBOOK_SOURCE_DIR = REPO_ROOT / "docs" / "cookbook"
 DEFAULT_AUDIT_DB_PATH = REPO_ROOT / "data" / "audit" / "cookbook_audit.db"
-DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+DEFAULT_OLLAMA_URL = resolve_internal_service_url("ollama")
 DEFAULT_EMBED_MODEL = os.getenv("EDUOSS_RAG_EMBED_MODEL", "embeddinggemma-2:740m-mxfp8").strip()
 EMBED_FORMAT_VERSION = "v2-asymmetric"
 

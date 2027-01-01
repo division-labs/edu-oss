@@ -1,4 +1,4 @@
-"""UI-agnostic `/projects-api/*` REST handlers and Frappe/Cookbook/Calendar synergy bridge."""
+"""UI-agnostic `/projects-api/*` REST handlers and Frappe/Cookbook/Calendar synergy bridge (#301)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, unquote, urlparse
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 from pydantic import ValidationError
 import requests
 
@@ -29,8 +30,8 @@ if _TICKETING_DIR not in sys.path:
 
 import cookbook_audit_store as _cookbook_audit_store
 import projects_store as _projects_store
-from scripts.api_contracts import EffortScaleConfig, ReportWindowKind, format_validation_error
-from scripts.structured_log import log_event
+from eduoss.contracts.api import EffortScaleConfig, ReportWindowKind, format_validation_error
+from eduoss.core.logging import log_event
 
 _CHECKLIST_LINE_RE = re.compile(r"^(\s*(?:[-*]|\d+\.)\s+\[)([ xX])(\]\s+)(.+?)\s*$")
 _DEFAULT_OFFICES: tuple[dict[str, str], ...] = (
@@ -41,7 +42,6 @@ _DEFAULT_OFFICES: tuple[dict[str, str], ...] = (
 
 class _ProjectsRequestHandler(Protocol):
     """Minimal HTTP request handler protocol required by Projects API route dispatchers."""
-
     path: str
     headers: Any
 
@@ -53,13 +53,13 @@ class _ProjectsRequestHandler(Protocol):
         *,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
-        """Write a raw HTTP response payload with content type, status code, and optional headers.
+        """Write raw response bytes with content type, status code, and optional headers.
 
         Args:
-            body: Encoded response bytes to write to the client socket.
-            content_type: MIME type header value such as `application/json` or `text/html`.
-            status: HTTP status code defaulting to `200 OK`.
-            extra_headers: Optional additional response headers such as `Content-Disposition`.
+            body: Encoded response payload bytes.
+            content_type: MIME content-type header value.
+            status: HTTP status code (default `200 OK`).
+            extra_headers: Optional additional response headers.
         """
         ...
 
@@ -104,14 +104,22 @@ def resolve_projects_access_level(ctx: ProjectsContext, email: str, role: str) -
         lvl = str(ctx.rbac_level_resolver(email, role) or "none").strip().lower()
         if lvl in {"none", "read", "write_trigger", "admin"}:
             return lvl
-    # Fall back to standard higher-ed role defaults for admins and IR analysts.
+    # Allow built-in platform admin unconditionally; resolve other callers via persisted RBAC store.
     if role == "admin":
         return "admin"
-    if role == "ir_analyst_user":
-        return "write_trigger"
-    # Auditors receive read-only visibility while unrecognized roles default to no access.
-    if role == "internal_auditor":
-        return "read"
+    try:
+        from eduoss.authz.store import DEFAULT_RBAC_DB_PATH, RbacPolicyStore
+
+        # Query the on-disk RBAC store when present to determine effective Projects console level.
+        if DEFAULT_RBAC_DB_PATH.is_file():
+            eff = RbacPolicyStore(DEFAULT_RBAC_DB_PATH).resolve_access_for_caller(email=email, role=role)
+            # Extract and validate the resolved Projects console tier before returning.
+            lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
+            if lvl in {"none", "read", "write_trigger", "admin"}:
+                return lvl
+    except (OSError, ValueError, RuntimeError):
+        # Fail closed to `"none"` if RBAC lookup raises an I/O or validation error.
+        pass
     return "none"
 
 
@@ -150,6 +158,7 @@ def load_configured_offices() -> list[dict[str, str]]:
 
 
 def _safe_cookbook_file(source_dir: Path, rel_path: str) -> Path | None:
+    # Reject empty strings, parent-directory traversals, and non-Markdown file targets.
     """Resolve a relative Cookbook Markdown path while blocking directory traversal escapes.
 
     Args:
@@ -159,7 +168,6 @@ def _safe_cookbook_file(source_dir: Path, rel_path: str) -> Path | None:
     Returns:
         Resolved absolute `Path` inside `source_dir`, or `None` if invalid or outside root.
     """
-    # Reject empty strings, parent-directory traversals, and non-Markdown file targets.
     clean = rel_path.strip().lstrip("/")
     if not clean or ".." in Path(clean).parts or not clean.endswith(".md"):
         return None
@@ -274,7 +282,7 @@ def _sync_frappe_ticket_epic_id(frappe_url: str, ticket_ids: list[str], epic_id:
         return
 
 
-from scripts.service_urls import resolve_service_url
+from eduoss.core.urls import resolve_service_url
 
 
 def _resolve_public_url(origin: str, raw_url: str, fallback_path: str, *, service: str = "helpdesk") -> str:
@@ -663,7 +671,7 @@ def load_calendar_milestones(ctx: ProjectsContext) -> list[dict[str, Any]]:
     # Prefer the governed semantic institutional calendar table in DuckDB when available.
     if ctx.bi_duckdb_path.is_file():
         try:
-            con = duckdb.connect(str(ctx.bi_duckdb_path), read_only=True)
+            con = connect_duckdb(ctx.bi_duckdb_path, read_only=True)
             try:
                 # Confirm the semantic calendar model has been materialized before querying rows.
                 has_tbl = con.execute(
@@ -783,7 +791,7 @@ def _list_statutory_vault_bundles() -> list[dict[str, Any]]:
     """
     try:
         # Lazily import the statutory vault helper so deployments without MinIO stay resilient.
-        from scripts.statutory_vault import DEFAULT_VAULT_MIRROR_DIR, list_vault_bundles
+        from eduoss.governance.statutory_vault import DEFAULT_VAULT_MIRROR_DIR, list_vault_bundles
 
         mirror_dir = Path(os.getenv("EDUOSS_STATUTORY_MIRROR_DIR", str(DEFAULT_VAULT_MIRROR_DIR)))
         # Enumerate archived statutory bundles from the configured mirror directory and bucket.
@@ -803,7 +811,7 @@ def _merge_live_and_archived_tickets(live_tickets: list[dict[str, Any]]) -> list
     """
     try:
         # Load cold ITSM archive rows used for multi-term Work Report calibration and trends.
-        from scripts.retention_engine import load_archived_tickets_for_work_report
+        from eduoss.governance.retention import load_archived_tickets_for_work_report
 
         archived = load_archived_tickets_for_work_report()
     except (OSError, ValueError, ImportError):
@@ -1123,6 +1131,7 @@ def _require_access(
     role: str,
     minimum: str,
 ) -> tuple[str, str] | None:
+    # Resolve the authenticated campus principal and compare their tier rank against `minimum`.
     """Enforce minimum Projects RBAC access and GitOps lock mode, writing a 403 JSON error on denial.
 
     Args:
@@ -1134,7 +1143,6 @@ def _require_access(
     Returns:
         Tuple of `(email, access_level)` when authorized, or `None` after sending `403 Forbidden`.
     """
-    # Resolve the authenticated campus principal and compare their tier rank against `minimum`.
     email = handler._resolve_user_email() or role
     level = resolve_projects_access_level(ctx, email, role)
     rank = {"none": 0, "read": 1, "write_trigger": 2, "admin": 3}
@@ -1362,7 +1370,7 @@ def handle_projects_mutation(
     if not clean_path.startswith("/projects-api/"):
         return False
 
-    # POST /projects-api/epics: create or update an Epic record.
+    # POST /projects-api/epics — create or update an Epic
     if method == "POST" and clean_path == "/projects-api/epics":
         auth = _require_access(handler, ctx, role, "write_trigger")
         if auth is None:
@@ -1383,7 +1391,7 @@ def handle_projects_mutation(
         _send_json(handler, {"status": "ok", "epic": epic}, HTTPStatus.CREATED)
         return True
 
-    # POST /projects-api/epics/from-sop: symmetrical SOP cycle launcher (Epic + deduplicated ticket + cycle run).
+    # POST /projects-api/epics/from-sop — symmetrical SOP cycle launcher (Epic + deduplicated Frappe ticket + cycle_run)
     if method == "POST" and clean_path == "/projects-api/epics/from-sop":
         auth = _require_access(handler, ctx, role, "write_trigger")
         if auth is None:
@@ -1553,7 +1561,7 @@ def handle_projects_mutation(
         )
         return True
 
-    # PUT/PATCH/DELETE /projects-api/epics/<id>: update or delete an individual Epic.
+    # PUT /projects-api/epics/<id> or DELETE /projects-api/epics/<id>
     epic_m = re.fullmatch(r"/projects-api/epics/([^/]+)", clean_path)
     if epic_m:
         epic_id = unquote(epic_m.group(1)).strip().lower()
@@ -1630,7 +1638,7 @@ def handle_projects_mutation(
             _send_json(handler, {"status": "deleted", "epic_id": epic_id, "detached_tickets": detached_tids})
             return True
 
-    # POST /projects-api/epics/<id>/lock: shared SQLite WAL edit lease reusing cookbook_audit_store.
+    # POST /projects-api/epics/<id>/lock — shared SQLite WAL edit lease (reusing cookbook_audit_store)
     lock_m = re.fullmatch(r"/projects-api/epics/([^/]+)/lock", clean_path)
     if lock_m and method == "POST":
         # Require write privileges before acquiring, renewing, or releasing an edit lease.
@@ -1663,7 +1671,7 @@ def handle_projects_mutation(
         _send_json(handler, {"acquired": acquired, **info}, HTTPStatus.OK if acquired else HTTPStatus.CONFLICT)
         return True
 
-    # PATCH /projects-api/epics/<id>/schedule: drag-reschedule and edge-resize persistence.
+    # PATCH /projects-api/epics/<id>/schedule — drag-reschedule & edge-resize persistence
     sched_m = re.fullmatch(r"/projects-api/epics/([^/]+)/schedule", clean_path)
     if sched_m and method in {"PATCH", "PUT", "POST"}:
         # Enforce write access before persisting timeline drag-and-drop date changes.
@@ -1713,7 +1721,7 @@ def handle_projects_mutation(
         _send_json(handler, {"status": "ok", "epic": epic})
         return True
 
-    # POST /projects-api/epics/<id>/tickets: spawn a linked Frappe HD Ticket.
+    # POST /projects-api/epics/<id>/tickets — spawn linked Frappe HD Ticket
     tkt_m = re.fullmatch(r"/projects-api/epics/([^/]+)/tickets", clean_path)
     if tkt_m and method == "POST":
         # Require write privileges before spawning a linked Helpdesk work item.
@@ -1781,7 +1789,7 @@ def handle_projects_mutation(
         )
         return True
 
-    # POST /projects-api/epics/<id>/links and DELETE /projects-api/epics/<id>/links/<link_id>.
+    # POST /projects-api/epics/<id>/links & DELETE /projects-api/epics/<id>/links/<link_id>
     lnk_m = re.fullmatch(r"/projects-api/epics/([^/]+)/links", clean_path)
     if lnk_m and method == "POST":
         # Require write privileges before attaching tickets, Cookbook pages, or tool URLs.
@@ -1845,7 +1853,7 @@ def handle_projects_mutation(
         _send_json(handler, {"status": "deleted", "link_id": link_id})
         return True
 
-    # POST /projects-api/epics/<id>/checklist/toggle: per-Epic Cookbook SOP checkbox state.
+    # POST /projects-api/epics/<id>/checklist/toggle — per-Epic Cookbook SOP checkbox state
     chk_m = re.fullmatch(r"/projects-api/epics/([^/]+)/checklist/toggle", clean_path)
     if chk_m and method == "POST":
         # Require write privileges before mutating per-Epic SOP checklist completions.
@@ -1895,7 +1903,7 @@ def handle_projects_mutation(
         )
         return True
 
-    # PUT /projects-api/scales/<scale_id>: configure EffortScaleConfig and TimeTrackingMode.
+    # PUT /projects-api/scales/<scale_id> — configure EffortScaleConfig & TimeTrackingMode
     scl_m = re.fullmatch(r"/projects-api/scales/([^/]+)", clean_path)
     if scl_m and method in {"PUT", "POST"}:
         # Restrict effort scale configuration changes strictly to platform administrators.

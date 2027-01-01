@@ -54,7 +54,7 @@ def compute_cookbook_build_hash(
         # Master calendar, dual-server ADR, UI tokens, and main Cookbook generator script.
         repo_root / "06-federal-reporting-accreditation-plan" / "Master-Reporting-Calendar.md",
         repo_root / "01-oltp-olap-and-dba" / "ADR-001-Dual-Server-Lakehouse.md",
-        repo_root / "scripts" / "brand_tokens.py",
+        repo_root / "eduoss" / "core" / "brand_tokens.py",
         repo_root / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py",
     ]
     # Also include all KB SOP Markdown docs, dbt `schema.yml` contracts, and builder modules.

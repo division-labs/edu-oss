@@ -283,7 +283,7 @@ def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: pytest.Monke
 
     mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
     monkeypatch.setattr(
-        mod["requests"],
+        mod["get_http_session"](),
         "get",
         lambda *a, **kw: SimpleNamespace(
             ok=True,
@@ -357,11 +357,11 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: pytest.Monkey
     assert resp_body["ticket_id"] == "0099"
     assert resp_body["ticket_url"] == f"{web_app.FRAPPE_URL}/helpdesk/tickets/0099"
     assert resp_body["superset_url"] == "http://127.0.0.1:8088/sqllab/?savedQueryId=42"
-    assert resp_body["steward"] == "University_Registrar"
+    assert resp_body["steward"] == "IR_Director"
     assert posted
     posted_json = posted[0]["json"]
     assert isinstance(posted_json, dict)
-    assert posted_json["agent_group"] == "ir-steward-registrar"
+    assert posted_json["agent_group"] == "ir-core-analytics"
     assert posted_json["raised_by"] == "ir_analyst@eduoss.local"
 
     # /api/escalate must reject adversarial or unauthorized SQL via sqlglot AST validation
@@ -586,7 +586,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
             },
         )
 
-    monkeypatch.setattr(mod["requests"], "post", _fake_sys1_block)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _fake_sys1_block)
     with pytest.raises(ValueError, match="is_rhi"):
         mod["evaluate_prompt_decider"]("Summarize campus counseling intake trends.", "provost_user", use_ollama=True)
     assert str(captured_payloads[0]["url"]).endswith("/v1/systemone")
@@ -594,7 +594,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
 
     # Fail-closed when /v1/systemone returns incomplete/malformed answers
     monkeypatch.setattr(
-        mod["requests"],
+        mod["get_http_session"](),
         "post",
         lambda *_a, **_kw: SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"answers": {}}),
     )
@@ -624,7 +624,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
             },
         )
 
-    monkeypatch.setattr(mod["requests"], "post", _fake_json_fallback)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _fake_json_fallback)
     clean_v = mod["evaluate_prompt_decider"]("Fall 2025 headcount by campus", "provost_user", use_ollama=True)
     assert clean_v["allowed"] is True and clean_v["source"] == "ollama_json"
 
@@ -640,7 +640,7 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
             json=lambda: {"answers": {f: {"noul": 0.01} for f in mod["DECIDER_FLAGS"]}},
         )
 
-    monkeypatch.setattr(mod["requests"], "post", _capture_decider_host)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _capture_decider_host)
     mod["evaluate_prompt_decider"]("Fall 2025 headcount by campus", "provost_user", use_ollama=True)
     assert decider_urls == ["http://ollama-decider:11434/v1/systemone"]
     monkeypatch.delenv("EDUOSS_EDUAI_DECIDER_HOST", raising=False)
@@ -737,7 +737,7 @@ def test_eduai_non_keyword_natural_language_paraphrases_reach_layer2(monkeypatch
                 },
             )
 
-        monkeypatch.setattr(mod["requests"], "post", _fake_l2)
+        monkeypatch.setattr(mod["get_http_session"](), "post", _fake_l2)
         with pytest.raises(ValueError, match=target_flag):
             mod["evaluate_prompt_decider"](prompt, "provost_user", use_ollama=True)
 
@@ -763,7 +763,7 @@ def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: 
         seen_payloads.append(dict(json))
         return _FakeResp(400 if len(seen_payloads) == 1 else 200)
 
-    monkeypatch.setattr(mod["requests"], "post", _fake_post)
+    monkeypatch.setattr(mod["get_http_session"](), "post", _fake_post)
     resp, used_model = mod["_ollama_generate_post"]("http://caddy:11434", {"model": "gemma3:4b", "prompt": "hi"}, timeout=60)
     assert resp.status_code == 200 and used_model == "gemma3:4b"
     assert seen_payloads[0].get("think") is False
@@ -848,7 +848,7 @@ def test_retention_measurement_term_and_eduai_bounded_sql_repair(
     assert "'20253'" in repair_prompt_txt and "ARTS" not in repair_prompt_txt
 
     # 3. verify_portal_e2e.py exposes cross-platform browser/TLS/notebook plan options
-    e2e_mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_portal_e2e.py"))
+    e2e_mod = runpy.run_path(str(REPO_ROOT / "eduoss/verify/portal_e2e.py"))
     multi_plan = e2e_mod["build_e2e_plan"](
         "https://localhost",
         include_mlflow=True,
@@ -872,7 +872,7 @@ def test_modular_structured_logging_and_compact_eduai_traces(
 
     import duckdb
 
-    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    log_mod = runpy.run_path(str(REPO_ROOT / "eduoss/core/logging.py"))
     assert log_mod["get_request_id"]() == ""
     with log_mod["bound_request_id"]("req-trace-99"):
         assert log_mod["get_request_id"]() == "req-trace-99"
@@ -916,7 +916,7 @@ def test_modular_structured_logging_and_compact_eduai_traces(
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
-    from structured_log import bound_request_id
+    from eduoss.core.logging import bound_request_id
 
     eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
     edu_trace = tmp_path / "engine_traces.jsonl"
@@ -1099,8 +1099,8 @@ def test_eduai_prompt_retention_redaction_and_hash_only_workflows(
     import requests
 
     web_app = _load_web_app()
-    comp_mod = runpy.run_path(str(REPO_ROOT / "scripts/compliance_audit_report.py"))
-    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    comp_mod = runpy.run_path(str(REPO_ROOT / "eduoss/governance/compliance_audit.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
 
     # 1. redact_blocked (default): blocked PII prompt never persists verbatim; allowed prompt with PII strips digits & number words
     audit_rb = tmp_path / "rb_audit.jsonl"

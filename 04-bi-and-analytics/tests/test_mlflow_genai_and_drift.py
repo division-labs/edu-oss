@@ -231,7 +231,7 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
 
 def test_benchmark_mlflow_logging_and_cookbook_prompt_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify eval_eduai_benchmark MLflow model comparison runs and idempotent Cookbook prompt recipe publishing."""
-    from eval_eduai_benchmark import log_benchmark_results_to_mlflow, publish_prompt_recipes_to_cookbook
+    from eduoss.verify.eval_eduai import log_benchmark_results_to_mlflow, publish_prompt_recipes_to_cookbook
 
     prev_uri = mlflow.get_tracking_uri()
     tracking_uri = f"sqlite:///{tmp_path / 'bench.db'}"
@@ -472,7 +472,7 @@ def test_mlflow_experiments_use_consistent_kebab_naming_and_metadata(tmp_path: P
     """Verify unified MLflow URI & experiment helper populates descriptions, valid L1-L4/T1-T4 tags, and kebab-case names."""
     from mlflow import MlflowClient
     from mlflow_genai import _ensure_genai_experiment
-    from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
+    from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 
     prev_uri = mlflow.get_tracking_uri()
     uri = f"sqlite:///{tmp_path / 'meta.db'}"
@@ -504,7 +504,7 @@ def test_domain_owner_resolution_is_configurable_and_never_baked_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify domain_owner resolves dynamically from explicit input, env override, or GovernanceManifest."""
-    from scripts.governance_manifest import resolve_domain_owner
+    from eduoss.contracts.governance import resolve_domain_owner
 
     monkeypatch.delenv("EDUOSS_DEFAULT_DOMAIN_OWNER", raising=False)
     monkeypatch.delenv("EDUOSS_ML_DOMAIN_OWNER", raising=False)
@@ -524,7 +524,7 @@ def test_custom_nm_classification_taxonomy_propagates_without_hardcoded_tiers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Custom 5-sensitivity x 5-privacy taxonomies (with extra directory flag) flow through MLflow & OpenMetadata sync."""
-    from scripts.governance_manifest import (
+    from eduoss.contracts.governance import (
         load_classification_taxonomy,
         resolve_classification_tags,
     )
@@ -590,7 +590,7 @@ taxonomy:
     sens_tag, priv_tag = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=4)
     assert (sens_tag, priv_tag) == ("P2_Campus", "F3b_Directory_Flagged")
 
-    from scripts.governance_manifest import load_governance_manifest
+    from eduoss.contracts.governance import load_governance_manifest
     from om_profiler_and_dq import is_sample_data_allowed
 
     assert tax.ai_allowed_sensitivity_tags() == frozenset({"P1_Open", "P2_Campus"})

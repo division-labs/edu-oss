@@ -4,7 +4,7 @@ import os
 import sys
 from typing import Any
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 from dagster import AssetExecutionContext, asset
 
 from orchestration.context import REPO_ROOT
@@ -24,7 +24,7 @@ def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]
         Summary dictionary reporting ``swept_count``, ``eligible_count``, and
         dry-run status.
     """
-    from scripts.retention_engine import load_retention_policy, sweep_closed_tickets_to_archived
+    from eduoss.governance.retention import load_retention_policy, sweep_closed_tickets_to_archived
 
     # Load retention policy and short-circuit safely when Frappe is unconfigured.
     policy = load_retention_policy()
@@ -87,7 +87,7 @@ def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
         Summary dictionary containing ``archived_ticket_count`` and
         ``parity_verified``.
     """
-    from scripts.retention_engine import (
+    from eduoss.governance.retention import (
         archive_warm_tickets_to_sql,
         build_minio_worm_uploader,
         load_retention_policy,
@@ -183,7 +183,7 @@ def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[
     Returns:
         Serialized ``DispositionManifest`` payload dictionary.
     """
-    from scripts.retention_engine import (
+    from eduoss.governance.retention import (
         DEFAULT_ITSM_ARCHIVE_DB,
         evaluate_disposition_manifest,
         load_retention_policy,
@@ -193,7 +193,7 @@ def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[
     policy = load_retention_policy()
     records: list[dict[str, Any]] = []
     if DEFAULT_ITSM_ARCHIVE_DB.is_file():
-        con = duckdb.connect(str(DEFAULT_ITSM_ARCHIVE_DB), read_only=True)
+        con = connect_duckdb(DEFAULT_ITSM_ARCHIVE_DB, read_only=True)
         try:
             # Read archived ticket retention metadata under read-only DuckDB connection.
             rows = con.execute(
