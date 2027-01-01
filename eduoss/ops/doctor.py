@@ -36,7 +36,7 @@ except ImportError:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-from eduoss.core.env import resolve_ods_topology
+from eduoss.core.env import load_python_module, resolve_ods_topology
 from eduoss.ops.validate_env import validate_environment
 
 STATUS_PASS = "PASS"
@@ -403,13 +403,7 @@ def check_data_and_ferpa(
             snap_path = repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py"
             if snap_path.is_file():
                 try:
-                    import importlib.util
-
-                    spec = importlib.util.spec_from_file_location("_eduoss_sup_snap", snap_path)
-                    if spec is None or spec.loader is None:
-                        raise RuntimeError(f"Could not load module spec for {snap_path}")
-                    snap_mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(snap_mod)
+                    snap_mod = load_python_module("_eduoss_sup_snap", snap_path)
                     allowed = {f"{s}.{n}" for s, n in snap_mod.get_bi_eligible_models()}
                     bad = [t for t in tables if t not in allowed]
                 except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
@@ -585,15 +579,11 @@ def check_data_and_ferpa(
     audit_log = data_dir / "audit" / "ai_query_audit.jsonl"
     if audit_log.is_file():
         try:
-            import importlib.util
-
             wa_path = repo_root / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
             if not wa_path.is_file():
                 wa_path = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
-            wa_spec = importlib.util.spec_from_file_location("_eduoss_wa", wa_path)
-            if wa_spec and wa_spec.loader:
-                wa_mod = importlib.util.module_from_spec(wa_spec)
-                wa_spec.loader.exec_module(wa_mod)
+            if wa_path.is_file():
+                wa_mod = load_python_module("_eduoss_wa", wa_path)
                 ok_chain, total_entries = wa_mod.verify_audit_chain(audit_log)
                 if ok_chain:
                     results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))
@@ -1283,7 +1273,7 @@ def emit_doctor_alert(
     alert_log_path: Path | None = None,
     http_poster: Callable[[str, dict[str, object]], int] | None = None,
 ) -> dict[str, object]:
-    """Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow."""
+    r"""Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow."""
     alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
     log_path = alert_log_path or (REPO_ROOT / "data" / "audit" / "doctor_alerts.jsonl")
     failed = [c for c in report["checks"] if c["status"] == STATUS_FAIL]

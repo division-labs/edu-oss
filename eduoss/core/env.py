@@ -8,6 +8,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -530,6 +531,38 @@ def load_python_module(module_name: str, path: Path) -> Any:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load Python module spec from {path}")
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
     spec.loader.exec_module(mod)
     return mod
 
+
+def resolve_git_sha(
+    repo_root: Path,
+    *,
+    short: int = 12,
+    fallback_to_image_tag: bool = False,
+    default: str = "unknown",
+) -> str:
+    """Resolve current commit provenance from `EDUOSS_GIT_SHA`, host `git`, or `EDUOSS_IMAGE_TAG`."""
+    env_sha = os.getenv("EDUOSS_GIT_SHA", "").strip()
+    if env_sha:
+        return env_sha[:40]
+    try:
+        res = subprocess.run(
+            ["git", "--no-pager", "rev-parse", f"--short={max(4, short)}", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        out = res.stdout.strip()
+        if res.returncode == 0 and out:
+            return out
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if fallback_to_image_tag:
+        img_tag = os.getenv("EDUOSS_IMAGE_TAG", "").strip()
+        if img_tag:
+            return img_tag
+    return default

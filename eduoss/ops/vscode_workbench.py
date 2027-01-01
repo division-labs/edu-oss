@@ -169,13 +169,13 @@ def setup_workbench(
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Install EduOSS VS Code workbench extensions and dev ~/.pgpass.")
     parser.add_argument("--dry-run", action="store_true", help="Inspect environment and report planned actions")
     parser.add_argument("--soft", action="store_true", help="Warn instead of failing if CLI is unavailable")
     parser.add_argument("--skip-extensions", action="store_true", help="Skip extension installation")
     parser.add_argument("--skip-pgpass", action="store_true", help="Skip writing local dev ~/.pgpass entries")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     result = setup_workbench(
         dry_run=args.dry_run,

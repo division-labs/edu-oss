@@ -310,10 +310,10 @@ def validate_environment(
     )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate edu-oss environment secrets and OIDC preflight.")
     parser.add_argument("--quiet", action="store_true", help="Suppress OK status output")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     load_dotenv()
     try:
         cfg = validate_environment()

@@ -963,7 +963,7 @@ def log_report_to_mlflow(
     return run_ids
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Run Cookbook RAG, Algorithm Playground & Prompt A/B benchmark with optional MLflow logging.")
     parser.add_argument("--suite", "--suite-file", dest="suite_file", default=None, help="Optional custom rag_eval_suite.yaml path")
     parser.add_argument("--recipes", default=None, help="Optional draft prompt_recipes.yaml overlay evaluated offline against system_baseline")
@@ -983,7 +983,7 @@ def main() -> None:
     parser.add_argument("--mlflow-uri", default=None, help="Override MLFLOW_TRACKING_URI")
     parser.add_argument("--experiment", default=None, help="Override MLflow experiment name from suite YAML")
     parser.add_argument("--json", action="store_true", help="Emit JSON output only")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     suite = load_eval_suite(Path(args.suite_file) if args.suite_file else None)
     eff_modes = tuple(args.modes) if args.modes else suite.default_ab_matrix.modes

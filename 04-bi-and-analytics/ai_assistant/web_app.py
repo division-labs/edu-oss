@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import runpy
 import signal
 import sys
 import threading
@@ -2067,8 +2066,10 @@ def get_institutional_calendar_context(
             con.close()
 
     if SURVEY_GUARD_PATH.is_file():
-        guard_mod = runpy.run_path(str(SURVEY_GUARD_PATH))
-        all_ev = guard_mod["load_planning_events_fallback"](min_year=resolved_dt.year - 1, max_year=resolved_dt.year + 1)
+        from eduoss.core.env import load_python_module
+
+        guard_mod = load_python_module("_eduoss_survey_guard", SURVEY_GUARD_PATH)
+        all_ev = guard_mod.load_planning_events_fallback(min_year=resolved_dt.year - 1, max_year=resolved_dt.year + 1)
         q_start = _date(resolved_dt.year, (cal_q - 1) * 3 + 1, 1).isoformat()
         q_end = (_date(resolved_dt.year + (1 if cal_q == 4 else 0), 1 if cal_q == 4 else cal_q * 3 + 1, 1) - timedelta(days=1)).isoformat()
         dt_s = resolved_dt.isoformat()

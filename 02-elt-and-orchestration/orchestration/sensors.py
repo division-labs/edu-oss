@@ -2,7 +2,6 @@
 
 import json
 import os
-import runpy
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -533,10 +532,11 @@ def evaluate_intake_governance(
     duckdb_path: Path | None = None,
 ) -> list[dict[str, str]]:
     r"""Evaluate open Frappe HD Tickets for FERPA/GLBA intake risks and 30-day survey cooldown collisions."""
-    email_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "configure_email.py"))
-    survey_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"))
-    assess_ferpa = email_mod["assess_inbound_email_ferpa_risk"]
-    check_survey = survey_mod["check_survey_window_conflicts"]
+    from configure_email import assess_inbound_email_ferpa_risk
+    from survey_calendar_guard import check_survey_window_conflicts
+
+    assess_ferpa = assess_inbound_email_ferpa_risk
+    check_survey = check_survey_window_conflicts
 
     att_map = attachments_by_ticket or {}
     cmt_map = existing_comments_by_ticket or {}

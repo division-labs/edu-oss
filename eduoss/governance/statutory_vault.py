@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from eduoss.core.clients import connect_duckdb
+from eduoss.core.env import resolve_git_sha
 
 import hashlib
 import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -149,20 +149,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _resolve_git_sha() -> str:
-    env_sha = os.getenv("EDUOSS_GIT_SHA", "").strip()
-    if env_sha:
-        return env_sha[:40]
-    try:
-        out = subprocess.check_output(
-            ["git", "--no-pager", "rev-parse", "--short=12", "HEAD"],
-            cwd=str(REPO_ROOT),
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-        ).strip()
-        return out or "unknown"
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
+    return resolve_git_sha(REPO_ROOT)
 
 
 def _clean_segment(val: str, field_name: str) -> str:
@@ -235,7 +222,7 @@ def format_reconciliation_markdown(
     reconciliation: dict[str, Any],
     minio_public_url: str = "",
 ) -> str:
-    """Render a concise Markdown control-total reconciliation table for Frappe Helpdesk sign-off comments."""
+    r"""Render a concise Markdown control-total reconciliation table for Frappe Helpdesk sign-off comments."""
     base_minio = (minio_public_url or os.getenv("MINIO_PUBLIC_URL", "https://localhost/minio")).rstrip("/")
     vault_url = f"{base_minio}/browser/{bucket}/{prefix}"
     lines = [
@@ -387,7 +374,7 @@ def archive_filing_receipt(
     minio_client: _MinioClientLike | None = None,
     mirror_dir: Path = DEFAULT_VAULT_MIRROR_DIR,
 ) -> dict[str, object]:
-    """Archive an external NCES DCS / State confirmation receipt under `<cycle>/<term>/receipts/`."""
+    r"""Archive an external NCES DCS / State confirmation receipt under `<cycle>/<term>/receipts/`."""
     clean_cycle = _clean_segment(cycle, "cycle")
     clean_term = _clean_segment(term_code, "term_code")
     if not receipt_path.is_file():
@@ -446,7 +433,7 @@ def validate_and_record_restatement(
     rbac_store: RbacPolicyStore,
     ledger_path: Path = DEFAULT_RESTATEMENT_LEDGER_PATH,
 ) -> dict[str, object]:
-    """Enforce two distinct `workflow.restatement_dual_approve` principals and append hash-chained ledger proof."""
+    r"""Enforce two distinct `workflow.restatement_dual_approve` principals and append hash-chained ledger proof."""
     for approver in (request.approver_1_email, request.approver_2_email):
         ok, err = _principal_can_dual_approve(rbac_store, approver)
         if not ok:
@@ -486,7 +473,7 @@ def write_platform_status(
     *,
     status_path: Path = DEFAULT_PLATFORM_STATUS_PATH,
 ) -> Path:
-    """Persist quiet operational freshness metadata (`data/exports/platform_status.json`) atomically."""
+    r"""Persist quiet operational freshness metadata (`data/exports/platform_status.json`) atomically."""
     status_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         **summary.model_dump(),
@@ -801,4 +788,3 @@ def list_recent_restatements(
         return []
     entries.reverse()
     return entries[:limit]
-

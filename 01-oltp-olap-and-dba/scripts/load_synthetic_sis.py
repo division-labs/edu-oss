@@ -307,11 +307,11 @@ def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
     return marker
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Load deterministic synthetic SIS data.")
     parser.add_argument("--scale", choices=["ci", "full"], default="ci")
     parser.add_argument("--seed", type=int, default=42)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     data_dir = Path(__file__).resolve().parents[2] / "data"
     assert_not_campus_initialized(data_dir)

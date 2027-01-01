@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import argparse
 import subprocess
-import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -32,8 +32,11 @@ def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> N
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-def main() -> None:
-    mode = sys.argv[1] if len(sys.argv) > 1 else "stop"
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Gracefully stop or tear down unified edu-oss Docker Compose stacks.")
+    parser.add_argument("mode", nargs="?", default="stop", choices=("stop", "down", "reset"))
+    args = parser.parse_args(argv)
+    mode = args.mode
     if mode == "stop":
         stop_compose_stacks(action="stop")
         print("Paused unified edu-oss Docker Compose stacks (volumes preserved).")
@@ -43,8 +46,6 @@ def main() -> None:
     elif mode == "reset":
         stop_compose_stacks(action="down", remove_volumes=True)
         print("All Compose volumes removed.")
-    else:
-        raise SystemExit(f"Unknown mode: {mode}")
 
 
 if __name__ == "__main__":
