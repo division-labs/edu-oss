@@ -1,6 +1,6 @@
 # EduOSS Algorithm Playground (`workspace/algorithms/`)
 
-This folder is the offline experimentation sandbox for authorized campus engineers (`ai_algorithms.sandbox_author`) working inside VSCodium (`/ide/`). Every experiment runs strictly offline via `eval_cookbook_rag.py` and logs side-by-side results against the certified live `system_baseline` in MLflow (`/mlflow/`). Files in this directory are never loaded by live `eduai` serving traffic.
+This folder is the offline experimentation sandbox for authorized campus engineers (`ai_algorithms.sandbox_author`) working inside VSCodium (`/ide/`). Every experiment runs strictly offline via `python -m eduoss.verify.eval_rag` and logs side-by-side results against the certified live `system_baseline` in MLflow (`/mlflow/`). Files in this directory are never loaded by live `eduai` serving traffic.
 
 ## Supported Stage Entrypoints (Plain Python)
 
@@ -17,20 +17,20 @@ Run inside VSCodium's integrated terminal (or local checkout):
 
 ```bash
 # 1. Benchmark a custom reranker against certified system_baseline and log to MLflow
-python /app/scripts/eval_cookbook_rag.py \
+python -m eduoss.verify.eval_rag \
   --stage rerank \
   --plugin /home/eduoss/workspace/projects/algorithms/starter_acronym_reranker.py \
   --mlflow
 
 # 2. Benchmark a custom chunker against your campus golden suite
-python /app/scripts/eval_cookbook_rag.py \
+python -m eduoss.verify.eval_rag \
   --stage chunk \
   --plugin /home/eduoss/workspace/projects/algorithms/starter_overlap_chunker.py \
   --suite /home/eduoss/workspace/projects/algorithms/campus_rag_eval_suite.yaml \
   --mlflow
 
 # 3. Benchmark a draft prompt_recipes.yaml overlay without touching live eduai
-python /app/scripts/eval_cookbook_rag.py \
+python -m eduoss.verify.eval_rag \
   --recipes /home/eduoss/workspace/projects/algorithms/draft_prompt_recipes.yaml \
   --mlflow
 ```
