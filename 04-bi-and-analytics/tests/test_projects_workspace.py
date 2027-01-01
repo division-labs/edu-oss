@@ -138,7 +138,7 @@ def test_projects_store_crud_dependencies_audit_chain_and_sop_spawner(tmp_path: 
 def test_projects_http_api_rbac_checklist_sync_and_csv_export(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify `/projects/`, `/projects-api/*` RBAC boundaries, Cookbook checkbox toggle, and CSV export."""
+    r"""Verify `/projects/`, `/projects-api/*` RBAC boundaries, Cookbook checkbox toggle, and CSV export."""
     monkeypatch.setenv("EDUOSS_PROJECTS_DB", str(tmp_path / "projects_http.db"))
     monkeypatch.setenv("EDUOSS_RBAC_DB", str(tmp_path / "rbac_http.db"))
     monkeypatch.setenv("EDUOSS_DISABLE_FRAPPE_SYNC", "1")
@@ -186,7 +186,11 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
         assert st == 200 and "settings-close" in proj_html and "SOP Cycles" in proj_html
         assert "gantt-handle" not in proj_html and "pointermove" not in proj_html
         from ai_assistant.settings_ui import render_settings_html
-        from eduoss.core.brand_tokens import WORKSPACE_SHELL_MAX_WIDTH, WORKSPACE_SHELL_OFFSET_PX
+        from eduoss.core.brand_tokens import (
+            WORKSPACE_SHELL_MAX_WIDTH,
+            WORKSPACE_SHELL_TOP_OFFSET,
+            WORKSPACE_WIDTH_TIERS,
+        )
 
         sett_html = render_settings_html(
             principal_email="admin@eduoss.local",
@@ -195,10 +199,15 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
             gitops_locked=False,
             allow_ui_l4_grant=True,
         )
-        expected_pad = f"padding: {WORKSPACE_SHELL_OFFSET_PX}px 68px 16px {WORKSPACE_SHELL_OFFSET_PX}px;"
-        expected_w = f"max-width: {WORKSPACE_SHELL_MAX_WIDTH}; margin: 0;"
+        expected_pad = f"padding: {WORKSPACE_SHELL_TOP_OFFSET} 68px 16px 68px;"
+        expected_w = f"--edu-stage-max: {WORKSPACE_SHELL_MAX_WIDTH};"
         assert expected_pad in proj_html and expected_pad in sett_html
         assert expected_w in proj_html and expected_w in sett_html
+        assert "margin: 0 auto;" in proj_html and "margin: 0 auto;" in sett_html
+        assert "container-type: inline-size;" in proj_html and "container-type: inline-size;" in sett_html
+        assert 'class="va-inner"' in proj_html and 'class="va-inner"' in sett_html
+        for _, tier_w in WORKSPACE_WIDTH_TIERS:
+            assert f"--edu-stage-max: {tier_w};" in proj_html and f"--edu-stage-max: {tier_w};" in sett_html
         assert "@media (max-height: 920px)" in portal_html
 
         # 2. Provost & Dean are denied /projects/ by default (403 on GET & POST; Portal trigger hidden)
@@ -720,4 +729,3 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
     finally:
         app_srv.shutdown()
         frappe_srv.shutdown()
-

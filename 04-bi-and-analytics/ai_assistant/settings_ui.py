@@ -325,7 +325,7 @@ def render_settings_html(
     }}
     .drawer-backdrop.open {{ display: flex; }}
     .drawer {{
-      width: min(560px, 96vw); height: 100vh; background: var(--surface);
+      height: 100vh; background: var(--surface);
       border-left: 1px solid var(--border); display: flex; flex-direction: column;
       box-shadow: -12px 0 36px rgba(15, 23, 42, 0.08);
     }}
@@ -338,8 +338,7 @@ def render_settings_html(
       padding: 16px 20px 28px; display: flex; flex-direction: column; gap: 14px;
     }}
     .drawer-foot {{
-      padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface-soft);
-      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+      border-top: 1px solid var(--border); background: var(--surface-soft);
     }}
     .cap-group {{
       border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
@@ -387,9 +386,6 @@ def render_settings_html(
     .toast.show {{ display: block; }}
     .empty-state {{ padding: 28px 18px; text-align: center; color: var(--ink-subtle); font-size: 0.82rem; }}
     @media (max-width: 820px) {{
-      .settings-shell {{ grid-template-columns: 1fr; }}
-      .settings-rail {{ display: none; }}
-      .va-main {{ padding: 20px 18px 18px; }}
       .check-grid {{ grid-template-columns: 1fr; }}
       .audit-row {{ grid-template-columns: 1fr auto; }}
     }}
@@ -1215,4 +1211,3 @@ def render_settings_html(
   </script>
 </body>
 </html>"""
-

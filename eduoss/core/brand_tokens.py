@@ -242,19 +242,34 @@ SCROLL_STAGE_MASKS: dict[str, str] = {
 
 
 WORKSPACE_RAIL_WIDTH_PX: int = 242
+WORKSPACE_DRAWER_WIDTH: str = "min(540px, 96vw)"
 WORKSPACE_SHELL_OFFSET_PX: int = 28
+WORKSPACE_SHELL_TOP_OFFSET: str = "clamp(32px, 6.5vh, 96px)"
 WORKSPACE_SHELL_MAX_WIDTH: str = "1120px"
+# Single unified area-aware stepped width ladder shared identically by `/settings/` and `/projects/` (never elastic).
+WORKSPACE_WIDTH_TIERS: tuple[tuple[int, str], ...] = (
+    (1520, "1360px"),
+    (2040, "1520px"),
+)
 
 
 def render_workspace_shell_css() -> str:
-    """Emit shared workspace shell geometry used identically by `/settings/` and `/projects/`.
+    r"""Emit shared centered, area-aware stepped workspace shell geometry for `/settings/` and `/projects/`.
 
     Returns:
-        CSS string defining `.settings-shell`, `.va-main`, `.va-inner`, and `.va-header`
-        with unified sidebar rail width, content max-width, and equal top/left offsets.
+        CSS string defining `.settings-shell`, `.va-main`, `.va-inner`, `.va-header`,
+        `.drawer`, and `.drawer-foot` with unified stepped width tiers, height-aware top
+        offset, and compact mobile navigation geometry.
     """
-    # Bind shared top/left offset token once for both workspaces.
-    off = WORKSPACE_SHELL_OFFSET_PX
+    # Bind shared height-aware top offset and compile container-query stepped width tiers.
+    top_off = WORKSPACE_SHELL_TOP_OFFSET
+    # Emit one `@container edu-workspace` breakpoint block per configured width tier.
+    tiers_css = "\n".join(
+        f"@container edu-workspace (min-width: {bp_px}px) {{\n"
+        f"  .va-inner {{ --edu-stage-max: {stage_w}; }}\n"
+        f"}}"
+        for bp_px, stage_w in WORKSPACE_WIDTH_TIERS
+    )
     return f"""
 .settings-shell {{
   display: grid;
@@ -263,11 +278,44 @@ def render_workspace_shell_css() -> str:
 }}
 .va-main {{
   min-width: 0; height: 100vh; display: flex; flex-direction: column;
-  padding: {off}px 68px 16px {off}px; overflow: hidden;
+  padding: {top_off} 68px 16px 68px; overflow: hidden;
+  container-type: inline-size; container-name: edu-workspace;
 }}
 .va-inner {{
-  width: 100%; max-width: {WORKSPACE_SHELL_MAX_WIDTH}; margin: 0;
+  --edu-stage-max: {WORKSPACE_SHELL_MAX_WIDTH};
+  width: 100%; max-width: var(--edu-stage-max); margin: 0 auto;
   display: flex; flex-direction: column; height: 100%; min-height: 0;
+}}
+{tiers_css}
+@media (max-width: 1280px) {{
+  .va-main {{ padding: clamp(24px, 5vh, 64px) 58px 16px 24px; }}
+}}
+@media (max-width: 820px) {{
+  .settings-shell {{ grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }}
+  .settings-shell .settings-rail {{
+    display: flex; flex-direction: row; align-items: center; gap: 4px;
+    padding: 9px 56px 9px 14px; border-right: 0; border-bottom: 1px solid var(--border);
+    overflow-x: auto; overflow-y: hidden; flex-shrink: 0;
+  }}
+  .settings-shell .settings-rail .rail-brand,
+  .settings-shell .settings-rail .rail-status {{ display: none; }}
+  .settings-shell .settings-rail .rail-item {{ width: auto; flex-shrink: 0; padding: 6px 10px; white-space: nowrap; }}
+  body > .settings-close {{ top: 9px; right: 12px; }}
+  .settings-shell .va-main {{ height: auto; min-height: 0; padding: 14px 16px 16px 16px; }}
+  .settings-shell .va-header {{ padding-right: 0; flex-wrap: wrap; }}
+}}
+@media (max-width: 640px) {{
+  body > .settings-close {{ top: 10px; right: 14px; }}
+  .settings-shell .settings-rail {{
+    padding: 52px 14px 10px 14px; gap: 6px;
+  }}
+  .settings-shell .settings-rail .rail-item {{
+    height: 32px; padding: 0 12px; font-size: 0.76rem;
+  }}
+  .settings-shell .va-header-actions .edu-btn {{
+    width: 108px; min-width: 108px; height: 30px; padding: 0 10px;
+    font-size: 0.75rem; justify-content: center;
+  }}
 }}
 .va-header {{
   display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
@@ -275,6 +323,21 @@ def render_workspace_shell_css() -> str:
 }}
 .va-header h1 {{ margin: 3px 0 0; font-size: 1.32rem; font-weight: 600; letter-spacing: -0.02em; }}
 .va-header-actions {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; }}
+.drawer {{ width: {WORKSPACE_DRAWER_WIDTH}; }}
+.drawer-foot {{
+  height: 56px; min-height: 56px; padding: 0 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: nowrap; flex-shrink: 0;
+}}
+.drawer-foot > :first-child {{ min-width: 0; }}
+.drawer-foot > :last-child {{ margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }}
+.drawer-foot .edu-btn-quiet:not(.edu-btn-sm) {{ width: 72px; min-width: 72px; height: 30px; padding: 0 10px; justify-content: center; }}
+.drawer-foot .edu-btn-primary {{ width: 112px; min-width: 112px; height: 30px; padding: 0 10px; justify-content: center; }}
+@media (max-width: 640px) {{
+  .drawer {{ width: 100vw !important; max-width: 100vw; border-left: 0; }}
+  .drawer-foot {{ padding: 0 16px; }}
+  .drawer-foot .row-quiet {{ display: none; }}
+}}
 """
 
 
@@ -717,7 +780,3 @@ def render_edit_lock_client_js() -> str:
   }
   global.EduOssEditLock = { create: create };
 })(window);"""
-
-
-
-
