@@ -66,6 +66,17 @@ def export_all_reporting_packages(
     con = connect_duckdb(duckdb_path, read_only=True)
     artifacts: list[dict[str, Any]] = []
 
+    from eduoss.contracts.governance import load_classification_taxonomy, load_governance_manifest
+
+    gov = load_governance_manifest(repo_root=REPO_ROOT)
+    tax = load_classification_taxonomy(repo_root=REPO_ROOT)
+
+    def _model_sensitivity(fq_table: str, default_level: int = 2) -> str:
+        spec = gov.models.get(fq_table)
+        if spec and spec.sensitivity_level:
+            return spec.sensitivity_level
+        return tax.tag_for_level("sensitivity", default_level)
+
     try:
         dcs_cols, dcs_rows = _fetch_table(
             con,
@@ -81,66 +92,25 @@ def export_all_reporting_packages(
             {
                 "platform": "NCES_IPEDS_DCS",
                 "file": dcs_path.name,
-                "sensitivity_level": "L1_Public",
+                "sensitivity_level": _model_sensitivity("main_gold.mart_ipeds_dcs_key_value_upload", 1),
                 "rows": len(dcs_rows),
                 "sha256": _sha256_file(dcs_path),
             }
         )
 
-        package_specs: list[tuple[str, str, str, str, tuple[str, ...]]] = [
-            (
-                "CGS_GRE_Graduate_Survey",
-                "main_gold.mart_cgs_graduate_survey",
-                "cgs_graduate_survey",
-                "L2_Internal",
-                ("csv", "json"),
-            ),
-            (
-                "USNews_Statistical_Survey",
-                "main_gold.mart_usnews_ranking_extract",
-                "usnews_statistical_survey",
-                "L1_Public",
-                ("csv", "json"),
-            ),
-            (
-                "NSF_SED_Summary",
-                "main_gold.mart_nsf_sed_summary",
-                "nsf_sed_summary",
-                "L2_Internal",
-                ("json",),
-            ),
-            (
-                "Common_Data_Set_Complete",
-                "main_gold.mart_cds_full_extract",
-                "cds_complete_sections",
-                "L1_Public",
-                ("json",),
-            ),
-            (
-                "CUPA_HR_Faculty_Survey",
-                "main_gold.mart_cupahr_faculty_survey",
-                "cupahr_faculty_survey",
-                "L2_Internal",
-                ("csv",),
-            ),
-            (
-                "Delaware_Cost_Study",
-                "main_gold.mart_delaware_cost_study",
-                "delaware_cost_study",
-                "L2_Internal",
-                ("csv",),
-            ),
-            (
-                "Student_Achievement_Measure",
-                "main_gold.mart_sam_outcomes",
-                "sam_outcomes",
-                "L2_Internal",
-                ("csv",),
-            ),
+        package_specs: list[tuple[str, str, str, tuple[str, ...]]] = [
+            ("CGS_GRE_Graduate_Survey", "main_gold.mart_cgs_graduate_survey", "cgs_graduate_survey", ("csv", "json")),
+            ("USNews_Statistical_Survey", "main_gold.mart_usnews_ranking_extract", "usnews_statistical_survey", ("csv", "json")),
+            ("NSF_SED_Summary", "main_gold.mart_nsf_sed_summary", "nsf_sed_summary", ("json",)),
+            ("Common_Data_Set_Complete", "main_gold.mart_cds_full_extract", "cds_complete_sections", ("json",)),
+            ("CUPA_HR_Faculty_Survey", "main_gold.mart_cupahr_faculty_survey", "cupahr_faculty_survey", ("csv",)),
+            ("Delaware_Cost_Study", "main_gold.mart_delaware_cost_study", "delaware_cost_study", ("csv",)),
+            ("Student_Achievement_Measure", "main_gold.mart_sam_outcomes", "sam_outcomes", ("csv",)),
         ]
 
-        for platform, fq_table, stem, sensitivity, formats in package_specs:
+        for platform, fq_table, stem, formats in package_specs:
             cols, rows = _fetch_table(con, fq_table)
+            sensitivity = _model_sensitivity(fq_table, 2)
             for fmt in formats:
                 out_file = out_dir / f"{stem}.{fmt}"
                 if fmt == "csv":
@@ -165,7 +135,10 @@ def export_all_reporting_packages(
                 {
                     "platform": "NSF_SED_Unit_Record",
                     "file": sed_path.name,
-                    "sensitivity_level": "L4_Restricted",
+                    "sensitivity_level": _model_sensitivity(
+                        "main_gold.mart_nsf_sed_doctoral_extract",
+                        len(tax.sensitivity_levels),
+                    ),
                     "rows": len(sed_rows),
                     "sha256": _sha256_file(sed_path),
                 }

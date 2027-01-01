@@ -1195,15 +1195,52 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
 
 
 def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
-    r"""Map generated SQL to the owning Domain Steward & Frappe queue per OpenMetadata governance."""
-    s = sql.lower()
-    if "mart_course_bottlenecks" in s:
-        return "Provost_Academic_Affairs", "ir-steward-curriculum"
-    if "mart_census_control_totals" in s or "sem_enrollment_kpis" in s or "dim_academic_calendar" in s:
-        return "University_Registrar", "ir-steward-registrar"
-    if "mart_net_tuition_aid" in s:
-        return "CFO_Budget", "ir-core-analytics"
-    return "IR_Director", "ir-core-analytics"
+    r"""Map generated SQL to the owning Domain Steward & Frappe queue dynamically from GovernanceManifest."""
+    import sqlglot
+    from sqlglot import errors as sqlglot_errors
+    from sqlglot import exp
+
+    from eduoss.contracts.governance import load_governance_manifest
+    from frappe_webhook_router import load_intake_config
+
+    gov = load_governance_manifest()
+    by_short_name = {spec.name.lower(): spec for spec in gov.models.values()}
+    owner = ""
+    try:
+        parsed = sqlglot.parse_one(sql, read="duckdb")
+        for tbl in parsed.find_all(exp.Table):
+            tname = (tbl.name or "").strip().lower()
+            spec = by_short_name.get(tname)
+            if spec and spec.domain_owner:
+                owner = spec.domain_owner
+                break
+    except sqlglot_errors.SqlglotError:
+        s_low = sql.lower()
+        for tname, spec in by_short_name.items():
+            if tname in s_low and spec.domain_owner:
+                owner = spec.domain_owner
+                break
+
+    if not owner:
+        owner = "admin"
+
+    queue = "admin"
+    try:
+        intake_cfg = load_intake_config()
+        default_q = str(intake_cfg.get("default_queue") or "").strip()
+        if default_q:
+            queue = default_q
+        stewards = intake_cfg.get("steward_routing_by_domain", {})
+        if isinstance(stewards, dict):
+            for meta in stewards.values():
+                if isinstance(meta, dict) and str(meta.get("steward_role") or "").strip() == owner:
+                    q_val = str(meta.get("queue") or "").strip()
+                    if q_val:
+                        queue = q_val
+                        break
+    except (OSError, ValueError):
+        pass
+    return owner, queue
 
 
 FRAPPE_ROLE_EMAILS: dict[str, str] = {

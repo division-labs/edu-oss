@@ -673,19 +673,11 @@ def build_platform_status_from_lakehouse(
         try:
             con = connect_duckdb(duckdb_path, read_only=True)
             try:
-                for q_schema, q_table in (
-                    ("main_quarantine", "quarantine_unmapped_programs"),
-                    ("main_quarantine", "quarantine_orphan_aid"),
-                    ("main_silver", "quarantine_unmapped_cip_codes"),
-                ):
-                    q_exists = con.execute(
-                        "SELECT COUNT(*) FROM information_schema.tables "
-                        "WHERE table_schema = ? AND table_name = ?",
-                        [q_schema, q_table],
-                    ).fetchone()
-                    if q_exists and int(q_exists[0]) > 0:
-                        q_row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}"').fetchone()
-                        quarantine_count += int(q_row[0]) if q_row else 0
+                from eduoss.contracts.governance import discover_quarantine_tables
+
+                for q_schema, q_table in discover_quarantine_tables(con):
+                    q_row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}"').fetchone()
+                    quarantine_count += int(q_row[0]) if q_row else 0
                 if not inferred_term:
                     c_exists = con.execute(
                         "SELECT COUNT(*) FROM information_schema.tables "

@@ -44,14 +44,32 @@ STATUS_WARN = "WARN"
 STATUS_FAIL = "FAIL"
 
 DISALLOWED_BI_PREFIXES = ("raw_", "main_silver", "main_quarantine", "snapshots")
-RESTRICTED_BI_MODELS = frozenset(
-    {
-        "main_gold.mart_acts_cohort_extract",
-        "main_gold.fct_survey_frame",
-        "main_gold.fct_survey_responses",
-        "main_gold.mart_nsf_sed_doctoral_extract",
+
+
+def _resolve_restricted_bi_models(repo_root: Path = REPO_ROOT) -> frozenset[str]:
+    """Dynamically resolve non-BI-eligible Gold/Semantic models from `GovernanceManifest`."""
+    from eduoss.contracts.governance import BI_SCHEMAS, load_classification_taxonomy, load_governance_manifest
+
+    gov = load_governance_manifest(repo_root=repo_root)
+    allowed_sens = load_classification_taxonomy(repo_root=repo_root).bi_allowed_sensitivity_tags()
+    _, restricted_short = gov.get_ai_sensitivity_catalog(
+        allowed_schemas=BI_SCHEMAS,
+        allowed_sensitivities=allowed_sens,
+    )
+    restricted_fq = {
+        fq for fq, spec in gov.models.items()
+        if spec.schema in BI_SCHEMAS and spec.name.lower() in restricted_short
     }
-)
+    if restricted_fq:
+        return frozenset(restricted_fq)
+    return frozenset(
+        {
+            "main_gold.mart_acts_cohort_extract",
+            "main_gold.fct_survey_frame",
+            "main_gold.fct_survey_responses",
+            "main_gold.mart_nsf_sed_doctoral_extract",
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -375,10 +393,11 @@ def check_data_and_ferpa(
         finally:
             con.close()
 
+        restricted_bi = _resolve_restricted_bi_models(repo_root)
         bad = [
             t
             for t in tables
-            if t in RESTRICTED_BI_MODELS or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
+            if t in restricted_bi or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
         ]
         if not bad:
             snap_path = repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py"
