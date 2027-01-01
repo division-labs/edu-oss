@@ -14,6 +14,7 @@ from dagster_dbt import DagsterDbtTranslator, DagsterDbtTranslatorSettings, DbtC
 
 from orchestration.context import REPO_ROOT, _duckdb_path, _existing_gold_tables, dbt_project
 from eduoss.core.clients import connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 from eduoss.core.secrets import get_secret
 
 
@@ -185,7 +186,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
         except (OSError, subprocess.SubprocessError) as exc:
             context.log.warning(f"Tabularis mirror sync hook skipped ({exc}).")
 
-    superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    superset_url = resolve_internal_service_url("superset")
     try:
         health = get_http_session().get(f"{superset_url}/health", timeout=3)
         if health.ok:
@@ -212,7 +213,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
 )
 def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
     """Sync dbt manifest, lineage, Superset dashboards, and dbt test results to OpenMetadata."""
-    om_url = os.getenv("OPENMETADATA_API_URL", "http://localhost:8585/api/v1").rstrip("/")
+    om_url = resolve_internal_service_url("openmetadata_api")
     try:
         health = get_http_session().get(f"{om_url}/system/version", timeout=5)
         health.raise_for_status()

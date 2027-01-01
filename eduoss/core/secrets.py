@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from eduoss.core.urls import resolve_internal_service_url
+
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
@@ -108,7 +110,7 @@ def get_s3_client_config(account_role: str = "admin") -> dict[str, object]:
     """Resolve cloud-pluggable S3/MinIO endpoint, IAM/IRSA mode, SSE-KMS, and credentials (#141)."""
     raw_ep = (
         os.getenv("EDUOSS_S3_ENDPOINT", "").strip()
-        or os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000").strip()
+        or resolve_internal_service_url("minio")
     )
     secure = raw_ep.startswith("https://")
     endpoint = raw_ep.replace("http://", "").replace("https://", "").rstrip("/")

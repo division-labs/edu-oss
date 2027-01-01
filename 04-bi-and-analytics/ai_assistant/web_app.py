@@ -70,6 +70,7 @@ from eduoss.governance.statutory_vault import (
     validate_and_record_restatement,
 )
 from eduoss.core.logging import append_compact_trace
+from eduoss.core.urls import resolve_internal_service_url
 from eduoss.core.env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
@@ -129,14 +130,14 @@ from eduoss.core.secrets import get_secret
 from eduoss.core.logging import bound_request_id, get_logger, get_request_id, log_event, set_request_id
 
 LOGGER = get_logger("eduoss.eduai")
-FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+FRAPPE_URL = resolve_internal_service_url("frappe")
 FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", FRAPPE_URL).rstrip("/")
 FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", f"{FRAPPE_PUBLIC_ORIGIN}/cookbook").rstrip("/")
-SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_URL = resolve_internal_service_url("superset")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
-OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+OPENMETADATA_URL = resolve_internal_service_url("openmetadata")
 OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", OPENMETADATA_URL).rstrip("/")
 MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://minio:9001").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_ledger.jsonl"

@@ -76,9 +76,15 @@ def inspect_postgres_roles_and_pgaudit() -> dict[str, object]:
 
 
 def inspect_bi_perimeter(bi_duckdb_path: Path = BI_DUCKDB_PATH) -> dict[str, object]:
-    """Confirm BI DuckDB snapshot contains zero L3_Confidential or L4_Restricted tables."""
-    eng_mod = runpy.run_path(str(EDUAI_ENGINE_PATH))
-    allowed_map, restricted = eng_mod["load_sensitivity_catalog"]()
+    """Confirm BI DuckDB snapshot contains zero non-BI-eligible tables per GovernanceManifest."""
+    from eduoss.contracts.governance import BI_SCHEMAS, load_classification_taxonomy, load_governance_manifest
+
+    gov = load_governance_manifest(repo_root=REPO_ROOT)
+    allowed_sens = load_classification_taxonomy(repo_root=REPO_ROOT).bi_allowed_sensitivity_tags()
+    allowed_map, restricted = gov.get_ai_sensitivity_catalog(
+        allowed_schemas=BI_SCHEMAS,
+        allowed_sensitivities=allowed_sens,
+    )
     if not bi_duckdb_path.exists():
         return {"status": "missing_bi_db", "table_count": 0, "violations": []}
 

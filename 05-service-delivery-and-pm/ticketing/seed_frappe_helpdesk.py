@@ -33,7 +33,7 @@ from kb_desk_loader import (
 load_dotenv()
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-from eduoss.core.urls import resolve_service_url
+from eduoss.core.urls import resolve_service_url, resolve_internal_service_url
 from eduoss.core.env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
@@ -41,25 +41,25 @@ from eduoss.core.env import (
 from eduoss.core.secrets import get_secret
 from eduoss.core.clients import login_superset
 
-FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+FRAPPE_URL = resolve_internal_service_url("frappe")
 FRAPPE_USER = os.getenv("FRAPPE_USER", "Administrator")
 FRAPPE_PASSWORD = get_secret("FRAPPE_PASSWORD", "admin")
-SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_URL = resolve_internal_service_url("superset")
 SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
 SUPERSET_PASSWORD = get_secret("SUPERSET_PASSWORD", "admin")
-DAGSTER_URL = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
-OPENMETADATA_UI_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+DAGSTER_URL = resolve_internal_service_url("dagster")
+OPENMETADATA_UI_URL = resolve_internal_service_url("openmetadata")
 EDUAI_URL = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}"
-COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
+COOKBOOK_URL = resolve_internal_service_url("cookbook")
 
 
 def resolve_public_urls() -> dict[str, str]:
     """Resolve browser-facing public URLs, falling back to internal/local URLs in dev."""
-    frappe_base = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    superset_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
-    dagster_base = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
-    om_base = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
-    cookbook_base = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
+    frappe_base = resolve_internal_service_url("frappe")
+    superset_base = resolve_internal_service_url("superset")
+    dagster_base = resolve_internal_service_url("dagster")
+    om_base = resolve_internal_service_url("openmetadata")
+    cookbook_base = resolve_internal_service_url("cookbook")
     eduai_base = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}".rstrip("/")
     return {
         "frappe": os.getenv("FRAPPE_PUBLIC_URL", frappe_base).rstrip("/"),

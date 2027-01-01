@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from eduoss.core.urls import resolve_internal_service_url
+
 import argparse
 import json
 import os
@@ -204,7 +206,7 @@ def provision_office_minio_accounts(
     from minio.minioadmin import MinioAdmin
 
     src_env = dict(os.environ) if env_map is None else env_map
-    raw_ep = (endpoint or src_env.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")).strip()
+    raw_ep = (endpoint or resolve_internal_service_url("minio", env=dict(src_env))).strip()
     secure = raw_ep.startswith("https://")
     host = raw_ep.replace("https://", "").replace("http://", "").rstrip("/")
     admin = MinioAdmin(
@@ -260,7 +262,7 @@ def provision_minio_service_accounts(
     from minio.minioadmin import MinioAdmin
 
     src_env = dict(os.environ) if env_map is None else env_map
-    raw_ep = (endpoint or src_env.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")).strip()
+    raw_ep = (endpoint or resolve_internal_service_url("minio", env=dict(src_env))).strip()
     secure = raw_ep.startswith("https://")
     host = raw_ep.replace("https://", "").replace("http://", "").rstrip("/")
     admin = MinioAdmin(

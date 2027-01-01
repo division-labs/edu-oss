@@ -17,6 +17,7 @@ _THIS_DIR = str(Path(__file__).resolve().parent)
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+from eduoss.core.urls import resolve_internal_service_url
 from frappe_client import SharedFrappeClient, resolve_frappe_secret
 
 load_dotenv()
@@ -274,7 +275,7 @@ def apply_frappe_email_config(
             "email_account": redacted_acct,
         }
 
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     client = SharedFrappeClient(frappe_url)
     client.upsert_resource("Email Domain", cfg["domain_name"], domain_payload)
     client.upsert_resource("Email Account", "EduOSS IR Helpdesk", acct_payload)

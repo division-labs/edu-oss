@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 import duckdb
 from eduoss.core.clients import connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 import requests
 import sqlglot
 from dotenv import load_dotenv
@@ -93,7 +94,7 @@ def _emit_eduai_trace(
         append_compact_trace(trace_path or EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
     except OSError as exc:
         LOGGER.warning("Skipping eduai_traces.jsonl append: %s", exc)
-OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_URL = resolve_internal_service_url("ollama")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"

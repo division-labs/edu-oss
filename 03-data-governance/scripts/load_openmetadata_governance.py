@@ -4,16 +4,23 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
-import psycopg2
 import requests
 import yaml
 from dotenv import load_dotenv
+
+_psycopg2: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+except ImportError:
+    _psycopg2 = None
+psycopg2 = _psycopg2
 
 load_dotenv()
 
@@ -25,6 +32,7 @@ for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR):
 
 from eduoss.contracts.governance import load_governance_manifest
 from eduoss.core.clients import get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 from eduoss.core.env import origin_for_prefixed_url, resolve_blueprint_path
 from om_http_client import (
     OM_BASE,
@@ -60,8 +68,8 @@ __all__ = [
     "map_dbt_test_to_openmetadata",
 ]
 
-SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
-COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
+SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", resolve_internal_service_url("superset")).rstrip("/")
+COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", resolve_internal_service_url("cookbook")).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 SUPERSET_DASHBOARD_PUBLIC_URL = (
     f"{SUPERSET_PUBLIC_URL}/dashboard/eduoss-executive-command-center/"
@@ -1184,7 +1192,7 @@ def load_superset_dashboards(
         ("ipeds_150pct_graduation_rate", "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "Bar", "IR_Director"),
         ("ipeds_150pct_graduation_by_race", "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity", "Bar", "IR_Director"),
     ]
-    sup_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    sup_base = resolve_internal_service_url("superset")
     sup_chart_urls: dict[str, str] = {}
     try:
         from eduoss.core.clients import login_superset

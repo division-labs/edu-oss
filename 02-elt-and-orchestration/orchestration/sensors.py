@@ -27,7 +27,7 @@ from eduoss.core.secrets import get_secret
 from eduoss.contracts.api import MlflowExperimentSpec
 from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
 from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri, connect_duckdb, get_http_session
-from eduoss.core.urls import resolve_service_url
+from eduoss.core.urls import resolve_service_url, resolve_internal_service_url
 
 
 @run_failure_sensor(
@@ -132,7 +132,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         except requests.RequestException as exc:
             context.log.warning(f"Failed to deliver alert webhook to {webhook_url}: {exc}")
 
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         client.create_ticket(
@@ -490,7 +490,7 @@ def evaluate_quarantine_triage(
 def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipReason:
     """Idempotently open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain new rows."""
     duckdb_path = _duckdb_path()
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     open_subjects: set[str] = set()
     client: Any = None
     try:
@@ -632,7 +632,7 @@ def evaluate_intake_governance(
 @sensor(minimum_interval_seconds=300)
 def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipReason:
     """Screen open Frappe HD Tickets for FERPA intake risk and 30-day survey cooldown conflicts."""
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         tickets = client.list_resource(
@@ -829,7 +829,7 @@ def ml_retention_drift_sensor(context: SensorEvaluationContext) -> SkipReason:
     if not decision["should_alert"]:
         return SkipReason(f"Model {model_name} within PSI/calibration thresholds (max_psi={decision['max_psi']:.4f}).")
 
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         existing = client.list_resource(
