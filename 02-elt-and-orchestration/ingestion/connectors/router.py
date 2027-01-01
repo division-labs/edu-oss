@@ -12,6 +12,7 @@ References:
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import logging
@@ -27,19 +28,27 @@ from urllib.parse import quote_plus
 
 import dlt
 import duckdb
-import psycopg2
 from dlt.common.schema.typing import TSchemaContractDict, TSchemaEvolutionMode
 from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
-from psycopg2 import sql
 from pydantic import BaseModel, Field, model_validator
+
+from eduoss.core.clients import connect_duckdb
+
+_psycopg2: Any = None
+_pg_sql: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+    _pg_sql = importlib.import_module("psycopg2.sql")
+except ImportError:
+    _psycopg2 = None
+    _pg_sql = None
+psycopg2 = _psycopg2
+sql = _pg_sql
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 
-from structured_log import get_logger, log_event
+from eduoss.core.logging import get_logger, log_event
 
 ELT_RECOVERY_AUDIT_PATH = REPO_ROOT / "data" / "audit" / "elt_recovery_audit.jsonl"
 _RECOVERY_LOGGER = get_logger("eduoss.elt.recovery")
@@ -129,20 +138,14 @@ def make_duckdb_destination(duckdb_path: Path) -> Any:
 
 def get_connector_secret(key: str, default: str = "") -> str:
     """Resolve a campus connector secret via fail-closed `*_FILE` or environment variable."""
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_secret
+    from eduoss.core.secrets import get_secret
 
     return get_secret(key, default)
 
 
 def get_ods_pg_connect_kwargs() -> dict[str, Any]:
     """Return PostgreSQL ODS connection kwargs (honoring `ODS_POSTGRES_*` overrides)."""
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs, get_secret
+    from eduoss.core.secrets import get_pg_connect_kwargs, get_secret
 
     kwargs: dict[str, Any] = dict(get_pg_connect_kwargs())
     if os.getenv("ODS_POSTGRES_HOST", "").strip():
@@ -470,7 +473,7 @@ def build_dbt_cli_args(config: ConnectorConfig | None = None) -> list[str]:
 def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_name: str) -> str | None:
     if not duckdb_path.exists():
         return None
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         row = con.execute(
             f'SELECT MAX("_ods_source_load_id") FROM "{ods_schema}"."{table_name}";'

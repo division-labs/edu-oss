@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import dlt
-import duckdb
+from eduoss.core.clients import connect_duckdb
 from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
 from dotenv import load_dotenv
 
@@ -37,17 +37,17 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
             Path(val).mkdir(parents=True, exist_ok=True)
 
     repo_root = Path(__file__).resolve().parents[2]
-    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
-        if path_entry not in sys.path:
-            sys.path.insert(0, path_entry)
-    from runtime_env import resolve_duckdb_path
+    elt_dir = str(repo_root / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
+    from eduoss.core.env import resolve_duckdb_path
 
     rng = random.Random(seed)
     target_duckdb = duckdb_path if duckdb_path is not None else resolve_duckdb_path(repo_root)
     target_duckdb.parent.mkdir(parents=True, exist_ok=True)
     mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
 
-    con = duckdb.connect(str(target_duckdb), config={"memory_limit": mem_limit, "threads": 2})
+    con = connect_duckdb(target_duckdb, read_only=False, memory_limit=mem_limit, threads=2)
     applicants = con.execute(
         """
         SELECT aa.person_id, pi.university_id, aa.admit_term_code, aa.source_system_code,

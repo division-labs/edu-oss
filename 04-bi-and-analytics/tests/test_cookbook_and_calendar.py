@@ -484,7 +484,7 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
         find_oversized_table_rows,
     )
     from frappe_client import SharedFrappeClient
-    from scripts.brand_tokens import brand_css_replacements, render_brand_css_vars
+    from eduoss.core.brand_tokens import brand_css_replacements, render_brand_css_vars
 
     # 1. SharedFrappeClient create_ticket / add_comment / list_resource
     calls: list[tuple[str, str, dict[str, object]]] = []

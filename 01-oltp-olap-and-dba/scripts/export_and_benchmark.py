@@ -6,12 +6,11 @@ from __future__ import annotations
 import io
 import os
 import statistics
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
+from eduoss.core.urls import resolve_internal_service_url
 import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -19,8 +18,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from runtime_secrets import get_minio_client, get_minio_credentials, get_pg_connect_kwargs
+from eduoss.core.secrets import get_minio_client, get_minio_credentials, get_pg_connect_kwargs
 
 
 def pg_conn(port: int | None = None) -> psycopg2.extensions.connection:
@@ -144,11 +142,11 @@ def benchmark_workload_b() -> dict[str, object]:
     finally:
         conn.close()
 
-    raw_ep = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
+    raw_ep = resolve_internal_service_url("minio")
     use_ssl = "true" if raw_ep.startswith("https://") else "false"
     endpoint = raw_ep.replace("http://", "").replace("https://", "").rstrip("/")
     ak, sk = get_minio_credentials("bronze-writer")
-    duck = duckdb.connect()
+    duck = connect_duckdb(":memory:", read_only=False)
     duck.execute("INSTALL httpfs; LOAD httpfs;")
     duck.execute(f"SET s3_endpoint='{endpoint}';")
     duck.execute(f"SET s3_access_key_id='{ak}';")

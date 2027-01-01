@@ -26,7 +26,7 @@ from cookbook_builder.markdown_utils import (
 from cookbook_builder.markdown_utils import (
     slugify_heading as _slugify_heading,
 )
-from scripts.sqlite_store import open_sqlite
+from eduoss.core.sqlite import open_sqlite
 
 __all__ = [
     "DocumentAuditStore",

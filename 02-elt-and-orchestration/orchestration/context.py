@@ -6,7 +6,6 @@ import os
 import sys
 from pathlib import Path
 
-import duckdb
 from dagster_dbt import DbtProject
 from dotenv import load_dotenv
 
@@ -19,13 +18,11 @@ if str(ELT_ROOT) not in sys.path:
 REPO_ROOT = ELT_ROOT.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 
+from eduoss.core.clients import connect_duckdb
 from frappe_client import SharedFrappeClient
 
 DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
@@ -51,7 +48,7 @@ def _existing_gold_tables(duckdb_path: Path) -> set[str]:
     """Return lowercase materialized table/view names present in ``main_gold``."""
     if not duckdb_path.exists():
         return set()
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         rows = con.execute(
             "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'main_gold';"

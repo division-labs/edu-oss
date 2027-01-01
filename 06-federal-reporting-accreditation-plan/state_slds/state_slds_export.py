@@ -9,14 +9,36 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
 EXPORT_DIR = REPO_ROOT / "data" / "exports"
 
 CIP_RE = re.compile(r"^\d{6}$")
-TERM_RE = re.compile(r"^\d{4}[123]$")
+TERM_RE = re.compile(r"^(?:19|20)\d{2}[A-Za-z0-9_-]{1,6}$")
+CAMPUS_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{2,24}$")
+
+
+def _load_valid_campus_codes() -> frozenset[str]:
+    """Load institutional campus codes dynamically from `seed_campuses.csv` (with blueprint overlay)."""
+    import csv
+
+    from eduoss.core.env import resolve_blueprint_path
+
+    seed_path = resolve_blueprint_path(
+        "02-elt-and-orchestration/university_analytics/seeds/seed_campuses.csv",
+        REPO_ROOT,
+    )
+    if not seed_path.is_file():
+        return frozenset()
+    codes: set[str] = set()
+    with seed_path.open(encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            code = str(row.get("campus_code") or "").strip()
+            if code:
+                codes.add(code)
+    return frozenset(codes)
 
 
 class EditCheckResult(TypedDict):
@@ -30,7 +52,7 @@ class EditCheckResult(TypedDict):
 
 def extract_slds_rows(term_code: str, duckdb_path: Path = DUCKDB_PATH) -> list[dict[str, object]]:
     """Query census-frozen student term records from DuckDB Gold/Silver for SLDS export."""
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         rel = con.execute(
             """
@@ -67,8 +89,10 @@ def extract_slds_rows(term_code: str, duckdb_path: Path = DUCKDB_PATH) -> list[d
 def run_10_rule_edit_checks(
     rows: list[dict[str, object]],
     expected_control_headcount: int | None = None,
+    valid_campus_codes: frozenset[str] | None = None,
 ) -> list[EditCheckResult]:
     """Execute 10 pre-submission State SLDS edit checks on extracted unit-record rows."""
+    allowed_campuses = _load_valid_campus_codes() if valid_campus_codes is None else valid_campus_codes
     seen_keys: set[tuple[str, str, str, str]] = set()
     dup_count = 0
     bad_term = 0
@@ -93,7 +117,10 @@ def run_10_rule_edit_checks(
             bad_term += 1
         if not CIP_RE.match(str(r.get("cip_code_6", ""))):
             bad_cip += 1
-        if not str(r.get("student_campus_code", "")).startswith("CAMP_"):
+        if allowed_campuses:
+            if campus not in allowed_campuses:
+                bad_campus += 1
+        elif not CAMPUS_CODE_RE.match(campus):
             bad_campus += 1
         credits = float(str(r.get("attempted_credits", -1.0)))
         if credits < 0.0 or credits > 30.0:
@@ -125,7 +152,7 @@ def run_10_rule_edit_checks(
 
 def resolve_latest_census_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20253") -> str:
     """Return the latest official census term_code available in Gold control totals."""
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         row = con.execute(
             "SELECT MAX(term_code) FROM main_gold.mart_census_control_totals WHERE snapshot_type = 'census'"
@@ -148,7 +175,7 @@ def export_slds_pipe_delimited(
     )
     rows = extract_slds_rows(resolved_term, duckdb_path=duckdb_path)
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         ctrl = con.execute(
             "SELECT COALESCE(SUM(unduplicated_headcount), 0) FROM main_gold.mart_census_control_totals "

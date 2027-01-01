@@ -33,14 +33,14 @@ from audit_ledger import (
     strip_numbers_and_pii,
 )
 from prompt_registry import PromptRecipeCatalog, PromptRecipeSpec, PromptTask
-from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import (
+from eduoss.contracts.api import MlflowExperimentSpec
+from eduoss.contracts.governance import (
     load_classification_taxonomy,
     resolve_classification_tags,
     resolve_domain_owner,
 )
-from scripts.runtime_env import resolve_mlflow_tracking_uri
-from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
+from eduoss.core.env import resolve_mlflow_tracking_uri
+from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 
 LOG = logging.getLogger(__name__)
 

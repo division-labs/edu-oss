@@ -4,27 +4,36 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
-import psycopg2
 import requests
 import yaml
 from dotenv import load_dotenv
+
+_psycopg2: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+except ImportError:
+    _psycopg2 = None
+psycopg2 = _psycopg2
 
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GOV_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR, str(REPO_ROOT / "scripts")):
+for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.governance_manifest import load_governance_manifest
-from scripts.runtime_env import origin_for_prefixed_url, resolve_blueprint_path
+from eduoss.contracts.governance import load_governance_manifest
+from eduoss.core.clients import get_http_session
+from eduoss.core.urls import resolve_internal_service_url
+from eduoss.core.env import origin_for_prefixed_url, resolve_blueprint_path
 from om_http_client import (
     OM_BASE,
     OM_SESSION as _OM_SESSION,
@@ -45,8 +54,8 @@ from om_profiler_and_dq import (
     map_dbt_test_to_openmetadata as map_dbt_test_to_openmetadata,
     sync_profiles_sample_data_and_usage as _impl_sync_profiles_sample_data_and_usage,
 )
-from runtime_env import is_production_env as is_production_env
-from runtime_secrets import get_pg_connect_kwargs, get_secret
+from eduoss.core.env import is_production_env as is_production_env
+from eduoss.core.secrets import get_pg_connect_kwargs, get_secret
 
 __all__ = [
     "OM_BASE",
@@ -59,8 +68,8 @@ __all__ = [
     "map_dbt_test_to_openmetadata",
 ]
 
-SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
-COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
+SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", resolve_internal_service_url("superset")).rstrip("/")
+COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", resolve_internal_service_url("cookbook")).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 SUPERSET_DASHBOARD_PUBLIC_URL = (
     f"{SUPERSET_PUBLIC_URL}/dashboard/eduoss-executive-command-center/"
@@ -95,10 +104,10 @@ def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[st
 
 def ensure_table_custom_properties(headers: dict[str, str]) -> None:
     """Register institutional custom properties on OpenMetadata's `table` metadata type."""
-    tt = requests.get(f"{OM_BASE}/metadata/types/name/table?fields=customProperties", headers=headers, timeout=15)
+    tt = get_http_session().get(f"{OM_BASE}/metadata/types/name/table?fields=customProperties", headers=headers, timeout=15)
     tt.raise_for_status()
     table_type_id = tt.json()["id"]
-    str_type = requests.get(f"{OM_BASE}/metadata/types/name/string", headers=headers, timeout=15)
+    str_type = get_http_session().get(f"{OM_BASE}/metadata/types/name/string", headers=headers, timeout=15)
     str_type.raise_for_status()
     str_type_id = str_type.json()["id"]
 
@@ -223,7 +232,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
         {
             "name": "FERPA",
             "displayName": "FERPA Privacy Classification (34 CFR Part 99)",
-            "description": "Orthogonal 4-tier statutory FERPA privacy status (T1_Non_FERPA -> T4_FERPA_Record) aligned with 34 CFR Part 99.",
+            "description": "Independent statutory FERPA privacy status classification aligned with 34 CFR Part 99.",
             "mutuallyExclusive": False,
         },
     )
@@ -244,15 +253,15 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
         {
             "name": "Sensitivity",
             "displayName": "Higher-Ed Data Sensitivity Classification",
-            "description": "Mutually exclusive 4-level statute-agnostic operational sensitivity taxonomy (L1_Public -> L4_Restricted).",
+            "description": "Mutually exclusive statute-agnostic operational data sensitivity taxonomy.",
             "mutuallyExclusive": False,
         },
     )
     for cls_name in ("FERPA", "Sensitivity"):
-        cls_obj = requests.get(f"{OM_BASE}/classifications/name/{cls_name}", headers=headers, timeout=15).json()
+        cls_obj = get_http_session().get(f"{OM_BASE}/classifications/name/{cls_name}", headers=headers, timeout=15).json()
         if cls_obj.get("mutuallyExclusive"):
             patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
-            requests.patch(
+            get_http_session().patch(
                 f"{OM_BASE}/classifications/{cls_obj['id']}",
                 headers=patch_hdr,
                 json=[{"op": "replace", "path": "/mutuallyExclusive", "value": False}],
@@ -272,9 +281,12 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
 
 
 def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
-    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and certification."""
+    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and dynamic ClassificationTaxonomy."""
+    from eduoss.contracts.governance import load_classification_taxonomy
+
+    bi_allowed = load_classification_taxonomy(repo_root=REPO_ROOT).bi_allowed_sensitivity_tags()
     if schema_name == "main_semantic" or (
-        schema_name == "main_gold" and sensitivity_level in {"L1_Public", "L2_Internal"}
+        schema_name == "main_gold" and sensitivity_level in bi_allowed
     ):
         return "Tier.Tier1"
     if schema_name in {"main_silver", "main_quarantine", "main_snapshots", "main_gold"}:
@@ -1180,10 +1192,10 @@ def load_superset_dashboards(
         ("ipeds_150pct_graduation_rate", "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "Bar", "IR_Director"),
         ("ipeds_150pct_graduation_by_race", "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity", "Bar", "IR_Director"),
     ]
-    sup_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    sup_base = resolve_internal_service_url("superset")
     sup_chart_urls: dict[str, str] = {}
     try:
-        from service_clients import login_superset
+        from eduoss.core.clients import login_superset
 
         ss = requests.Session()
         s_tok = login_superset(
@@ -1512,7 +1524,7 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
     if is_production_env():
         print("Skipping OpenMetadata demo persona users (EDUOSS_ENV=production).")
         return {}
-    roles_resp = requests.get(f"{OM_BASE}/roles", headers=headers, params={"limit": 50}, timeout=15)
+    roles_resp = get_http_session().get(f"{OM_BASE}/roles", headers=headers, params={"limit": 50}, timeout=15)
     roles_resp.raise_for_status()
     role_ids = {r["name"]: r["id"] for r in roles_resp.json().get("data", [])}
 
@@ -1539,13 +1551,13 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
 
 def reindex_search(headers: dict[str, str]) -> None:
     patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
-    requests.patch(
+    get_http_session().patch(
         f"{OM_BASE}/apps/name/SearchIndexingApplication",
         headers=patch_hdr,
         json=[{"op": "replace", "path": "/appConfiguration/recreateIndex", "value": True}],
         timeout=15,
     ).raise_for_status()
-    requests.post(
+    get_http_session().post(
         f"{OM_BASE}/apps/trigger/SearchIndexingApplication",
         headers=headers,
         json={},

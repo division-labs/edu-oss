@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 from dagster import AssetExecutionContext, asset
 
 _ELT_ROOT = Path(__file__).resolve().parent.parent
@@ -49,7 +49,7 @@ _EMPTY_PUBLIC_TABLE_DDL: dict[str, str] = {
         "p75_annual_wage BIGINT, data_vintage VARCHAR"
     ),
     "bls_cpi_u_deflators": (
-        "calendar_year INTEGER, cpi_u_annual_avg DOUBLE, deflator_to_2025 DOUBLE, "
+        "calendar_year INTEGER, cpi_u_annual_avg DOUBLE, cpi_deflator DOUBLE, "
         "higher_ed_eci_index DOUBLE, higher_ed_eci_yoy_pct DOUBLE, data_vintage VARCHAR"
     ),
     "nces_ccd_feeder_schools": (
@@ -105,7 +105,7 @@ def load_verified_public_benchmarks_to_duckdb(
     """Verify SHA-256 manifest and load L1_Public Parquet tables into DuckDB ``raw_public.*``."""
     manifest = _verify_manifest_payload(benchmark_dir)
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(duckdb_path))
+    con = connect_duckdb(duckdb_path, read_only=False)
     loaded_tables: dict[str, int] = {}
     try:
         con.execute("CREATE SCHEMA IF NOT EXISTS raw_public;")

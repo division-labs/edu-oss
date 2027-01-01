@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import duckdb
+from eduoss.core.clients import connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_internal_service_url
 import requests
 import sqlglot
 from dotenv import load_dotenv
@@ -28,7 +30,7 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SELF_DIR = str(Path(__file__).resolve().parent)
-for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts"), _SELF_DIR):
+for _p in (str(REPO_ROOT), _SELF_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -55,12 +57,18 @@ from mlflow_genai import (
     set_span_token_usage,
 )
 from prompt_registry import get_prompt_catalog
-from scripts.governance_manifest import (
+from eduoss.authz.rls import (
+    DEFAULT_ROLE_RLS_SCOPES,
+    RlsScopeSpec,
+    parse_rls_scope,
+    resolve_role_rls_scope,
+)
+from eduoss.contracts.governance import (
     GlossaryTermSpec,
     load_classification_taxonomy,
     load_governance_manifest,
 )
-from structured_log import append_compact_trace, get_logger, log_event
+from eduoss.core.logging import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
 EDUAI_TRACE_PATH = Path(
@@ -86,7 +94,7 @@ def _emit_eduai_trace(
         append_compact_trace(trace_path or EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
     except OSError as exc:
         LOGGER.warning("Skipping eduai_traces.jsonl append: %s", exc)
-OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_URL = resolve_internal_service_url("ollama")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
@@ -126,7 +134,19 @@ def _load_dean_scoped_models() -> dict[str, str]:
 
 
 DEAN_SCOPED_MODELS = frozenset(_load_dean_scoped_models())
-KNOWN_AI_ROLES = frozenset({"admin", "provost_user", "dean_eng_user", "ir_analyst_user"})
+KNOWN_AI_ROLES = frozenset(DEFAULT_ROLE_RLS_SCOPES.keys())
+
+
+def _resolve_ai_role_scope(
+    role: str,
+    *,
+    rls_scope: str | None = None,
+) -> RlsScopeSpec:
+    """Validate `role` against built-in defaults or active `RbacPolicyStore` and return its `RlsScopeSpec`."""
+    known, spec = resolve_role_rls_scope(role, explicit_rls_scope=rls_scope)
+    if not known:
+        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    return spec
 
 
 def load_sensitivity_catalog(
@@ -150,12 +170,13 @@ def get_allowed_tables_for_role(
     role: str,
     manifest_path: Path = DBT_MANIFEST_PATH,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
+    *,
+    rls_scope: str | None = None,
 ) -> dict[str, str]:
     r"""Return {schema.table: sensitivity_level} dynamically filtered to L1_Public/L2_Internal."""
-    if role not in KNOWN_AI_ROLES:
-        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    scope_spec = _resolve_ai_role_scope(role, rls_scope=rls_scope)
     catalog, _ = load_sensitivity_catalog(manifest_path=manifest_path, analytics_dir=analytics_dir)
-    if role == "dean_eng_user":
+    if scope_spec.is_restricted:
         return {fq: tier for fq, tier in catalog.items() if fq in DEAN_SCOPED_MODELS}
     return catalog
 
@@ -393,9 +414,21 @@ def extract_role_scoped_metadata(
     domain_bounds = ""
     gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=GLOSSARY_PATH, prefer_manifest=False)
     glossary = gov.glossary_terms
+    term_examples: list[str] = []
     try:
-        con = duckdb.connect(str(target_db), read_only=True)
+        con = connect_duckdb(target_db, read_only=True)
         table_columns = _load_schema_columns(con, allowed)
+        try:
+            cal_rows = con.execute(
+                "SELECT DISTINCT term_code, term_season_name, MAX(calendar_year)::INTEGER "
+                "FROM main_gold.dim_academic_calendar "
+                "WHERE term_code IS NOT NULL AND term_season_name IS NOT NULL "
+                "GROUP BY term_code, term_season_name "
+                "ORDER BY term_code DESC LIMIT 6"
+            ).fetchall()
+            term_examples = [f"'{str(r[1]).strip().title()} {int(r[2])}' -> '{r[0]}'" for r in cal_rows if r[0] and r[1] and r[2]]
+        except duckdb.Error:
+            pass
         try:
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
             if r_enr and r_enr[0]:
@@ -461,15 +494,20 @@ def extract_role_scoped_metadata(
     else:
         glossary_lines = [line for _, line in scored_glossary]
 
+    term_mapping_line = (
+        "- Recent Term Code Mappings (from dim_academic_calendar): " + ", ".join(term_examples) + "."
+        if term_examples
+        else "- Resolve human term labels (e.g., Fall/Spring/Summer/Winter YYYY) via `dim_academic_calendar` or the Live Available Dimension Values above."
+    )
     alias_lines = [
-        "- 'Fall YYYY' -> term_code = 'YYYY3'; 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
+        term_mapping_line,
         "- 'students / enrollment / headcount' -> headcount_by_student_campus (or unduplicated_headcount).",
         "- 'credit hours / SCH / credits' -> sch_by_class_campus (or total_attempted_credits).",
         "- 'campus' -> student_campus_code (or class_campus_code in mart_course_bottlenecks).",
         "- 'college / school' -> entry_college_code (in mart_ipeds_retention) or college_code (in mart_course_bottlenecks).",
         "- 'Pell / low-income' -> is_entry_pell_eligible.",
         "- 'drop fail withdraw / DFW' -> dfw_rate_pct (or weighted SUM(dfw_n) * 100.0 / NULLIF(SUM(enrollment_n), 0) when aggregating).",
-        "- 'retention' -> in mart_ipeds_retention, retention_term_code = 'YYYY3' (or retention_academic_year = YYYY) is the measurement term/year when retention is evaluated; cohort_term_code = 'YYYY3' (or cohort_academic_year = YYYY) is the initial entry cohort term/year.",
+        "- 'retention' -> in mart_ipeds_retention, retention_term_code (or retention_academic_year) is the measurement term/year when retention is evaluated; cohort_term_code (or cohort_academic_year) is the initial entry cohort term/year.",
     ]
     if max_enroll_term or max_ret_cohort or max_ret_term:
         bounds = []
@@ -480,9 +518,8 @@ def extract_role_scoped_metadata(
         if max_ret_cohort:
             bounds.append(f"latest retained entry cohort_term_code = '{max_ret_cohort}'")
         alias_lines.append("- Active Warehouse Bounds: " + "; ".join(bounds) + ".")
-    rls_note = ""
-    if role == "dean_eng_user":
-        rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
+    scope_spec = _resolve_ai_role_scope(role)
+    rls_note = scope_spec.prompt_constraint(("college_code", "entry_college_code"))
     bounds_block = f"\n\nLive Available Dimension Values:\n{domain_bounds}" if domain_bounds else ""
     return (
         f"Role: {role}\n{rls_note}\n\n"
@@ -609,10 +646,16 @@ def validate_role_scoped_sql(
         raise ValueError("Query must reference at least one schema-qualified Certified table.")
 
 
-def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:
+def _open_role_scoped_connection(
+    role: str,
+    duckdb_path: Path = BI_DUCKDB_PATH,
+    *,
+    rls_scope: str | None = None,
+) -> duckdb.DuckDBPyConnection:
     r"""Open an isolated in-memory DuckDB connection with read-only BI DB attached and RLS applied."""
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
-    con = duckdb.connect(":memory:")
+    scope_spec = _resolve_ai_role_scope(role, rls_scope=rls_scope)
+    con = connect_duckdb(":memory:")
     con.execute(f"ATTACH '{target_db}' AS bi (READ_ONLY)")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
@@ -622,15 +665,15 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
             "SELECT table_schema, table_name FROM information_schema.tables WHERE table_catalog = 'bi'"
         ).fetchall()
     }
-    if role == "dean_eng_user":
+    if scope_spec.is_restricted:
         for fq, rls_col in _load_dean_scoped_models().items():
             schema, tbl = fq.split(".", maxsplit=1)
             if (schema.lower(), tbl.lower()) not in existing_bi:
                 continue
-            where_sql = f" WHERE {rls_col} = 'ENG'" if rls_col else ""
+            where_sql = f" WHERE {scope_spec.sql_predicate(rls_col)}" if rls_col else ""
             con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}{where_sql}")
     else:
-        for fq in get_allowed_tables_for_role(role):
+        for fq in get_allowed_tables_for_role(role, rls_scope=rls_scope):
             schema, tbl = fq.split(".", maxsplit=1)
             if (schema.lower(), tbl.lower()) in existing_bi:
                 con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}")
@@ -719,6 +762,28 @@ def _ast_count_output_columns(sql: str | None) -> set[str]:
     return out_cols
 
 
+def _is_role_suppressed(role: str | None, suppressed_roles: frozenset[str]) -> bool:
+    """Fail-safe FERPA small-cell check driven purely by `RoleDefinition` permissions (only `admin` exempt by default)."""
+    if role is None:
+        return True
+    if role in suppressed_roles:
+        return True
+    if role == "admin":
+        return False
+    try:
+        from eduoss.authz.store import lookup_role_definition
+
+        rdef = lookup_role_definition(role)
+        if rdef is not None and (
+            rdef.permissions.consoles.settings == "admin"
+            or rdef.permissions.data_perimeter.allow_ferpa_student_records
+        ):
+            return False
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return True
+
+
 def _suppress_small_cells(
     rows: list[dict[str, object]],
     *,
@@ -727,7 +792,7 @@ def _suppress_small_cells(
     threshold: int | None = None,
     enabled: bool | None = None,
 ) -> list[dict[str, object]]:
-    r"""Enforce configurable FERPA n < threshold small-cell suppression for suppressed roles (Provost/Dean)."""
+    r"""Enforce configurable FERPA n < threshold small-cell suppression (fail-safe for custom roles)."""
     cfg_enabled, cfg_threshold, suppressed_roles = get_ferpa_suppression_config()
     enforced = _is_enforced_ferpa_environment()
     eff_enabled = cfg_enabled if enabled is None else enabled
@@ -737,7 +802,7 @@ def _suppress_small_cells(
         eff_threshold = max(10, eff_threshold)
     if not eff_enabled:
         return [dict(row) for row in rows]
-    if role is not None and role not in suppressed_roles:
+    if not _is_role_suppressed(role, suppressed_roles):
         return [dict(row) for row in rows]
 
     ast_cols = _ast_count_output_columns(sql)
@@ -807,7 +872,7 @@ def load_column_governance_rules(
 
     if duckdb_path.exists():
         try:
-            con = duckdb.connect(str(duckdb_path), read_only=True)
+            con = connect_duckdb(duckdb_path, read_only=True)
             try:
                 tbls = {
                     str(r[0]).lower()
@@ -956,7 +1021,11 @@ def evaluate_deterministic_preflight(
                 flags[flag_name] = True
                 reasons.append(f"'{m.group(0)}' ({flag_name})")
 
-    if role == "dean_eng_user":
+    try:
+        preflight_scope = _resolve_ai_role_scope(role)
+    except ValueError:
+        preflight_scope = parse_rls_scope("all")
+    if preflight_scope.is_restricted:
         gov_fin = load_governance_manifest(
             repo_root=REPO_ROOT,
             manifest_path=DBT_MANIFEST_PATH,
@@ -994,10 +1063,10 @@ def _ollama_generate_post(
     """POST to Ollama /api/generate with think=false (or optional bounded thinking trace)."""
     active_model = str(payload.get("model") or OLLAMA_MODEL)
     req_payload = {"think": _trace_thinking_enabled(), **payload, "model": active_model}
-    resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     if resp.status_code == 400 and "think" in req_payload:
         req_payload = {k: v for k, v in req_payload.items() if k != "think"}
-        resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+        resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     if resp.status_code == 404:
         resolved = resolve_ollama_model(active_model, target_url)
         if resolved != active_model:
@@ -1005,10 +1074,10 @@ def _ollama_generate_post(
             req_payload = {**req_payload, "model": active_model}
             if req_payload.get("keep_alive") == 0 and active_model == OLLAMA_MODEL:
                 req_payload.pop("keep_alive", None)
-            resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+            resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
             if resp.status_code == 400 and "think" in req_payload:
                 req_payload = {k: v for k, v in req_payload.items() if k != "think"}
-                resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+                resp = get_http_session().post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     return resp, active_model
 
 
@@ -1034,7 +1103,7 @@ def evaluate_ollama_decider(
         "questions": recipe.render_systemone_questions(),
         "keep_alive": 0,
     }
-    sys1_resp = requests.post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
+    sys1_resp = get_http_session().post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
     if sys1_resp.status_code == 200:
         try:
             body = sys1_resp.json()
@@ -1249,7 +1318,7 @@ def resolve_ollama_model(
 ) -> str:
     r"""Resolve an installed Ollama tag matching `requested_model` (MLX on Apple Silicon, compact 4/2-bit GGUF on CPU)."""
     try:
-        tags_resp = requests.get(f"{ollama_url}/api/tags", timeout=5)
+        tags_resp = get_http_session().get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
             return requested_model
         raw_models = [
@@ -1710,7 +1779,7 @@ def generate_and_run_text_to_sql(
         effective_bi_path = duckdb_path if duckdb_path is not None else BI_DUCKDB_PATH
         target_db = effective_bi_path if effective_bi_path.exists() else FALLBACK_DUCKDB_PATH
         if target_db.exists():
-            meta_con = duckdb.connect(str(target_db), read_only=True)
+            meta_con = connect_duckdb(target_db, read_only=True)
             try:
                 table_columns = _load_schema_columns(meta_con, allowed_tables)
             finally:

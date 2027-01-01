@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, unquote, urlparse
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 from pydantic import ValidationError
 import requests
 
@@ -29,8 +30,8 @@ if _TICKETING_DIR not in sys.path:
 
 import cookbook_audit_store as _cookbook_audit_store
 import projects_store as _projects_store
-from scripts.api_contracts import EffortScaleConfig, ReportWindowKind, format_validation_error
-from scripts.structured_log import log_event
+from eduoss.contracts.api import EffortScaleConfig, ReportWindowKind, format_validation_error
+from eduoss.core.logging import log_event
 
 _CHECKLIST_LINE_RE = re.compile(r"^(\s*(?:[-*]|\d+\.)\s+\[)([ xX])(\]\s+)(.+?)\s*$")
 _DEFAULT_OFFICES: tuple[dict[str, str], ...] = (
@@ -78,17 +79,23 @@ def _is_gitops_locked() -> bool:
 
 
 def resolve_projects_access_level(ctx: ProjectsContext, email: str, role: str) -> str:
-    """Resolve effective `/projects/` console access (`none` | `read` | `write_trigger` | `admin`)."""
+    """Resolve effective `/projects/` console access (`none` | `read` | `write_trigger` | `admin`) via RBAC."""
     if ctx.rbac_level_resolver is not None:
         lvl = str(ctx.rbac_level_resolver(email, role) or "none").strip().lower()
         if lvl in {"none", "read", "write_trigger", "admin"}:
             return lvl
     if role == "admin":
         return "admin"
-    if role == "ir_analyst_user":
-        return "write_trigger"
-    if role == "internal_auditor":
-        return "read"
+    try:
+        from eduoss.authz.store import DEFAULT_RBAC_DB_PATH, RbacPolicyStore
+
+        if DEFAULT_RBAC_DB_PATH.is_file():
+            eff = RbacPolicyStore(DEFAULT_RBAC_DB_PATH).resolve_access_for_caller(email=email, role=role)
+            lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
+            if lvl in {"none", "read", "write_trigger", "admin"}:
+                return lvl
+    except (OSError, ValueError, RuntimeError):
+        pass
     return "none"
 
 
@@ -192,7 +199,7 @@ def _sync_frappe_ticket_epic_id(frappe_url: str, ticket_ids: list[str], epic_id:
         return
 
 
-from scripts.service_urls import resolve_service_url
+from eduoss.core.urls import resolve_service_url
 
 
 def _resolve_public_url(origin: str, raw_url: str, fallback_path: str, *, service: str = "helpdesk") -> str:
@@ -453,7 +460,7 @@ def load_calendar_milestones(ctx: ProjectsContext) -> list[dict[str, Any]]:
     milestones: list[dict[str, Any]] = []
     if ctx.bi_duckdb_path.is_file():
         try:
-            con = duckdb.connect(str(ctx.bi_duckdb_path), read_only=True)
+            con = connect_duckdb(ctx.bi_duckdb_path, read_only=True)
             try:
                 has_tbl = con.execute(
                     "SELECT COUNT(*) FROM information_schema.tables "
@@ -542,7 +549,7 @@ def _list_available_cookbook_pages(source_dir: Path) -> list[dict[str, str]]:
 def _list_statutory_vault_bundles() -> list[dict[str, Any]]:
     """Best-effort fetch of local MinIO statutory filing vault manifests (#292 synergy)."""
     try:
-        from scripts.statutory_vault import DEFAULT_VAULT_MIRROR_DIR, list_vault_bundles
+        from eduoss.governance.statutory_vault import DEFAULT_VAULT_MIRROR_DIR, list_vault_bundles
 
         mirror_dir = Path(os.getenv("EDUOSS_STATUTORY_MIRROR_DIR", str(DEFAULT_VAULT_MIRROR_DIR)))
         return list_vault_bundles(mirror_dir, bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"))
@@ -553,7 +560,7 @@ def _list_statutory_vault_bundles() -> list[dict[str, Any]]:
 def _merge_live_and_archived_tickets(live_tickets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Combine live Frappe tickets with cold `archive_itsm.tickets` (deduped so live rows win)."""
     try:
-        from scripts.retention_engine import load_archived_tickets_for_work_report
+        from eduoss.governance.retention import load_archived_tickets_for_work_report
 
         archived = load_archived_tickets_for_work_report()
     except (OSError, ValueError, ImportError):

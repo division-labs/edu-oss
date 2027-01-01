@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -16,10 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from cookbook_builder.markdown_utils import extract_markdown_checklist_items
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-from runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 
 DEFAULT_SOP_SPECS_REL = Path("05-service-delivery-and-pm") / "kb-sops" / "sop_specs.yaml"
 DEFAULT_SOP_SPECS_PATH = REPO_ROOT / DEFAULT_SOP_SPECS_REL

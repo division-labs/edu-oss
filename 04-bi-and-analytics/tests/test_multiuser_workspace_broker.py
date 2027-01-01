@@ -20,14 +20,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.provision_minio_iam import build_office_iam_policy
-from scripts.provision_schema import (
+from eduoss.ops.minio_iam import build_office_iam_policy
+from eduoss.contracts.provision import (
     EduossProvisionConfig,
     OfficeWorkspaceSpec,
     UserQuotaConfig,
     provision_to_env_overrides,
 )
-from scripts.workspace_broker import (
+from eduoss.ops.workspace_broker import (
     BrokerConfig,
     DockerSocketProxyClient,
     MountSource,
@@ -559,7 +559,7 @@ def test_http_response_splitting_defense_and_ai_load_throttling_drr(tmp_path: Pa
     import sys
 
     # 1. Shared RFC 9110 header, X-Request-ID, and dynamic Connection hop-by-hop sanitization
-    from scripts.http_security import parse_connection_hop_headers, sanitize_request_id
+    from eduoss.core.http_security import parse_connection_hop_headers, sanitize_request_id
 
     assert _sanitize_header_pair("X-Test", "ok\r\nSet-Cookie: evil=1") == ("X-Test", "okSet-Cookie: evil=1")
     assert _sanitize_header_pair("Bad Header Name", "val") is None

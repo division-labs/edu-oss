@@ -803,14 +803,6 @@
             },
             "type": "array"
           },
-          "propertyNames": {
-            "enum": [
-              "admin",
-              "ir_analyst",
-              "provost",
-              "dean_eng"
-            ]
-          },
           "title": "Role Mappings",
           "type": "object"
         }

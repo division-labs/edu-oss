@@ -1,4 +1,4 @@
-"""Read-only v1.4.0 DuckDB BI and IR Analyst snapshot builders backed by `scripts/governance_manifest.py`."""
+"""Read-only v1.4.0 DuckDB BI and IR Analyst snapshot builders backed by `eduoss/contracts/governance.py`."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.governance_manifest import (
+from eduoss.contracts.governance import (
     DEFAULT_COLUMN_CATALOG_REL,
     load_classification_taxonomy,
     load_governance_manifest,
 )
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 
 SRC_DUCKDB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 BI_DUCKDB = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
@@ -119,7 +119,7 @@ def build_bi_duckdb_snapshot(
         tmp_duckdb.unlink()
 
     exported: list[str] = []
-    conn = duckdb.connect(":memory:")
+    conn = connect_duckdb(":memory:")
     try:
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
         conn.execute(f"ATTACH '{tmp_duckdb}' AS bi (STORAGE_VERSION 'v1.4.0')")
@@ -240,7 +240,7 @@ def build_analyst_duckdb_snapshot(
 
     exported: list[str] = []
     redacted_records: list[tuple[str, str, str, str, str]] = []
-    conn = duckdb.connect(":memory:")
+    conn = connect_duckdb(":memory:")
     try:
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
         conn.execute(f"ATTACH '{tmp_duckdb}' AS anl (STORAGE_VERSION 'v1.4.0')")
@@ -410,7 +410,7 @@ def materialize_workspace_sql_exports(
     exports_dir.mkdir(parents=True, exist_ok=True)
     export_prefix = f"{exports_dir.resolve().as_posix()}/"
     exported: list[Path] = []
-    con = duckdb.connect(str(source_duckdb), read_only=True)
+    con = connect_duckdb(source_duckdb, read_only=True)
     try:
         for script_path in scripts:
             if not script_path.is_file():

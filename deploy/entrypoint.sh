@@ -25,7 +25,7 @@ if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" ]]; then
 fi
 
 if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" || "$ROLE" == "eduai" ]]; then
-  python /app/scripts/validate_env.py --quiet
+  python -m eduoss.ops.validate_env --quiet
 fi
 
 case "$ROLE" in
@@ -49,7 +49,7 @@ case "$ROLE" in
   authz-pdp)
     export EDUOSS_PDP_HOST="${EDUOSS_PDP_HOST:-0.0.0.0}"
     export EDUOSS_PDP_PORT="${EDUOSS_PDP_PORT:-8503}"
-    exec python /app/scripts/authz_pdp.py
+    exec python -m eduoss.authz.pdp
     ;;
   *)
     exec "$@"

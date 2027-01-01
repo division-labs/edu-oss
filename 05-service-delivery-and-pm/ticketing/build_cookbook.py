@@ -127,7 +127,7 @@ def _load_bi_snapshot_summary() -> dict[str, object]:
     }
 
 
-from scripts.governance_manifest import load_governance_manifest
+from eduoss.contracts.governance import load_governance_manifest
 
 
 def _render_business_glossary_markdown() -> str:
@@ -200,13 +200,16 @@ def _render_medallion_catalog_markdown() -> str:
         "",
     ]
 
+    from eduoss.contracts.governance import load_classification_taxonomy
+
+    bi_allowed_sens = load_classification_taxonomy().bi_allowed_sensitivity_tags()
     for section_title, entries in gov.models_by_layer():
         lines.append(f"## {section_title}")
         lines.append("")
         lines.append("| Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |")
         lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
         for m in entries:
-            bi_ok = "Allowed" if m.sensitivity_level in {"L1_Public", "L2_Internal"} else "Blocked"
+            bi_ok = "Allowed" if m.sensitivity_level in bi_allowed_sens else "Blocked"
             desc = m.description.replace("\n", " ").strip()
             if len(desc) > 120:
                 desc = desc[:117] + "..."
@@ -216,7 +219,7 @@ def _render_medallion_catalog_markdown() -> str:
         lines.append("")
 
         for m in entries:
-            if m.sensitivity_level in {"L1_Public", "L2_Internal"} and m.columns:
+            if m.sensitivity_level in bi_allowed_sens and m.columns:
                 lines.append(f'??? info "Column Dictionary: `{m.name}` ({len(m.columns)} columns)"')
                 lines.append("")
                 lines.append("    | Column | Description |")

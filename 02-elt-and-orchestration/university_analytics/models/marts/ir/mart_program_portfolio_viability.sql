@@ -83,7 +83,7 @@ select
     lm.soc_title,
     lm.regional_employment as bls_regional_employment,
     lm.projected_growth_10yr_pct as bls_growth_10yr_pct,
-    lm.real_2025_median_wage as bls_real_2025_median_wage,
+    lm.real_median_wage as bls_real_median_wage,
     fvt.median_earnings_4yr as scorecard_median_earnings_4yr,
     fvt.median_debt as scorecard_median_debt,
     fvt.fvt_ge_status,

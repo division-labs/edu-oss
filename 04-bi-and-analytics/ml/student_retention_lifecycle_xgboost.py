@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
+from eduoss.core.clients import connect_duckdb
 import mlflow
 import mlflow.xgboost as mlflow_xgboost
 import numpy as np
@@ -235,7 +235,7 @@ def load_retention_feature_table(
             f"Neither retention Parquet ({parquet_path}) nor Analyst DuckDB ({db_path}) was found."
         )
     select_sql = _extract_select_from_copy_sql(SQL_RECIPE_PATH.read_text(encoding="utf-8"))
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_duckdb(db_path, read_only=True)
     try:
         tbl = con.sql(select_sql).to_arrow_table()
     finally:
@@ -385,7 +385,9 @@ def run_student_retention_lifecycle_pipeline(
     y_all = df["attrited_y2"].to_numpy(dtype=np.int64)
     y_train, y_cal, y_test = y_all[idx_train], y_all[idx_cal], y_all[idx_test]
 
-    tracking_uri_raw = mlflow_tracking_uri or os.getenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000/mlflow")
+    from eduoss.core.urls import resolve_internal_service_url
+
+    tracking_uri_raw = mlflow_tracking_uri or resolve_internal_service_url("mlflow")
     resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri_raw)
     mlflow_logged = False
 

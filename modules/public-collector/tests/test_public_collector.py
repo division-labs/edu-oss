@@ -395,7 +395,7 @@ def test_live_mode_nationwide_all_five_sources_and_graceful_fallback(tmp_path: P
 def test_duckdb_load_dbt_silver_dimensions_and_container_hardening(tmp_path: Path) -> None:
     """Verify DuckDB raw_public load, dbt build of all 5 Silver dimensions, and CIS container isolation."""
     from orchestration.assets_public_enrichment import load_verified_public_benchmarks_to_duckdb
-    from scripts.check_container_hardening import audit_compose_hardening
+    from eduoss.ops.hardening import audit_compose_hardening
 
     # 1. Container hardening audit verifies public-collector is strictly isolated on eduoss_public_collector_egress
     assert audit_compose_hardening(REPO_ROOT) == []
@@ -449,7 +449,7 @@ def test_duckdb_load_dbt_silver_dimensions_and_container_hardening(tmp_path: Pat
         sample_geojson = con.execute("SELECT geojson_point FROM main_silver.dim_geo_catchment LIMIT 1;").fetchone()
         assert sample_geojson is not None and json.loads(sample_geojson[0])["type"] == "Point"
         labor_cnt = con.execute(
-            "SELECT COUNT(*) FROM main_silver.dim_labor_market_cip WHERE real_2025_median_wage > 0 AND higher_ed_eci_index > 100;"
+            "SELECT COUNT(*) FROM main_silver.dim_labor_market_cip WHERE real_median_wage > 0 AND higher_ed_eci_index > 100;"
         ).fetchone()
         assert labor_cnt is not None and labor_cnt[0] >= 30
         peers_cnt = con.execute("SELECT COUNT(*) FROM main_silver.dim_peer_institutions WHERE is_carnegie_peer;").fetchone()

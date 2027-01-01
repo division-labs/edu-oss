@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.api_contracts import (
+from eduoss.contracts.api import (
     WORK_CATEGORY_LABELS,
     BandCalibrationStats,
     EffortScaleConfig,
@@ -30,8 +30,8 @@ from scripts.api_contracts import (
     WorkReportSummary,
     default_effort_bands,
 )
-from scripts.runtime_env import is_production_env
-from scripts.sqlite_store import open_sqlite
+from eduoss.core.env import is_production_env
+from eduoss.core.sqlite import open_sqlite
 
 DEFAULT_PROJECTS_DB_PATH = REPO_ROOT / "data" / "audit" / "projects_plan.db"
 CoordinationTier = Literal["internal", "cross_office", "external_vendor"]

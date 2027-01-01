@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import re
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -18,14 +17,11 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
 
-from http_security import sanitize_header_value
-from runtime_secrets import get_secret
-from service_clients import login_openmetadata
-from structured_log import get_logger, log_event
+from eduoss.core.http_security import sanitize_header_value
+from eduoss.core.secrets import get_secret
+from eduoss.core.clients import login_openmetadata
+from eduoss.core.logging import get_logger, log_event
 
 AUTH_LOGGER = get_logger("eduoss.auth")
 
@@ -284,7 +280,16 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
     """Authenticate verified portal admin to OpenMetadata and hydrate `om-session` localStorage."""
     if not _allow_demo_bridge(handler, ctx):
         return
-    if role not in {"admin", "ir_analyst_user", "provost_user"}:
+    has_gov_access = role == "admin"
+    if not has_gov_access:
+        try:
+            from eduoss.authz.store import lookup_role_definition
+
+            rdef = lookup_role_definition(role)
+            has_gov_access = rdef is not None and rdef.permissions.consoles.governance != "none"
+        except (OSError, ValueError, RuntimeError):
+            has_gov_access = False
+    if not has_gov_access:
         handler.send_response(HTTPStatus.FORBIDDEN)
         handler.end_headers()
         return

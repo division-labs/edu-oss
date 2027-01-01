@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts import doctor
+from eduoss.ops import doctor
 
 
 def _make_clean_bi_duckdb(path: Path) -> None:
@@ -113,7 +113,7 @@ def test_doctor_fails_on_bi_leak_bypassrls_and_synthetic_campus_mix(tmp_path: Pa
 
 def test_doctor_cli_json_against_live_workspace() -> None:
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "doctor.py"), "--json"],
+        [sys.executable, "-m", "eduoss.ops.doctor", "--json"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -194,7 +194,7 @@ def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, 
         def raise_for_status(self) -> None:
             raise requests.HTTPError("503 Service Unavailable")
 
-    monkeypatch.setattr(sync_mod["requests"], "get", lambda *_a, **_kw: _ErrResp())
+    monkeypatch.setattr(sync_mod["get_http_session"](), "get", lambda *_a, **_kw: _ErrResp())
     with _pytest.raises(requests.HTTPError, match="503"):
         sync_mod["_collect_live_openmetadata_tags"]("https://om.university.edu/api/v1", {})
 

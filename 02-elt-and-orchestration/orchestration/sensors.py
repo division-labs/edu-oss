@@ -23,11 +23,11 @@ from dagster import (
 from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
-from runtime_secrets import get_secret
-from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
-from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
-from service_urls import resolve_service_url
+from eduoss.core.secrets import get_secret
+from eduoss.contracts.api import MlflowExperimentSpec
+from eduoss.contracts.governance import resolve_classification_tags, resolve_domain_owner
+from eduoss.core.clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri, connect_duckdb, get_http_session
+from eduoss.core.urls import resolve_service_url, resolve_internal_service_url
 
 
 @run_failure_sensor(
@@ -122,7 +122,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
     if webhook_url:
         try:
-            requests.post(
+            get_http_session().post(
                 webhook_url,
                 json={
                     "text": f"[edu-oss] Pipeline {job_name_str} (run {run_id_str[:8]}) needs review: {err_str[:400]}"
@@ -132,7 +132,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         except requests.RequestException as exc:
             context.log.warning(f"Failed to deliver alert webhook to {webhook_url}: {exc}")
 
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         client.create_ticket(
@@ -154,7 +154,7 @@ def evaluate_calendar_milestones(
     """Inspect `dim_institutional_calendar` (or `dim_academic_calendar`) for census/midterm/EOT/R2T4 milestones and breaks."""
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         has_inst = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -242,7 +242,7 @@ def evaluate_statutory_deadline_alerts(
     """Return statutory filing windows closing within `within_days` of `target_date` (or CURRENT_DATE)."""
     if not duckdb_path.exists():
         return []
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         has_ev = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -341,7 +341,7 @@ def evaluate_intraday_census_delta(
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     try:
         has_inst = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
@@ -411,15 +411,20 @@ def evaluate_quarantine_triage(
     if not duckdb_path.exists():
         return json.dumps(prev_counts, sort_keys=True), [], "Lakehouse DuckDB not initialized yet."
 
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    con = connect_duckdb(duckdb_path, read_only=True)
     current_counts: dict[str, int] = {}
+    _known_alert_codes = {
+        "quarantine_unmapped_programs": "UNMAPPED_PROGRAM_CODE",
+        "quarantine_orphan_aid": "UNMAPPED_FUND_CODE",
+        "quarantine_unmapped_cip_codes": "UNMAPPED_CIP_CODE",
+    }
     try:
-        for tbl, code in (
-            ("main_quarantine.quarantine_unmapped_programs", "UNMAPPED_PROGRAM_CODE"),
-            ("main_quarantine.quarantine_orphan_aid", "UNMAPPED_FUND_CODE"),
-        ):
+        from eduoss.contracts.governance import discover_quarantine_tables
+
+        for q_schema, q_table in discover_quarantine_tables(con):
+            code = _known_alert_codes.get(q_table.lower(), q_table.upper())
             try:
-                row = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
+                row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone()
                 cnt = int(row[0]) if row else 0
                 if cnt > 0:
                     current_counts[code] = cnt
@@ -485,7 +490,7 @@ def evaluate_quarantine_triage(
 def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipReason:
     """Idempotently open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain new rows."""
     duckdb_path = _duckdb_path()
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     open_subjects: set[str] = set()
     client: Any = None
     try:
@@ -627,7 +632,7 @@ def evaluate_intake_governance(
 @sensor(minimum_interval_seconds=300)
 def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipReason:
     """Screen open Frappe HD Tickets for FERPA intake risk and 30-day survey cooldown conflicts."""
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         tickets = client.list_resource(
@@ -824,7 +829,7 @@ def ml_retention_drift_sensor(context: SensorEvaluationContext) -> SkipReason:
     if not decision["should_alert"]:
         return SkipReason(f"Model {model_name} within PSI/calibration thresholds (max_psi={decision['max_psi']:.4f}).")
 
-    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    frappe_url = resolve_internal_service_url("frappe")
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         existing = client.list_resource(

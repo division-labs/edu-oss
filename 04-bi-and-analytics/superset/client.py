@@ -11,11 +11,10 @@ from typing import Any
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.service_clients import login_superset
+from eduoss.core.clients import login_superset
 
 
 class SupersetClient:
@@ -216,11 +215,14 @@ class SupersetClient:
         json_metadata: dict[str, object],
         css: str = "",
     ) -> int:
+        from eduoss.contracts.governance import resolve_domain_owner
+
+        certified_by = resolve_domain_owner("sem_enrollment_kpis") or "admin"
         payload = {
             "dashboard_title": title,
             "slug": slug,
             "published": True,
-            "certified_by": "IR_Director",
+            "certified_by": certified_by,
             "certification_details": "Institutionally Certified | snapshot_type = 'census' | snapshot_version = 1",
             "position_json": json.dumps(position_json),
             "json_metadata": json.dumps(json_metadata),

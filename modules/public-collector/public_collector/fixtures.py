@@ -98,14 +98,14 @@ CACHED_BLS_OEWS: tuple[dict[str, Any], ...] = (
 )
 
 CACHED_CPI_U: tuple[dict[str, Any], ...] = (
-    {"calendar_year": 2018, "cpi_u_annual_avg": 251.107, "deflator_to_2025": 1.2584, "higher_ed_eci_index": 133.4, "higher_ed_eci_yoy_pct": 2.4},
-    {"calendar_year": 2019, "cpi_u_annual_avg": 255.657, "deflator_to_2025": 1.2360, "higher_ed_eci_index": 136.6, "higher_ed_eci_yoy_pct": 2.4},
-    {"calendar_year": 2020, "cpi_u_annual_avg": 258.811, "deflator_to_2025": 1.2210, "higher_ed_eci_index": 139.2, "higher_ed_eci_yoy_pct": 1.9},
-    {"calendar_year": 2021, "cpi_u_annual_avg": 270.970, "deflator_to_2025": 1.1662, "higher_ed_eci_index": 143.1, "higher_ed_eci_yoy_pct": 2.8},
-    {"calendar_year": 2022, "cpi_u_annual_avg": 292.655, "deflator_to_2025": 1.0798, "higher_ed_eci_index": 149.4, "higher_ed_eci_yoy_pct": 4.4},
-    {"calendar_year": 2023, "cpi_u_annual_avg": 304.702, "deflator_to_2025": 1.0371, "higher_ed_eci_index": 155.8, "higher_ed_eci_yoy_pct": 4.3},
-    {"calendar_year": 2024, "cpi_u_annual_avg": 313.689, "deflator_to_2025": 1.0074, "higher_ed_eci_index": 161.4, "higher_ed_eci_yoy_pct": 3.6},
-    {"calendar_year": 2025, "cpi_u_annual_avg": 316.000, "deflator_to_2025": 1.0000, "higher_ed_eci_index": 166.9, "higher_ed_eci_yoy_pct": 3.4},
+    {"calendar_year": 2018, "cpi_u_annual_avg": 251.107, "cpi_deflator": 1.2584, "higher_ed_eci_index": 133.4, "higher_ed_eci_yoy_pct": 2.4},
+    {"calendar_year": 2019, "cpi_u_annual_avg": 255.657, "cpi_deflator": 1.2360, "higher_ed_eci_index": 136.6, "higher_ed_eci_yoy_pct": 2.4},
+    {"calendar_year": 2020, "cpi_u_annual_avg": 258.811, "cpi_deflator": 1.2210, "higher_ed_eci_index": 139.2, "higher_ed_eci_yoy_pct": 1.9},
+    {"calendar_year": 2021, "cpi_u_annual_avg": 270.970, "cpi_deflator": 1.1662, "higher_ed_eci_index": 143.1, "higher_ed_eci_yoy_pct": 2.8},
+    {"calendar_year": 2022, "cpi_u_annual_avg": 292.655, "cpi_deflator": 1.0798, "higher_ed_eci_index": 149.4, "higher_ed_eci_yoy_pct": 4.4},
+    {"calendar_year": 2023, "cpi_u_annual_avg": 304.702, "cpi_deflator": 1.0371, "higher_ed_eci_index": 155.8, "higher_ed_eci_yoy_pct": 4.3},
+    {"calendar_year": 2024, "cpi_u_annual_avg": 313.689, "cpi_deflator": 1.0074, "higher_ed_eci_index": 161.4, "higher_ed_eci_yoy_pct": 3.6},
+    {"calendar_year": 2025, "cpi_u_annual_avg": 316.000, "cpi_deflator": 1.0000, "higher_ed_eci_index": 166.9, "higher_ed_eci_yoy_pct": 3.4},
 )
 
 # Authoritative 2025 HHS Federal Poverty Guidelines (single person) & Federal Max Pell Grant (AY 2025-26).

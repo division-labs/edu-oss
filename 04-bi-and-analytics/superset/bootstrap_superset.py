@@ -15,8 +15,9 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import origin_for_prefixed_url
-from scripts.runtime_secrets import get_secret
+from eduoss.core.env import origin_for_prefixed_url
+from eduoss.core.urls import resolve_internal_service_url
+from eduoss.core.secrets import get_secret
 from superset.client import SupersetClient
 from superset.dashboard_specs import provision_certified_dashboard, register_certified_datasets
 from superset.duckdb_snapshots import (
@@ -28,16 +29,16 @@ from superset.rbac import ensure_rls_personas
 
 load_dotenv()
 
-SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_URL = resolve_internal_service_url("superset")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
-FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", os.getenv("FRAPPE_URL", "http://127.0.0.1:8089")).rstrip("/")
+FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", resolve_internal_service_url("frappe")).rstrip("/")
 FRAPPE_PUBLIC_ORIGIN = origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 OPENMETADATA_PUBLIC_URL = os.getenv(
-    "OPENMETADATA_PUBLIC_URL", os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585")
+    "OPENMETADATA_PUBLIC_URL", resolve_internal_service_url("openmetadata")
 ).rstrip("/")
 COOKBOOK_PUBLIC_URL = os.getenv(
-    "COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080")
+    "COOKBOOK_PUBLIC_URL", resolve_internal_service_url("cookbook")
 ).rstrip("/")
 SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
 SUPERSET_PASSWORD = get_secret("SUPERSET_PASSWORD", "admin")

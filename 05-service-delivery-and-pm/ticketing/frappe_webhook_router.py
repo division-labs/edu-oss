@@ -12,8 +12,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.api_contracts import QuarantineAlertPayload
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.contracts.api import QuarantineAlertPayload
+from eduoss.core.env import resolve_blueprint_path
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "intake_schemas.yaml"
 
@@ -42,7 +42,7 @@ def resolve_steward_title(role_code: str, config: dict[str, object] | None = Non
     """Resolve a human-readable steward title declaratively from `intake_schemas.yaml`."""
     cleaned = str(role_code or "").strip()
     if not cleaned:
-        return "Institutional Research"
+        return "Platform Admin"
     cfg = config or load_intake_config()
     stewards = cfg.get("steward_routing_by_domain", {})
     if isinstance(stewards, dict):
@@ -52,6 +52,27 @@ def resolve_steward_title(role_code: str, config: dict[str, object] | None = Non
                 if title:
                     return title
     return cleaned.replace("_", " ").strip()
+
+
+def resolve_queue_for_steward(steward_role: str, config: dict[str, object] | None = None) -> str:
+    """Resolve the ITSM agent queue for a Domain Steward declaratively from `intake_schemas.yaml`."""
+    cleaned = str(steward_role or "").strip()
+    queue = "admin"
+    try:
+        cfg = config or load_intake_config()
+        default_q = str(cfg.get("default_queue") or "").strip()
+        if default_q:
+            queue = default_q
+        stewards = cfg.get("steward_routing_by_domain", {})
+        if cleaned and isinstance(stewards, dict):
+            for meta in stewards.values():
+                if isinstance(meta, dict) and str(meta.get("steward_role") or "").strip() == cleaned:
+                    q_val = str(meta.get("queue") or "").strip()
+                    if q_val:
+                        return q_val
+    except (OSError, ValueError):
+        pass
+    return queue
 
 
 def route_quarantine_alert(
@@ -74,7 +95,7 @@ def route_quarantine_alert(
         if isinstance(rule, dict) and rule.get("alert_code") == alert_code:
             domain = str(rule["target_domain"])
             domain_meta = stewards.get(domain, {})
-            queue = str(domain_meta.get("queue", "ir-core-analytics")) if isinstance(domain_meta, dict) else "ir-core-analytics"
+            queue = str(domain_meta.get("queue", "admin")) if isinstance(domain_meta, dict) else "admin"
             role_code = str(rule["steward_role"])
             return RoutedTicket(
                 subject=f"[{rule['default_sla']}] Automated Quarantine Alert: {alert_code}",
@@ -91,10 +112,10 @@ def route_quarantine_alert(
     return RoutedTicket(
         subject=f"[P2_Urgent] Unclassified Pipeline Alert: {alert_code}",
         priority="P2_Urgent",
-        domain="Institutional_Reporting_and_KPIs",
-        assigned_steward="IR_Director",
-        steward_title=resolve_steward_title("IR_Director", cfg),
-        queue="ir-core-analytics",
+        domain="Platform_Administration",
+        assigned_steward="admin",
+        steward_title=resolve_steward_title("admin", cfg),
+        queue="admin",
         dual_control_required=False,
         runbook="FAQ-Census-vs-Live-Data.md",
         details=details,

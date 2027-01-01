@@ -159,10 +159,10 @@ def _anchor_path(audit_path: Path) -> Path:
 
 
 def _resolve_audit_hash_alg() -> str:
-    """Resolve active audit hash algorithm via centralized `scripts/crypto_policy.py` (default: sha256)."""
+    """Resolve active audit hash algorithm via centralized `eduoss/core/crypto.py` (default: sha256)."""
     profile = os.getenv("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern"
     try:
-        from scripts.crypto_policy import resolve_crypto_policy
+        from eduoss.core.crypto import resolve_crypto_policy
 
         return str(resolve_crypto_policy(profile).audit_hash_algorithm)
     except (ImportError, ValueError):

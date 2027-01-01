@@ -1,7 +1,7 @@
 """Starter `chunk` stage plugin: paragraph-aware overlapping window section chunker.
 
 Copy this file inside `workspace/algorithms/`, adjust window/overlap heuristics, and benchmark with:
-    python /app/scripts/eval_cookbook_rag.py --stage chunk --plugin <path> --mlflow
+    python /app/eduoss/verify/eval_rag.py --stage chunk --plugin <path> --mlflow
 """
 
 from __future__ import annotations

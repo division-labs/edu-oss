@@ -9,8 +9,9 @@ import time
 from collections.abc import Callable, Sequence
 
 import requests
+from eduoss.core.clients import get_http_session
 
-from scripts.brand_tokens import (
+from eduoss.core.brand_tokens import (
     BRAND_PALETTE,
     FLAT_PILL_BUTTONS,
     FONT_SANS,
@@ -18,8 +19,8 @@ from scripts.brand_tokens import (
     render_corner_trigger_css,
     render_health_dot_css,
 )
-from scripts.service_urls import resolve_service_url
-from scripts.statutory_vault import (
+from eduoss.core.urls import resolve_service_url
+from eduoss.governance.statutory_vault import (
     evaluate_platform_health,
     format_campus_clock,
     format_portal_refresh_line,
@@ -46,7 +47,7 @@ def _is_mlflow_enabled() -> bool:
         health_url = f"{tracking_uri}/health" if tracking_uri.endswith("/mlflow") else f"{tracking_uri}/mlflow/health"
         ok = False
         try:
-            resp = requests.get(health_url, timeout=0.6)
+            resp = get_http_session().get(health_url, timeout=0.6)
             ok = resp.status_code == 200
         except requests.RequestException:
             ok = False
@@ -447,11 +448,20 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
-    has_projects_access = (
-        console_levels.get("projects", "none") != "none"
-        if console_levels is not None
-        else role in {"admin", "ir_analyst_user"}
-    )
+    if console_levels is not None:
+        has_projects_access = console_levels.get("projects", "none") != "none"
+    elif role == "admin":
+        has_projects_access = True
+    else:
+        has_projects_access = False
+        try:
+            from eduoss.authz.store import lookup_role_definition
+
+            rdef = lookup_role_definition(role)
+            if rdef is not None:
+                has_projects_access = rdef.permissions.consoles.projects != "none"
+        except (OSError, ValueError, RuntimeError):
+            has_projects_access = False
     projects_corner_html = (
         f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

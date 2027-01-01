@@ -13,7 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts import security_redteam, verification_ledger, verify_diamond_e2e
+from eduoss.verify import diamond_e2e as verify_diamond_e2e
+from eduoss.verify import ledger as verification_ledger
+from eduoss.verify import redteam as security_redteam
 
 
 def test_verification_ledger_hash_chain_tamper_detection_and_summary(tmp_path: Path) -> None:
@@ -89,7 +91,7 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
     assert remote_plan["mode"] == "standup"
 
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "verify_diamond_e2e.py"), "--dry-run", "--base-url", "https://data.university.edu", "--mode", "standup"],
+        [sys.executable, "-m", "eduoss.verify.diamond_e2e", "--dry-run", "--base-url", "https://data.university.edu", "--mode", "standup"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -116,7 +118,7 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
 
 def test_redteam_cli_dry_run_and_offline_adversarial_probes() -> None:
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "security_redteam.py"), "--dry-run", "--base-url", "https://data.university.edu", "--mode", "standup"],
+        [sys.executable, "-m", "eduoss.verify.redteam", "--dry-run", "--base-url", "https://data.university.edu", "--mode", "standup"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

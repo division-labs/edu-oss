@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 import duckdb
+from eduoss.core.clients import connect_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BI_ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +17,7 @@ for _p in (str(REPO_ROOT), str(BI_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.runtime_env import resolve_blueprint_path
+from eduoss.core.env import resolve_blueprint_path
 from superset.client import SupersetClient
 from superset.duckdb_snapshots import BI_DUCKDB, load_column_governance_descriptions
 
@@ -336,7 +338,7 @@ def _bi_has_non_null(schema_table: str, column: str, *, bi_duckdb: Path = BI_DUC
     if not bi_duckdb.is_file():
         return True
     try:
-        con = duckdb.connect(str(bi_duckdb), read_only=True)
+        con = connect_duckdb(bi_duckdb, read_only=True)
         try:
             row = con.execute(f"SELECT COUNT({column}) FROM {schema_table}").fetchone()
             return bool(row and int(row[0]) > 0)
@@ -412,8 +414,47 @@ def register_certified_datasets(
     return datasets, analyst_dataset_ids
 
 
-def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int]) -> dict[str, int]:
+def _resolve_latest_kpi_anchors(bi_duckdb: Path | None = None) -> tuple[str, int]:
+    """Dynamically resolve latest census `term_code` and `academic_year` from BI DuckDB."""
+    from eduoss.core.clients import connect_duckdb, resolve_analytics_duckdb_path
+
+    target = bi_duckdb if bi_duckdb is not None else resolve_analytics_duckdb_path("bi")
+    latest_term = ""
+    latest_ay = 0
+    if target.is_file():
+        con = connect_duckdb(target, read_only=True)
+        try:
+            try:
+                r_t = con.execute(
+                    "SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'"
+                ).fetchone()
+                if r_t and r_t[0]:
+                    latest_term = str(r_t[0])
+            except duckdb.Error:
+                pass
+            try:
+                r_ay = con.execute("SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid").fetchone()
+                if r_ay and r_ay[0] is not None:
+                    latest_ay = int(r_ay[0])
+            except duckdb.Error:
+                pass
+        finally:
+            con.close()
+    if not latest_term:
+        latest_term = os.getenv("EDUOSS_LATEST_CENSUS_TERM", "20253").strip() or "20253"
+    if latest_ay <= 0:
+        latest_ay = int(os.getenv("EDUOSS_LATEST_ACADEMIC_YEAR", "2025") or "2025")
+    return latest_term, latest_ay
+
+
+def build_tab1_enrollment_charts(
+    client: SupersetClient,
+    datasets: dict[str, int],
+    *,
+    bi_duckdb: Path | None = None,
+) -> dict[str, int]:
     """Provision Tab 1 (Enrollment & Census) KPI cards, bar charts, and census table."""
+    latest_term, latest_ay = _resolve_latest_kpi_anchors(bi_duckdb)
     census_eq = _census_filter()
     latest_term_filter = [
         *census_eq,
@@ -422,14 +463,14 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
             "expressionType": "SIMPLE",
             "subject": "term_code",
             "operator": "==",
-            "comparator": "20253",
+            "comparator": latest_term,
         },
     ]
     m_hc = _simple_metric("headcount_by_student_campus", "SUM", "Census Headcount")
     m_sch = _simple_metric("sch_by_class_campus", "SUM", "Instructional SCH")
     m_net = _simple_metric("net_tuition_revenue", "SUM", "Net Tuition Revenue")
     kpi_headcount = client.ensure_chart(
-        "Latest Fall Census Headcount (Term 20253)",
+        f"Latest Fall Census Headcount (Term {latest_term})",
         datasets["sem_enrollment_kpis"],
         "big_number_total",
         {
@@ -444,14 +485,14 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
                 "metrics": [m_hc],
                 "filters": [
                     {"col": "snapshot_type", "op": "==", "val": "census"},
-                    {"col": "term_code", "op": "==", "val": "20253"},
+                    {"col": "term_code", "op": "==", "val": latest_term},
                 ],
             }
         ],
-        description="Official 10th-day census unduplicated headcount across all campuses for Fall 2025 (20253).",
+        description=f"Official 10th-day census unduplicated headcount across all campuses for Term {latest_term}.",
     )
     kpi_sch = client.ensure_chart(
-        "Latest Fall Instructional SCH (Term 20253)",
+        f"Latest Fall Instructional SCH (Term {latest_term})",
         datasets["sem_enrollment_kpis"],
         "big_number_total",
         {
@@ -466,20 +507,20 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
                 "metrics": [m_sch],
                 "filters": [
                     {"col": "snapshot_type", "op": "==", "val": "census"},
-                    {"col": "term_code", "op": "==", "val": "20253"},
+                    {"col": "term_code", "op": "==", "val": latest_term},
                 ],
             }
         ],
-        description="Official 10th-day census attempted student credit hours (SCH) for Fall 2025 (20253).",
+        description=f"Official 10th-day census attempted student credit hours (SCH) for Term {latest_term}.",
     )
     kpi_net_tuition = client.ensure_chart(
-        "Latest Official Net Tuition Revenue (AY 2025)",
+        f"Latest Official Net Tuition Revenue (AY {latest_ay})",
         datasets["mart_net_tuition_aid"],
         "big_number_total",
         {
             "viz_type": "big_number_total",
             "metric": m_net,
-            "subheader": "Gross Tuition minus Unfunded Institutional Discounts (AY 2025)",
+            "subheader": f"Gross Tuition minus Unfunded Institutional Discounts (AY {latest_ay})",
             "y_axis_format": "$,.0f",
             "adhoc_filters": [
                 {
@@ -487,17 +528,17 @@ def build_tab1_enrollment_charts(client: SupersetClient, datasets: dict[str, int
                     "expressionType": "SIMPLE",
                     "subject": "academic_year",
                     "operator": "==",
-                    "comparator": "2025",
+                    "comparator": str(latest_ay),
                 }
             ],
         },
         queries=[
             {
                 "metrics": [m_net],
-                "filters": [{"col": "academic_year", "op": "==", "val": 2025}],
+                "filters": [{"col": "academic_year", "op": "==", "val": latest_ay}],
             }
         ],
-        description="Official net tuition revenue for Academic Year 2025 after unfunded institutional discounts.",
+        description=f"Official net tuition revenue for Academic Year {latest_ay} after unfunded institutional discounts.",
     )
     bar_headcount = client.ensure_chart(
         "Unduplicated Census Headcount by Student Campus",
