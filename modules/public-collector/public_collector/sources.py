@@ -546,7 +546,7 @@ class BlsOewsCpiSource(PublicEnrichmentSource):
                 {
                     "calendar_year": yr,
                     "cpi_u_annual_avg": round(sum(vals) / len(vals), 3),
-                    "deflator_to_2025": round(base_avg / (sum(vals) / len(vals)), 4),
+                    "cpi_deflator": round(base_avg / (sum(vals) / len(vals)), 4),
                     "higher_ed_eci_index": eci_val,
                     "higher_ed_eci_yoy_pct": eci_yoy,
                     "data_vintage": spec.vintage,

@@ -3405,7 +3405,7 @@ columns:
     description: Bureau of Labor Statistics projected 10-year occupational employment growth rate percentage for the mapped SOC code.
     glossary_terms:
     - higher_ed_business_glossary.program_portfolio_viability
-  bls_real_2025_median_wage:
+  bls_real_median_wage:
     description: Regional BLS OEWS median annual wage adjusted to constant 2025 dollars via CPI-U.
     glossary_terms:
     - higher_ed_business_glossary.program_portfolio_viability

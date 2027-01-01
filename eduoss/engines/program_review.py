@@ -312,7 +312,7 @@ def load_department_review_data(
                     SELECT academic_year, program_code, plan_code, cip_code_6,
                            headcount_n_suppressed, yoy_headcount_growth_pct, sch_total,
                            completions_n, dept_avg_dfw_rate_pct, dept_sch_per_faculty_fte,
-                           bls_real_2025_median_wage, bls_growth_10yr_pct, fvt_ge_status
+                           bls_real_median_wage, bls_growth_10yr_pct, fvt_ge_status
                     FROM main_gold.mart_program_portfolio_viability
                     WHERE UPPER(dept_code) = ? AND academic_year = ?
                     ORDER BY headcount_n DESC NULLS LAST, program_code, plan_code
@@ -326,7 +326,7 @@ def load_department_review_data(
                     SELECT academic_year, program_code, plan_code, cip_code_6,
                            headcount_n_suppressed, yoy_headcount_growth_pct, sch_total,
                            completions_n, dept_avg_dfw_rate_pct, dept_sch_per_faculty_fte,
-                           bls_real_2025_median_wage, bls_growth_10yr_pct, fvt_ge_status
+                           bls_real_median_wage, bls_growth_10yr_pct, fvt_ge_status
                     FROM main_gold.mart_program_portfolio_viability
                     WHERE UPPER(dept_code) = ?
                     ORDER BY academic_year DESC, headcount_n DESC NULLS LAST
@@ -541,7 +541,7 @@ def render_program_review_html(
                     format_ferpa_count(r.get("completions_n"), threshold=ferpa_threshold),
                     _fmt_num(r.get("dept_avg_dfw_rate_pct"), digits=1, suffix="%"),
                     _fmt_num(r.get("dept_sch_per_faculty_fte"), digits=1),
-                    _fmt_num(r.get("bls_real_2025_median_wage"), digits=0, prefix="$"),
+                    _fmt_num(r.get("bls_real_median_wage"), digits=0, prefix="$"),
                     _status_text(r.get("fvt_ge_status", "N/A")),
                 ]
                 for r in data.portfolio_rows

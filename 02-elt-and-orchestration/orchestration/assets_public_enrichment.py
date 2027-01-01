@@ -49,7 +49,7 @@ _EMPTY_PUBLIC_TABLE_DDL: dict[str, str] = {
         "p75_annual_wage BIGINT, data_vintage VARCHAR"
     ),
     "bls_cpi_u_deflators": (
-        "calendar_year INTEGER, cpi_u_annual_avg DOUBLE, deflator_to_2025 DOUBLE, "
+        "calendar_year INTEGER, cpi_u_annual_avg DOUBLE, cpi_deflator DOUBLE, "
         "higher_ed_eci_index DOUBLE, higher_ed_eci_yoy_pct DOUBLE, data_vintage VARCHAR"
     ),
     "nces_ccd_feeder_schools": (

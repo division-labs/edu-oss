@@ -355,7 +355,7 @@ def test_m060_02_all_six_gold_marts_math_and_networkx_parity(tmp_path: Path) -> 
         # 6. Verify Program Portfolio Viability YoY growth, completions, faculty SCH/FTE, BLS wage & FVT/GE join
         port_26 = con.execute(
             "SELECT headcount_n, prior_yr_headcount_n, yoy_headcount_growth_pct, completions_n, "
-            "dept_sch_per_faculty_fte, bls_real_2025_median_wage, fvt_ge_status "
+            "dept_sch_per_faculty_fte, bls_real_median_wage, fvt_ge_status "
             "FROM main_gold.mart_program_portfolio_viability WHERE academic_year = 2026 AND plan_code = 'CSCI';"
         ).fetchone()
         assert port_26 is not None

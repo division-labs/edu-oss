@@ -100,7 +100,7 @@ scored as (
         hs.state_code as benchmark_state_code,
         hs.hs_grad_median_earnings as state_hs_grad_median_earnings,
         hs.fvt_discretionary_threshold_usd,
-        lm.real_2025_median_wage as bls_regional_median_wage,
+        lm.real_median_wage as bls_regional_median_wage,
         lm.projected_growth_10yr_pct as bls_growth_10yr_pct,
         coalesce(cc.campus_completions_n, 0) as campus_completions_n,
         -- 34 CFR 668.403 amortization schedule: 10yr (<BA), 15yr (BA/MA), 20yr (Doctoral/First-Prof).

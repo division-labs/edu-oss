@@ -18,7 +18,7 @@ latest_cpi as (
     select
         calendar_year as cpi_reference_year,
         cpi_u_annual_avg,
-        deflator_to_2025,
+        cpi_deflator,
         higher_ed_eci_index,
         higher_ed_eci_yoy_pct
     from {{ source('raw_public', 'bls_cpi_u_deflators') }}
@@ -38,8 +38,8 @@ select
     c.higher_ed_eci_index,
     c.higher_ed_eci_yoy_pct,
     o.data_vintage,
-    round(o.median_annual_wage * coalesce(c.deflator_to_2025, 1.0), 0) as real_2025_median_wage,
-    coalesce(c.deflator_to_2025, 1.0) as cpi_deflator_to_2025
+    round(o.median_annual_wage * coalesce(c.cpi_deflator, 1.0), 0) as real_median_wage,
+    coalesce(c.cpi_deflator, 1.0) as cpi_deflator
 from oews as o
 left join latest_cpi as c
     on true

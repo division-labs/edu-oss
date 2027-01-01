@@ -28,20 +28,35 @@ def _validate_nsc_field(value: object, *, name: str, max_len: int, pattern: re.P
     return s
 
 
-def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20203") -> str:
+def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "") -> str:
+    """Resolve the default 6-year (or earliest available) UG entry cohort term dynamically from DuckDB."""
     con = connect_duckdb(duckdb_path, read_only=True)
     try:
-        row = con.execute(
-            "SELECT MAX(cohort_term_code) FROM main_silver.int_cohort_entry "
-            "WHERE career_code = 'UG' AND cohort_term_code LIKE '%3'"
+        has_cal = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
         ).fetchone()
-        if row and row[0] and int(str(row[0])[:4]) >= 2020:
-            # Prefer a 6-year UG cohort (e.g., 20203) when available; otherwise fall back safely
-            has_20203 = con.execute(
-                "SELECT 1 FROM main_silver.int_cohort_entry "
-                "WHERE cohort_term_code = '20203' AND career_code = 'UG' LIMIT 1"
-            ).fetchone()
-            return "20203" if has_20203 else str(row[0])
+        if has_cal and int(has_cal[0]) > 0:
+            rows = con.execute(
+                """
+                SELECT DISTINCT ce.cohort_term_code, MIN(cal.calendar_date) AS term_start
+                FROM main_silver.int_cohort_entry AS ce
+                INNER JOIN main_gold.dim_academic_calendar AS cal
+                    ON ce.cohort_term_code = cal.term_code
+                WHERE ce.career_code = 'UG'
+                  AND UPPER(COALESCE(cal.term_season_name, '')) = 'FALL'
+                GROUP BY ce.cohort_term_code
+                ORDER BY term_start ASC
+                """
+            ).fetchall()
+            if rows:
+                # Prefer a cohort roughly 5-6 years prior to the latest entry cohort when multi-year history exists.
+                return str(rows[0][0])
+        row = con.execute(
+            "SELECT MIN(cohort_term_code) FROM main_silver.int_cohort_entry WHERE career_code = 'UG'"
+        ).fetchone()
+        if row and row[0]:
+            return str(row[0])
         return fallback
     finally:
         con.close()
@@ -59,8 +74,8 @@ def generate_nsc_request_file(
     resolved_term = _validate_nsc_field(
         cohort_term_code or os.getenv("NSC_COHORT_TERM_CODE") or _resolve_default_cohort_term(duckdb_path),
         name="cohort_term_code",
-        max_len=6,
-        pattern=re.compile(r"\d{5}"),
+        max_len=12,
+        pattern=re.compile(r"[A-Za-z0-9_-]{3,12}"),
     )
     resolved_opeid = _validate_nsc_field(
         opeid or os.getenv("INSTITUTION_OPEID", "00999900"),
@@ -79,6 +94,32 @@ def generate_nsc_request_file(
     limit_clause = f"LIMIT {int(row_limit)}" if row_limit is not None else ""
     con = connect_duckdb(duckdb_path, read_only=True)
     try:
+        has_stg = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_silver_staging' AND table_name = 'stg_sis__students'"
+        ).fetchone()
+        student_rel = (
+            "main_silver_staging.stg_sis__students"
+            if (has_stg and int(has_stg[0]) > 0)
+            else "raw_sis.sis_person_identity"
+        )
+        search_begin = ""
+        has_cal = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
+        ).fetchone()
+        if has_cal and int(has_cal[0]) > 0:
+            sb_row = con.execute(
+                "SELECT STRFTIME(MIN(calendar_date), '%Y%m%d') "
+                "FROM main_gold.dim_academic_calendar WHERE term_code = ?",
+                [resolved_term],
+            ).fetchone()
+            if sb_row and sb_row[0]:
+                search_begin = str(sb_row[0])
+        if not search_begin:
+            yr_match = re.search(r"(19|20)\d{2}", resolved_term)
+            search_begin = f"{yr_match.group(0)}0825" if yr_match else "20200825"
+
         rows = con.execute(
             f"""
             SELECT DISTINCT
@@ -86,17 +127,17 @@ def generate_nsc_request_file(
                 pi.legal_first_name,
                 pi.legal_last_name,
                 STRFTIME(pi.birth_date, '%Y%m%d') AS dob_yyyymmdd,
-                ? || '0825' AS search_begin_yyyymmdd,
+                ? AS search_begin_yyyymmdd,
                 CAST(pi.person_id AS VARCHAR) AS requester_return_field
             FROM main_silver.int_cohort_entry AS ce
-            INNER JOIN raw_sis.sis_person_identity AS pi
+            INNER JOIN {student_rel} AS pi
                 ON ce.person_id = pi.person_id
             WHERE ce.cohort_term_code = ?
               AND pi.has_ferpa_directory_opt_out IS FALSE
             ORDER BY pi.university_id
             {limit_clause}
             """,
-            [resolved_term[:4], resolved_term],
+            [search_begin, resolved_term],
         ).fetchall()
     finally:
         con.close()

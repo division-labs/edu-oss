@@ -413,9 +413,21 @@ def extract_role_scoped_metadata(
     domain_bounds = ""
     gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=GLOSSARY_PATH, prefer_manifest=False)
     glossary = gov.glossary_terms
+    term_examples: list[str] = []
     try:
         con = connect_duckdb(target_db, read_only=True)
         table_columns = _load_schema_columns(con, allowed)
+        try:
+            cal_rows = con.execute(
+                "SELECT DISTINCT term_code, term_season_name, MAX(calendar_year)::INTEGER "
+                "FROM main_gold.dim_academic_calendar "
+                "WHERE term_code IS NOT NULL AND term_season_name IS NOT NULL "
+                "GROUP BY term_code, term_season_name "
+                "ORDER BY term_code DESC LIMIT 6"
+            ).fetchall()
+            term_examples = [f"'{str(r[1]).strip().title()} {int(r[2])}' -> '{r[0]}'" for r in cal_rows if r[0] and r[1] and r[2]]
+        except duckdb.Error:
+            pass
         try:
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
             if r_enr and r_enr[0]:
@@ -481,15 +493,20 @@ def extract_role_scoped_metadata(
     else:
         glossary_lines = [line for _, line in scored_glossary]
 
+    term_mapping_line = (
+        "- Recent Term Code Mappings (from dim_academic_calendar): " + ", ".join(term_examples) + "."
+        if term_examples
+        else "- Resolve human term labels (e.g., Fall/Spring/Summer/Winter YYYY) via `dim_academic_calendar` or the Live Available Dimension Values above."
+    )
     alias_lines = [
-        "- 'Fall YYYY' -> term_code = 'YYYY3'; 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
+        term_mapping_line,
         "- 'students / enrollment / headcount' -> headcount_by_student_campus (or unduplicated_headcount).",
         "- 'credit hours / SCH / credits' -> sch_by_class_campus (or total_attempted_credits).",
         "- 'campus' -> student_campus_code (or class_campus_code in mart_course_bottlenecks).",
         "- 'college / school' -> entry_college_code (in mart_ipeds_retention) or college_code (in mart_course_bottlenecks).",
         "- 'Pell / low-income' -> is_entry_pell_eligible.",
         "- 'drop fail withdraw / DFW' -> dfw_rate_pct (or weighted SUM(dfw_n) * 100.0 / NULLIF(SUM(enrollment_n), 0) when aggregating).",
-        "- 'retention' -> in mart_ipeds_retention, retention_term_code = 'YYYY3' (or retention_academic_year = YYYY) is the measurement term/year when retention is evaluated; cohort_term_code = 'YYYY3' (or cohort_academic_year = YYYY) is the initial entry cohort term/year.",
+        "- 'retention' -> in mart_ipeds_retention, retention_term_code (or retention_academic_year) is the measurement term/year when retention is evaluated; cohort_term_code (or cohort_academic_year) is the initial entry cohort term/year.",
     ]
     if max_enroll_term or max_ret_cohort or max_ret_term:
         bounds = []

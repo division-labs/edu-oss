@@ -697,7 +697,7 @@ def load_governance_manifest(
             meta = mod.get("meta") or {}
             sens = str(meta.get("sensitivity_level") or default_sens)
             ferpa = str(meta.get("ferpa_tier") or _default_ferpa_for_sensitivity(sens))
-            owner = str(meta.get("domain_owner") or "IR_Director")
+            owner = str(meta.get("domain_owner") or "admin")
             m_terms = tuple(str(t) for t in (meta.get("glossary_terms") or []))
             fq = f"{default_schema}.{mname}".lower()
             layer_by_model[mname.lower()] = layer_title
