@@ -56,6 +56,12 @@ from mlflow_genai import (
     set_span_token_usage,
 )
 from prompt_registry import get_prompt_catalog
+from eduoss.authz.rls import (
+    DEFAULT_ROLE_RLS_SCOPES,
+    RlsScopeSpec,
+    parse_rls_scope,
+    resolve_role_rls_scope,
+)
 from eduoss.contracts.governance import (
     GlossaryTermSpec,
     load_classification_taxonomy,
@@ -127,7 +133,19 @@ def _load_dean_scoped_models() -> dict[str, str]:
 
 
 DEAN_SCOPED_MODELS = frozenset(_load_dean_scoped_models())
-KNOWN_AI_ROLES = frozenset({"admin", "provost_user", "dean_eng_user", "ir_analyst_user"})
+KNOWN_AI_ROLES = frozenset(DEFAULT_ROLE_RLS_SCOPES.keys())
+
+
+def _resolve_ai_role_scope(
+    role: str,
+    *,
+    rls_scope: str | None = None,
+) -> RlsScopeSpec:
+    """Validate `role` against built-in defaults or active `RbacPolicyStore` and return its `RlsScopeSpec`."""
+    known, spec = resolve_role_rls_scope(role, explicit_rls_scope=rls_scope)
+    if not known:
+        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    return spec
 
 
 def load_sensitivity_catalog(
@@ -151,12 +169,13 @@ def get_allowed_tables_for_role(
     role: str,
     manifest_path: Path = DBT_MANIFEST_PATH,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
+    *,
+    rls_scope: str | None = None,
 ) -> dict[str, str]:
     r"""Return {schema.table: sensitivity_level} dynamically filtered to L1_Public/L2_Internal."""
-    if role not in KNOWN_AI_ROLES:
-        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    scope_spec = _resolve_ai_role_scope(role, rls_scope=rls_scope)
     catalog, _ = load_sensitivity_catalog(manifest_path=manifest_path, analytics_dir=analytics_dir)
-    if role == "dean_eng_user":
+    if scope_spec.is_restricted:
         return {fq: tier for fq, tier in catalog.items() if fq in DEAN_SCOPED_MODELS}
     return catalog
 
@@ -481,9 +500,8 @@ def extract_role_scoped_metadata(
         if max_ret_cohort:
             bounds.append(f"latest retained entry cohort_term_code = '{max_ret_cohort}'")
         alias_lines.append("- Active Warehouse Bounds: " + "; ".join(bounds) + ".")
-    rls_note = ""
-    if role == "dean_eng_user":
-        rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
+    scope_spec = _resolve_ai_role_scope(role)
+    rls_note = scope_spec.prompt_constraint(("college_code", "entry_college_code"))
     bounds_block = f"\n\nLive Available Dimension Values:\n{domain_bounds}" if domain_bounds else ""
     return (
         f"Role: {role}\n{rls_note}\n\n"
@@ -610,9 +628,15 @@ def validate_role_scoped_sql(
         raise ValueError("Query must reference at least one schema-qualified Certified table.")
 
 
-def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:
+def _open_role_scoped_connection(
+    role: str,
+    duckdb_path: Path = BI_DUCKDB_PATH,
+    *,
+    rls_scope: str | None = None,
+) -> duckdb.DuckDBPyConnection:
     r"""Open an isolated in-memory DuckDB connection with read-only BI DB attached and RLS applied."""
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
+    scope_spec = _resolve_ai_role_scope(role, rls_scope=rls_scope)
     con = connect_duckdb(":memory:")
     con.execute(f"ATTACH '{target_db}' AS bi (READ_ONLY)")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
@@ -623,15 +647,15 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
             "SELECT table_schema, table_name FROM information_schema.tables WHERE table_catalog = 'bi'"
         ).fetchall()
     }
-    if role == "dean_eng_user":
+    if scope_spec.is_restricted:
         for fq, rls_col in _load_dean_scoped_models().items():
             schema, tbl = fq.split(".", maxsplit=1)
             if (schema.lower(), tbl.lower()) not in existing_bi:
                 continue
-            where_sql = f" WHERE {rls_col} = 'ENG'" if rls_col else ""
+            where_sql = f" WHERE {scope_spec.sql_predicate(rls_col)}" if rls_col else ""
             con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}{where_sql}")
     else:
-        for fq in get_allowed_tables_for_role(role):
+        for fq in get_allowed_tables_for_role(role, rls_scope=rls_scope):
             schema, tbl = fq.split(".", maxsplit=1)
             if (schema.lower(), tbl.lower()) in existing_bi:
                 con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}")
@@ -957,7 +981,11 @@ def evaluate_deterministic_preflight(
                 flags[flag_name] = True
                 reasons.append(f"'{m.group(0)}' ({flag_name})")
 
-    if role == "dean_eng_user":
+    try:
+        preflight_scope = _resolve_ai_role_scope(role)
+    except ValueError:
+        preflight_scope = parse_rls_scope("all")
+    if preflight_scope.is_restricted:
         gov_fin = load_governance_manifest(
             repo_root=REPO_ROOT,
             manifest_path=DBT_MANIFEST_PATH,

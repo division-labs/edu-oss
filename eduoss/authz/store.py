@@ -157,6 +157,7 @@ class EffectiveAccess:
             "X-Eduoss-Ferpa-Records": "true" if (self.is_active and self.permissions.data_perimeter.allow_ferpa_student_records) else "false",
             "X-Eduoss-Data-Domains": ",".join(self.permissions.data_perimeter.data_domains) if self.is_active else "",
             "X-Eduoss-RLS-Scope": self.permissions.data_perimeter.rls_scope if self.is_active else "",
+            "X-Eduoss-Tabularis-Tier": self.permissions.workspaces.tabularis_tier if self.is_active else "none",
             "X-Eduoss-Cookbook-Offices": ",".join(self.permissions.workflows.cookbook_offices) if self.is_active else "",
         }
 
@@ -365,10 +366,10 @@ def _derive_legacy_role(
         return "provost_user"
     if "dean_eng_user" in id_set:
         return "dean_eng_user"
+    if permissions.data_perimeter.rls_scope != "all":
+        return role_ids[0]
     if tax.rank_sensitivity(permissions.data_perimeter.sensitivity_ceiling) >= 3:
         return "ir_analyst_user"
-    if permissions.data_perimeter.rls_scope != "all":
-        return "dean_eng_user"
     return role_ids[0]
 
 

@@ -131,7 +131,7 @@ class IdentityConfig(BaseModel):
     cookie_refresh_minutes: int = Field(default=15, ge=1, le=120)
     backend_logout_url: str = ""
     admin_principals: list[str] = Field(default_factory=lambda: ["admin"])
-    role_mappings: dict[Literal["admin", "ir_analyst", "provost", "dean_eng"], list[str]] = Field(
+    role_mappings: dict[str, list[str]] = Field(
         default_factory=lambda: {
             "admin": ["eduoss-admin"],
             "ir_analyst": ["eduoss-ir-analyst"],

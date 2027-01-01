@@ -445,3 +445,92 @@ def test_portal_settings_corner_is_admin_only_and_cookbook_office_enforced(
     h_locked = _DummyHandler({"X-Eduoss-Cookbook-Offices": "all"})
     assert cookbook_api._require_editor(h_locked, ctx, "admin", "Denied", rel_path="finance/budget.md") is False
     assert h_locked.last_status == 403
+
+
+def test_custom_scoped_role_rls_propagates_to_eduai_and_superset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Custom `/settings/` role (`dean_bus` with `college:BUS`) never collapses to `ENG` in EduAI or Superset."""
+    import duckdb
+
+    from ai_assistant import eduai_engine
+    from eduoss.authz.rls import parse_rls_scope
+    from eduoss.authz.store import RbacPolicyStore
+    from eduoss.contracts.provision import (
+        ConsoleAccessMatrix,
+        DataPerimeterMatrix,
+        PermissionMatrix,
+        PrincipalAssignment,
+        RoleDefinition,
+    )
+    from superset.rbac import build_scoped_rls_specs
+
+    store = RbacPolicyStore(tmp_path / "rbac.db")
+    bus_role = RoleDefinition(
+        role_id="dean_bus",
+        display_name="Business Dean",
+        description="College of Business scoped viewer",
+        permissions=PermissionMatrix(
+            consoles=ConsoleAccessMatrix(eduai="read", superset="read", helpdesk="read"),
+            data_perimeter=DataPerimeterMatrix(
+                sensitivity_ceiling="L2_Internal",
+                rls_scope="college:BUS",
+                duckdb_schemas=["gold", "semantic"],
+            ),
+        ),
+    )
+    store.upsert_role(bus_role, actor="admin@university.edu")
+    store.upsert_assignment(
+        PrincipalAssignment(
+            principal_type="user",
+            principal_id="dean.bus@university.edu",
+            role_id="dean_bus",
+        ),
+        actor="admin@university.edu",
+    )
+
+    eff = store.resolve_effective_access("dean.bus@university.edu", [])
+    assert eff.legacy_role == "dean_bus"
+    hdrs = eff.to_headers()
+    assert hdrs["X-Eduoss-RLS-Scope"] == "college:BUS"
+    assert hdrs["X-Eduoss-Tabularis-Tier"] == "none"
+
+    # Multi-value scope parsing and SQL injection rejection
+    multi = parse_rls_scope("college:BUS,CAS")
+    assert multi.sql_predicate("college_code") == "college_code IN ('BUS', 'CAS')"
+    with pytest.raises(ValueError, match="Invalid rls_scope"):
+        parse_rls_scope("college:BUS'; DROP TABLE x;--")
+
+    # Point EduAI dynamic RBAC lookup at this store and verify isolated `:memory:` DuckDB returns ONLY BUS rows
+    monkeypatch.setattr("eduoss.authz.store.DEFAULT_RBAC_DB_PATH", tmp_path / "rbac.db")
+    bi_db = tmp_path / "bi.duckdb"
+    con_w = duckdb.connect(str(bi_db))
+    con_w.execute("CREATE SCHEMA main_gold; CREATE SCHEMA main_semantic;")
+    con_w.execute(
+        "CREATE TABLE main_gold.mart_course_bottlenecks (college_code VARCHAR, subject_code VARCHAR, dfw_rate_pct DOUBLE)"
+    )
+    con_w.execute(
+        "INSERT INTO main_gold.mart_course_bottlenecks VALUES ('ENG', 'ENGR', 24.0), ('BUS', 'ACCT', 19.5)"
+    )
+    con_w.close()
+
+    rls_con = eduai_engine._open_role_scoped_connection("dean_bus", duckdb_path=bi_db)
+    try:
+        rows = rls_con.execute("SELECT college_code, subject_code FROM main_gold.mart_course_bottlenecks").fetchall()
+    finally:
+        rls_con.close()
+    assert rows == [("BUS", "ACCT")]
+
+    # Superset RLS specs compile dynamic predicates for custom roles
+    specs = build_scoped_rls_specs(
+        datasets={"mart_ipeds_retention": 10, "mart_course_bottlenecks": 11},
+        college_scoped={
+            "main_gold.mart_ipeds_retention": "entry_college_code",
+            "main_gold.mart_course_bottlenecks": "college_code",
+        },
+        roles_by_name={"EduOSS_Dean_ENG": 1, "EduOSS_dean_bus": 2},
+    )
+    clauses_by_role = {(role_id, tbl_id): clause for _n, _d, tbl_id, role_id, clause in specs}
+    assert clauses_by_role[(1, 11)] == "college_code = 'ENG'"
+    assert clauses_by_role[(2, 11)] == "college_code = 'BUS'"
+    assert clauses_by_role[(2, 10)] == "entry_college_code = 'BUS'"
