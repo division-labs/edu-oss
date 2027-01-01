@@ -183,7 +183,7 @@ def cmd_reconcile(
     strict: bool = False,
 ) -> int:
     """Run the contract-driven reconciliation engine against DuckDB and optional legacy baselines."""
-    from eduoss.engines.reconcile import run_reconciliation
+    from eduoss.governance.reconcile import run_reconciliation
 
     try:
         report = run_reconciliation(

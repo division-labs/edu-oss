@@ -1099,7 +1099,7 @@ def test_eduai_prompt_retention_redaction_and_hash_only_workflows(
     import requests
 
     web_app = _load_web_app()
-    comp_mod = runpy.run_path(str(REPO_ROOT / "eduoss/engines/compliance_audit.py"))
+    comp_mod = runpy.run_path(str(REPO_ROOT / "eduoss/governance/compliance_audit.py"))
     val_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/validate_env.py"))
 
     # 1. redact_blocked (default): blocked PII prompt never persists verbatim; allowed prompt with PII strips digits & number words

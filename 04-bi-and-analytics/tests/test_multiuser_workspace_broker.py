@@ -20,14 +20,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from eduoss.services.minio_iam import build_office_iam_policy
+from eduoss.ops.minio_iam import build_office_iam_policy
 from eduoss.contracts.provision import (
     EduossProvisionConfig,
     OfficeWorkspaceSpec,
     UserQuotaConfig,
     provision_to_env_overrides,
 )
-from eduoss.services.workspace_broker import (
+from eduoss.ops.workspace_broker import (
     BrokerConfig,
     DockerSocketProxyClient,
     MountSource,

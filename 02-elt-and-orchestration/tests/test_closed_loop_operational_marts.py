@@ -277,7 +277,7 @@ def test_m060_03_scnc_space_transfer_and_program_review_end_to_end(tmp_path: Pat
     assert college_scoped.get("main_gold.mart_licensure_outcomes") == "college_code"
 
     # 8. Verify Automated Per-Department Academic Program Review Packet Generator (HTML + SHA-256 manifest + MLflow card).
-    from eduoss.engines.program_review import (
+    from eduoss.governance.program_review import (
         discover_departments,
         format_ferpa_count,
         generate_program_review_packets,

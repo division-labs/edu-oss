@@ -38,7 +38,7 @@ from pydantic import ValidationError
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 from eduoss.contracts.api import WorkspaceResolveQuery, format_validation_error
-from eduoss.services.provisioners import (
+from eduoss.ops.provisioners import (
     TabularisCapabilities,
     build_tabularis_connection_specs,
     sync_tabularis_instance,

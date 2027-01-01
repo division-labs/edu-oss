@@ -134,11 +134,11 @@ bronze-contract-check: ## Validate Bronze contracts against dbt specs (PROBE=1 f
 
 MODE ?= quarterly
 audit: ## Generate governance & compliance reports (MODE=quarterly|signoff|access-review)
-	$(VENV_PY) -m eduoss.engines.compliance_audit $(if $(filter signoff access-review,$(MODE)),--mode $(MODE),)
+	$(VENV_PY) -m eduoss.governance.compliance_audit $(if $(filter signoff access-review,$(MODE)),--mode $(MODE),)
 
 CHECK ?= 0
 iac: ## Render or verify OpenTofu, Ansible CIS, cloud-init-cis & Helm IaC artifacts (CHECK=1 to verify)
-	$(VENV_PY) -m eduoss.engines.iac $(if $(filter 1 true yes,$(CHECK)),--check,) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
+	$(VENV_PY) -m eduoss.ops.iac $(if $(filter 1 true yes,$(CHECK)),--check,) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
 
 ##@ Backups, Upgrades & DR
 
@@ -165,7 +165,7 @@ lint: ## Lint Python (ruff + pyright), contract parity, and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .
 	$(VENV_BIN)/pyright
 	$(VENV_PY) 02-elt-and-orchestration/ingestion/contract_registry.py --check
-	$(VENV_PY) -m eduoss.engines.reconcile --check-macros
+	$(VENV_PY) -m eduoss.governance.reconcile --check-macros
 	$(VENV_BIN)/sqlfluff lint 02-elt-and-orchestration/university_analytics/models
 	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
@@ -202,7 +202,7 @@ REDTEAM ?= 0
 IMAGE_TAG ?= 0.6.0
 security: ## Run hardening, IaC parity, pip-audit, Trivy & GHCR supply-chain checks (REDTEAM=1 adds live Red-Team)
 	$(VENV_PY) -m eduoss.ops.hardening
-	$(VENV_PY) -m eduoss.engines.iac --check
+	$(VENV_PY) -m eduoss.ops.iac --check
 	@if command -v uv >/dev/null 2>&1; then uv run --with pip-audit pip-audit --desc on --ignore-vuln CVE-2026-137940; else $(VENV_PY) -m pip_audit --desc on --ignore-vuln CVE-2026-137940; fi
 	@if command -v trivy >/dev/null 2>&1; then trivy config --severity CRITICAL,HIGH --exit-code 1 deploy; else echo "NOTE: trivy CLI not installed locally (enforced in GitHub Actions security-scan job)."; fi
 	@if command -v cosign >/dev/null 2>&1; then \

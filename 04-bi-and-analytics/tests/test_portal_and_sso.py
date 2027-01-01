@@ -810,7 +810,7 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
     assert h_standup.status == 404
 
     # 3. check_frappe_seeded requires team, Kanban board, AND EduOSS Hub Workspace (not just HD Team)
-    import eduoss.services.provisioners as cp
+    import eduoss.ops.provisioners as cp
 
     class _ProbeSess:
         def __init__(self, missing: set[str]) -> None:
@@ -868,7 +868,7 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     from datetime import UTC, datetime
 
     from ai_assistant.portal_ui import render_portal_html
-    from eduoss.engines.statutory_vault import (
+    from eduoss.governance.statutory_vault import (
         evaluate_platform_health,
         format_campus_clock,
         format_portal_refresh_line,
@@ -999,7 +999,7 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     # 6. build_platform_status_from_lakehouse resolves human term label & sums all quarantine tables
     import duckdb
 
-    from eduoss.engines.statutory_vault import build_platform_status_from_lakehouse
+    from eduoss.governance.statutory_vault import build_platform_status_from_lakehouse
 
     db_file = tmp_path / "lakehouse.duckdb"
     con = duckdb.connect(str(db_file))

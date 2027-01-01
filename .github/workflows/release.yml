@@ -61,8 +61,8 @@ jobs:
           uv run ruff check .
           uv run pyright
           uv run python 02-elt-and-orchestration/ingestion/contract_registry.py --check
-          uv run python -m eduoss.engines.reconcile --check-macros
-          uv run python -m eduoss.engines.iac --check
+          uv run python -m eduoss.governance.reconcile --check-macros
+          uv run python -m eduoss.ops.iac --check
           uv run python -m eduoss.ops.hardening
 
       - name: Seed PostgreSQL, run dlt Bronze, dbt build, and real CLI probes

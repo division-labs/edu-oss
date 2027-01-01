@@ -56,7 +56,7 @@ from eduoss.contracts.api import (
     format_validation_error,
 )
 from eduoss.authz.store import RbacPolicyStore
-from eduoss.engines.statutory_vault import (
+from eduoss.governance.statutory_vault import (
     DEFAULT_PLATFORM_STATUS_PATH,
     DEFAULT_RESTATEMENT_LEDGER_PATH,
     DEFAULT_VAULT_MIRROR_DIR,

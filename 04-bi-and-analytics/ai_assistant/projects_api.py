@@ -549,7 +549,7 @@ def _list_available_cookbook_pages(source_dir: Path) -> list[dict[str, str]]:
 def _list_statutory_vault_bundles() -> list[dict[str, Any]]:
     """Best-effort fetch of local MinIO statutory filing vault manifests (#292 synergy)."""
     try:
-        from eduoss.engines.statutory_vault import DEFAULT_VAULT_MIRROR_DIR, list_vault_bundles
+        from eduoss.governance.statutory_vault import DEFAULT_VAULT_MIRROR_DIR, list_vault_bundles
 
         mirror_dir = Path(os.getenv("EDUOSS_STATUTORY_MIRROR_DIR", str(DEFAULT_VAULT_MIRROR_DIR)))
         return list_vault_bundles(mirror_dir, bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"))
@@ -560,7 +560,7 @@ def _list_statutory_vault_bundles() -> list[dict[str, Any]]:
 def _merge_live_and_archived_tickets(live_tickets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Combine live Frappe tickets with cold `archive_itsm.tickets` (deduped so live rows win)."""
     try:
-        from eduoss.engines.retention import load_archived_tickets_for_work_report
+        from eduoss.governance.retention import load_archived_tickets_for_work_report
 
         archived = load_archived_tickets_for_work_report()
     except (OSError, ValueError, ImportError):

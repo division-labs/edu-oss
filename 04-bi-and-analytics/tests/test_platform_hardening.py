@@ -198,7 +198,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
     # Guard against stale default image tags across CLI, broker, cloud-init, and Helm outputs.
     assert f"IMAGE_TAG ?= {active_tag}" in (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert f"UPGRADE_TAG ?= {active_tag}" in (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "eduoss/services/workspace_broker.py").read_text(encoding="utf-8")
+    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "eduoss/ops/workspace_broker.py").read_text(encoding="utf-8")
     assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "eduoss/ops/backup_rollback.py").read_text(encoding="utf-8")
     assert f"EDUOSS_IMAGE_TAG={active_tag}" in (REPO_ROOT / "deploy/cloud-init.yaml").read_text(encoding="utf-8")
     assert f"tag: {active_tag}" in (REPO_ROOT / "deploy/helm/eduoss/values.yaml").read_text(encoding="utf-8")
@@ -232,7 +232,7 @@ def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: 
 def test_minio_iam_policies_least_privilege() -> None:
     import runpy
 
-    mod = runpy.run_path(str(REPO_ROOT / "eduoss/services/minio_iam.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/minio_iam.py"))
     policies = mod["build_iam_policies"]()
     assert set(policies) == {
         "bronze-writer",
@@ -267,7 +267,7 @@ def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_pat
     web_app._append_ledger({"role": "provost_user", "question": "Fall 2025 headcount", "status": "ok"}, ledger_path=ledger, audit_path=audit)
     web_app._append_ledger({"role": "dean_eng_user", "question": "SSN lookup", "status": "blocked: sensitivity"}, ledger_path=ledger, audit_path=audit)
 
-    mod = runpy.run_path(str(REPO_ROOT / "eduoss/engines/compliance_audit.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "eduoss/governance/compliance_audit.py"))
     json_path, md_path, report = mod["generate_compliance_report"](
         out_dir=tmp_path / "out",
         audit_path=audit,
@@ -757,7 +757,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     demo_src = (REPO_ROOT / "eduoss/ops/stack.py").read_text(encoding="utf-8")
     assert "test -d dbt_packages/dbt_utils || dbt deps" in demo_src
     assert "MINIO_BACKUP_WRITER_ACCESS_KEY" in demo_src
-    iam_src = (REPO_ROOT / "eduoss/services/minio_iam.py").read_text(encoding="utf-8")
+    iam_src = (REPO_ROOT / "eduoss/ops/minio_iam.py").read_text(encoding="utf-8")
     assert "MinioAdminException" in iam_src
     om_prof_src = (REPO_ROOT / "03-data-governance/scripts/om_profiler_and_dq.py").read_text(encoding="utf-8")
     assert "keep_idx" in om_prof_src
@@ -908,7 +908,7 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
     assert "ALTER ROLE dean_eng_user SET statement_timeout = '30s';" in rls_dev_sql
 
     # Scoped MinIO IAM includes ml-pipeline-rw and statutory-reader, mapped cleanly in runtime_secrets
-    iam_mod = runpy.run_path(str(REPO_ROOT / "eduoss/services/minio_iam.py"))
+    iam_mod = runpy.run_path(str(REPO_ROOT / "eduoss/ops/minio_iam.py"))
     policies = iam_mod["build_iam_policies"]()
     assert set(policies) == {
         "bronze-writer",
