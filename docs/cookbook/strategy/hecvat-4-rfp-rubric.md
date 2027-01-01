@@ -5,6 +5,7 @@ owner: CISO Security, Procurement & Institutional Research
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # 15-Point HECVAT 4 Vendor Assessment & RFP Rubric

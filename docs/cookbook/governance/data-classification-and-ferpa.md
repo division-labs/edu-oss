@@ -5,6 +5,7 @@ owner: Director of Institutional Research / Executive Director of Data & Analyti
 frappe_queue: ir-core-analytics
 priority: High
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Cross-Silo Data Governance Charter & FERPA Policy

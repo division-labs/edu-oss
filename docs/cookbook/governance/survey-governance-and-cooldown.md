@@ -5,6 +5,7 @@ owner: Director of Institutional Research & Institutional Review Board (IRB) Lia
 frappe_queue: ir-survey-irb
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Survey Governance: IRB & 30-Day Contact Cooldown

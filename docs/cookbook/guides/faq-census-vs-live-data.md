@@ -5,6 +5,7 @@ owner: Institutional Research & University Registrar
 frappe_queue: ir-steward-registrar
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # FAQ: Why Doesn't This Dashboard Match Banner / Live SIS Today?

@@ -1,4 +1,4 @@
-"""Pydantic-validated YAML frontmatter and typed SOP spec compiler for Cookbook metadata plumbing."""
+r"""Pydantic-validated YAML frontmatter and typed SOP spec compiler for Cookbook metadata plumbing."""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ class CookbookFrontmatter(BaseModel):
     priority: FrappePriority | None = None
     review_cycle: str = ""
     sop_id: str = ""
+    rag_eligible: bool = False
     tags: tuple[str, ...] = ()
 
     @field_validator("brief", "owner", "owner_office", "frappe_queue", "review_cycle", "sop_id", mode="before")
@@ -174,6 +175,7 @@ class ResolvedPageMetadata:
     sop_id: str
     tags: tuple[str, ...]
     source: Literal["frontmatter", "sop_spec", "fallback"]
+    rag_eligible: bool = False
 
     def to_dict(self) -> dict[str, object]:
         """Serialize resolved metadata to a JSON-friendly mapping."""
@@ -187,6 +189,7 @@ class ResolvedPageMetadata:
             "priority": self.priority,
             "review_cycle": self.review_cycle,
             "sop_id": self.sop_id,
+            "rag_eligible": self.rag_eligible,
             "tags": list(self.tags),
             "source": self.source,
         }
@@ -203,7 +206,7 @@ class CookbookPageRecord:
 
 
 def split_yaml_frontmatter(markdown_text: str) -> tuple[CookbookFrontmatter | None, str, str]:
-    """Split optional leading YAML frontmatter from Markdown body and validate with Pydantic.
+    r"""Split optional leading YAML frontmatter from Markdown body and validate with Pydantic.
 
     Returns ``(parsed_frontmatter, raw_frontmatter_block, body_markdown)``.
     Raises ``ValueError`` when a leading frontmatter block contains invalid YAML or schema errors.
@@ -227,10 +230,10 @@ def split_yaml_frontmatter(markdown_text: str) -> tuple[CookbookFrontmatter | No
 
 
 def render_yaml_frontmatter_block(frontmatter: CookbookFrontmatter) -> str:
-    """Serialize a ``CookbookFrontmatter`` model into a canonical Zensical ``---`` header block."""
+    r"""Serialize a ``CookbookFrontmatter`` model into a canonical Zensical ``---`` header block."""
     payload: dict[str, object] = {}
     for k, v in frontmatter.model_dump(exclude_none=True).items():
-        if v == "" or v == () or v == []:
+        if v == "" or v == () or v == [] or v is False:
             continue
         payload[k] = list(v) if isinstance(v, tuple) else v
     if not payload:
@@ -243,7 +246,7 @@ def attach_yaml_frontmatter(
     body_markdown: str,
     frontmatter: str | CookbookFrontmatter | None,
 ) -> str:
-    """Preserve or attach YAML frontmatter around a clean Markdown body (no double headers)."""
+    r"""Preserve or attach YAML frontmatter around a clean Markdown body (no double headers)."""
     if not frontmatter:
         return body_markdown
     if _FRONTMATTER_RE.match(body_markdown):
@@ -350,7 +353,7 @@ def _format_step_text(step: SopStepSpec, idx: int, fmt: ChecklistFormat) -> str:
 
 
 def render_sop_markdown(spec: SopSpec) -> str:
-    """Compile a typed ``SopSpec`` one-way into native-frontmatter Cookbook Markdown."""
+    r"""Compile a typed ``SopSpec`` one-way into native-frontmatter Cookbook Markdown."""
     fm = CookbookFrontmatter(
         brief=spec.brief,
         owner=spec.owner,
@@ -453,6 +456,7 @@ def resolve_page_metadata(
         sop_id=(fm.sop_id if fm and fm.sop_id else (sop.id if sop else "")),
         tags=(fm.tags if fm and fm.tags else (sop.tags if sop else ())),
         source=source,
+        rag_eligible=bool(fm.rag_eligible) if fm is not None else False,
     )
 
 

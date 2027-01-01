@@ -5,6 +5,7 @@ owner: Director of Institutional Research
 frappe_queue: ir-core-analytics
 priority: Medium
 review_cycle: annual
+rag_eligible: true
 ---
 
 # Policy: Campus Data Request Prioritization & Turnaround SLAs
