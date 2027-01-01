@@ -6,10 +6,16 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from eduoss.core.env import DEFAULT_EMBED_MODEL, DEFAULT_GEMMA_GPU_MODEL, is_ai_enabled
+from eduoss.core.env import (
+    DEFAULT_EMBED_MODEL,
+    DEFAULT_GEMMA_GPU_MODEL,
+    is_ai_enabled,
+    resolve_schema_discovery_mode,
+)
 from eduoss.core.urls import resolve_installed_ollama_model, resolve_ollama_endpoint_parts
 
 DEFAULT_MACHINE_SETTINGS = Path("/home/eduoss/.vscodium-server/data/Machine/settings.json")
@@ -17,11 +23,15 @@ DEFAULT_USER_DATA_DIR = Path("/home/eduoss/.vscodium-server/data/User")
 DEFAULT_TWINNY_TEMPLATES_DIR = Path("/home/eduoss/.twinny/templates")
 DEFAULT_TEMPLATES_SOURCE_DIR = Path("/opt/eduoss-vscodium/templates")
 DEFAULT_EXTENSIONS_DIR = Path("/opt/eduoss-vscodium/extensions")
+DEFAULT_STATIC_CATALOG_PATH = Path("/home/eduoss/workspace/.eduoss-schema-catalog.md")
+DEFAULT_VENV_PYTHON = Path("/opt/eduoss-venv/bin/python")
+DEFAULT_BAKED_PYTHONPATH = Path("/opt/eduoss-vscodium")
 TWINNY_EXTENSION_ID = "rjmacarthy.twinny"
 TWINNY_PROVIDERS_FILENAME = "twinny-providers.json"
 DEFAULT_CHAT_MODEL = DEFAULT_GEMMA_GPU_MODEL
 
 _MANAGED_PROVIDER_PREFIX = "eduoss-ollama-"
+_MANAGED_MCP_SERVER_KEY = "eduoss-schema"
 
 
 def resolve_templates_source_dir(source_dir: Path | None = None) -> Path:
@@ -185,25 +195,67 @@ def build_twinny_providers(
     return providers
 
 
+def build_twinny_mcp_servers(
+    existing_mcp: object = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    ai_enabled: bool = True,
+) -> tuple[str, dict[str, object]]:
+    """Build `twinny.chatToolsMcpServers` preserving user entries while managing `eduoss-schema`.
+
+    Args:
+        existing_mcp: Existing ``twinny.chatToolsMcpServers`` mapping from Machine settings.
+        env: Optional environment mapping overriding ``os.environ``.
+        ai_enabled: Whether local AI features are enabled.
+
+    Returns:
+        Tuple of ``(resolved_discovery_mode, updated_mcp_servers_dict)``.
+    """
+    # Strip any prior managed eduoss-schema server while preserving custom user MCP entries.
+    preserved: dict[str, object] = {}
+    if isinstance(existing_mcp, dict):
+        preserved = {str(k): v for k, v in existing_mcp.items() if str(k) != _MANAGED_MCP_SERVER_KEY}
+    # Return early when discovery mode does not register a stdio MCP server.
+    mode = resolve_schema_discovery_mode(env, ai_enabled=ai_enabled)
+    if mode not in {"mcp_single", "mcp_split"}:
+        return mode, preserved
+
+    # Resolve container Python venv and attach baked PYTHONPATH when running inside image.
+    py_cmd = str(DEFAULT_VENV_PYTHON) if DEFAULT_VENV_PYTHON.is_file() else sys.executable
+    mcp_mode_arg = "split" if mode == "mcp_split" else "single"
+    server_entry: dict[str, object] = {
+        "command": py_cmd,
+        # Launch stdio MCP server with single-tool or split-tool flag.
+        "args": ["-m", "eduoss.ops.ide_schema_mcp", "--mode", mcp_mode_arg],
+    }
+    # Attach baked PYTHONPATH only inside built VSCodium container images.
+    if (DEFAULT_BAKED_PYTHONPATH / "eduoss").is_dir():
+        server_entry["env"] = {"PYTHONPATH": str(DEFAULT_BAKED_PYTHONPATH)}
+    preserved[_MANAGED_MCP_SERVER_KEY] = server_entry
+    return mode, preserved
+
+
 def configure_vscodium_runtime(
     *,
     machine_settings_path: Path = DEFAULT_MACHINE_SETTINGS,
     user_data_dir: Path = DEFAULT_USER_DATA_DIR,
     templates_dir: Path | None = None,
     templates_source_dir: Path | None = None,
+    static_catalog_path: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
-    r"""Update VSCodium Machine settings, Twinny file-backed Ollama providers, and templates atomically.
+    r"""Update VSCodium Machine settings, Twinny file-backed Ollama providers, MCP servers, and templates atomically.
 
     Args:
         machine_settings_path: Path to VSCodium Machine ``settings.json``.
         user_data_dir: Root VSCodium user data directory containing ``globalStorage``.
         templates_dir: Optional destination ``~/.twinny/templates`` override.
         templates_source_dir: Optional source directory holding EduOSS ``*.hbs`` templates.
+        static_catalog_path: Optional output path when ``EDUOSS_IDE_SCHEMA_DISCOVERY_MODE=static_catalog``.
         env: Optional environment mapping overriding ``os.environ``.
 
     Returns:
-        Summary dictionary describing AI enablement, Ollama endpoint, templates, and provider IDs.
+        Summary dictionary describing AI enablement, Ollama endpoint, MCP servers, templates, and provider IDs.
     """
     # Resolve endpoint, global AI kill-switch state, and optional FIM model.
     src = os.environ if env is None else env
@@ -223,6 +275,12 @@ def configure_vscodium_runtime(
         except (OSError, json.JSONDecodeError):
             existing_settings = {}
 
+    # Resolve active schema-discovery MCP servers while preserving user-defined entries.
+    discovery_mode, mcp_servers = build_twinny_mcp_servers(
+        existing_settings.get("twinny.chatToolsMcpServers"),
+        env=src,
+        ai_enabled=ai_enabled,
+    )
     # Enforce zero-egress, secret-redaction, and human-in-the-loop review settings.
     existing_settings.update(
         {
@@ -241,6 +299,7 @@ def configure_vscodium_runtime(
             # Bind dynamic port and TLS flag parsed from active Ollama endpoint.
             "twinny.ollamaApiPort": port,
             "twinny.ollamaUseTls": use_tls,
+            "twinny.chatToolsMcpServers": mcp_servers,
         }
     )
     # Persist updated Machine settings JSON atomically.
@@ -282,17 +341,36 @@ def configure_vscodium_runtime(
     # Only seed Twinny templates when AI is enabled via kill switch.
     seeded_templates = seed_twinny_templates(target_dir=eff_templates_dir, source_dir=templates_source_dir) if ai_enabled else []
 
+    # Write static schema catalog Markdown only when static_catalog mode is active.
+    written_catalog = ""
+    if ai_enabled and discovery_mode == "static_catalog":
+        from eduoss.core.schema_discovery import build_schema_discovery_config_from_env, render_static_schema_catalog
+
+        # Default static catalog inside workspace root or temp test parent.
+        eff_catalog_path = (
+            static_catalog_path
+            if static_catalog_path is not None
+            else (DEFAULT_STATIC_CATALOG_PATH if user_data_dir == DEFAULT_USER_DATA_DIR else user_data_dir.parent / ".eduoss-schema-catalog.md")
+        )
+        # Render bounded static catalog Markdown file cleanly to disk.
+        render_static_schema_catalog(build_schema_discovery_config_from_env(src), output_path=eff_catalog_path)
+        written_catalog = str(eff_catalog_path)
+
     # Return structured configuration summary for container diagnostics and tests.
     return {
         "ai_enabled": ai_enabled,
         "ollama_endpoint": f"{protocol}://{hostname}:{port}",
-        # Include written settings/provider paths, template seeding info, and sorted active IDs.
+        # Include written settings/provider paths, template seeding info, MCP servers, and sorted active IDs.
         "machine_settings_path": str(machine_settings_path),
         "providers_path": str(providers_path),
         "provider_ids": sorted(str(k) for k in merged_providers),
         # Report resolved templates folder and any newly seeded filenames.
         "templates_dir": str(eff_templates_dir),
         "seeded_templates": seeded_templates,
+        # Report active schema discovery mode, MCP server IDs, and optional catalog path.
+        "schema_discovery_mode": discovery_mode,
+        "mcp_servers": sorted(str(k) for k in mcp_servers),
+        "static_catalog_path": written_catalog,
     }
 
 

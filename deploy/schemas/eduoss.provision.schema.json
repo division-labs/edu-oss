@@ -72,6 +72,17 @@
           "title": "Ide Fim Model",
           "type": "string"
         },
+        "ide_schema_discovery_mode": {
+          "default": "mcp_single",
+          "enum": [
+            "off",
+            "static_catalog",
+            "mcp_single",
+            "mcp_split"
+          ],
+          "title": "Ide Schema Discovery Mode",
+          "type": "string"
+        },
         "embed_model": {
           "default": "embeddinggemma-2:740m-mxfp8",
           "title": "Embed Model",
