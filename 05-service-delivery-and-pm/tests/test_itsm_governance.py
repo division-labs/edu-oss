@@ -33,6 +33,7 @@ def test_intake_schemas_complete_and_dual_track() -> None:
 def test_quarantine_webhook_routing() -> None:
     router = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
     route_fn = router["route_quarantine_alert"]
+    tbl_map_fn = router["build_quarantine_table_alert_map"]
 
     census_ticket = route_fn("CENSUS_CONTROL_RECONCILIATION_VARIANCE", "Term 20253 delta = 3")
     assert census_ticket["priority"] == "P2_Urgent"
@@ -42,6 +43,27 @@ def test_quarantine_webhook_routing() -> None:
     fund_ticket = route_fn("UNMAPPED_FUND_CODE", "Unknown fund INST-NEW-9999")
     assert fund_ticket["priority"] == "P3_Standard"
     assert fund_ticket["assigned_steward"] == "Financial_Aid_Director"
+
+    tbl_map = tbl_map_fn()
+    assert tbl_map["quarantine_unmapped_programs"] == "UNMAPPED_PROGRAM_CODE"
+    assert tbl_map["quarantine_orphan_aid"] == "UNMAPPED_FUND_CODE"
+    assert tbl_map["quarantine_unmapped_cip_codes"] == "UNMAPPED_CIP_CODE"
+
+    job_fail = route_fn("JOB_FAILURE_CUSTOM_TRANSFER_JOB", "DuckDB OOM")
+    assert job_fail["priority"] == "P1_Critical" and job_fail["queue"] == "ir-core-analytics"
+
+    ml_drift = route_fn("ML_RETENTION_DRIFT", "PSI=0.31")
+    assert ml_drift["priority"] == "P2_Urgent" and ml_drift["queue"] == "ir-core-analytics"
+
+    custom_steward = route_fn("CUSTOM_QUARANTINE_VIEW", "4 rows", fallback_steward="Financial_Aid_Director")
+    assert custom_steward["assigned_steward"] == "Financial_Aid_Director"
+    assert custom_steward["queue"] == "ir-steward-finaid"
+
+    unknown_fallback = route_fn("COMPLETELY_UNMAPPED_ALERT", "1 row")
+    assert unknown_fallback["assigned_steward"] == "admin" and unknown_fallback["queue"] == "admin"
+
+    sensors_src = (REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "sensors.py").read_text(encoding="utf-8")
+    assert '"ir-core-analytics"' not in sensors_src and "_known_alert_codes" not in sensors_src
 
 
 def test_scrumban_roadmap_epics_stories_and_wip_limit() -> None:
@@ -915,9 +937,3 @@ def test_friendly_tiptap_ticket_brief_and_zero_pipe_wall_regression() -> None:
         src = (REPO_ROOT / producer).read_text(encoding="utf-8")
         assert "/superset/sqllab/" not in src
         assert '"/governance/"' not in src.replace('resolve_service_url("governance", "/governance/", context="ticket")', "")
-
-
-
-
-
-

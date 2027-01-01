@@ -75,12 +75,30 @@ def resolve_queue_for_steward(steward_role: str, config: dict[str, object] | Non
     return queue
 
 
+def build_quarantine_table_alert_map(config: dict[str, object] | None = None) -> dict[str, str]:
+    """Build a lowercase `quarantine_table -> alert_code` lookup from `intake_schemas.yaml`."""
+    cfg = config or load_intake_config()
+    routes = cfg.get("quarantine_webhook_routing", [])
+    mapping: dict[str, str] = {}
+    if isinstance(routes, list):
+        for rule in routes:
+            if not isinstance(rule, dict):
+                continue
+            tbl = str(rule.get("quarantine_table") or "").strip().lower()
+            code = str(rule.get("alert_code") or "").strip()
+            if tbl and code:
+                mapping[tbl] = code
+    return mapping
+
+
 def route_quarantine_alert(
     alert_code: str,
     details: str,
     config: dict[str, object] | None = None,
+    *,
+    fallback_steward: str = "",
 ) -> RoutedTicket:
-    """Map a Dagster quarantine or failure event to the owning Domain Steward ticket."""
+    """Map a Dagster quarantine, job-failure, or drift alert to the owning Domain Steward ticket."""
     validated = QuarantineAlertPayload.model_validate({"alert_code": alert_code, "details": details})
     alert_code = validated.alert_code
     details = validated.details
@@ -91,31 +109,38 @@ def route_quarantine_alert(
     if not isinstance(routes, list) or not isinstance(stewards, dict):
         raise TypeError("Invalid intake_schemas.yaml structure.")
 
-    for rule in routes:
-        if isinstance(rule, dict) and rule.get("alert_code") == alert_code:
-            domain = str(rule["target_domain"])
-            domain_meta = stewards.get(domain, {})
-            queue = str(domain_meta.get("queue", "admin")) if isinstance(domain_meta, dict) else "admin"
-            role_code = str(rule["steward_role"])
-            return RoutedTicket(
-                subject=f"[{rule['default_sla']}] Automated Quarantine Alert: {alert_code}",
-                priority=str(rule["default_sla"]),
-                domain=domain,
-                assigned_steward=role_code,
-                steward_title=resolve_steward_title(role_code, cfg),
-                queue=queue,
-                dual_control_required=bool(rule.get("dual_control_required", False)),
-                runbook=str(rule.get("auto_attach_runbook", "")),
-                details=details,
-            )
+    candidate_codes = [alert_code]
+    if alert_code.startswith("JOB_FAILURE_") and "DAGSTER_JOB_FAILURE" not in candidate_codes:
+        candidate_codes.append("DAGSTER_JOB_FAILURE")
 
+    for target_code in candidate_codes:
+        for rule in routes:
+            if isinstance(rule, dict) and rule.get("alert_code") == target_code:
+                domain = str(rule["target_domain"])
+                domain_meta = stewards.get(domain, {})
+                queue = str(domain_meta.get("queue", "admin")) if isinstance(domain_meta, dict) else "admin"
+                role_code = str(rule["steward_role"])
+                return RoutedTicket(
+                    subject=f"[{rule['default_sla']}] Automated Quarantine Alert: {alert_code}",
+                    priority=str(rule["default_sla"]),
+                    domain=domain,
+                    assigned_steward=role_code,
+                    steward_title=resolve_steward_title(role_code, cfg),
+                    queue=queue,
+                    dual_control_required=bool(rule.get("dual_control_required", False)),
+                    runbook=str(rule.get("auto_attach_runbook", "")),
+                    details=details,
+                )
+
+    eff_steward = str(fallback_steward or "").strip() or "admin"
+    eff_queue = resolve_queue_for_steward(eff_steward, cfg) if eff_steward != "admin" else "admin"
     return RoutedTicket(
         subject=f"[P2_Urgent] Unclassified Pipeline Alert: {alert_code}",
         priority="P2_Urgent",
         domain="Platform_Administration",
-        assigned_steward="admin",
-        steward_title=resolve_steward_title("admin", cfg),
-        queue="admin",
+        assigned_steward=eff_steward,
+        steward_title=resolve_steward_title(eff_steward, cfg),
+        queue=eff_queue,
         dual_control_required=False,
         runbook="FAQ-Census-vs-Live-Data.md",
         details=details,
