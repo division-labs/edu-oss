@@ -976,7 +976,7 @@ sequenceDiagram
         "guides/eduai-self-service-and-verification.md": eduai_guide_md,
         "guides/faq-census-vs-live-data.md": (kb_dir / "FAQ-Census-vs-Live-Data.md").read_text(encoding="utf-8"),
         "guides/policy-data-request-prioritization.md": policy_md,
-        "onboarding/new-analytics-engineer.md": (kb_dir / "Onboarding-New-Analytics-Engineer.md").read_text(encoding="utf-8"),
+        "onboarding/vscodium-git-workflow.md": (REPO_ROOT / "workspace" / "GIT_WORKFLOW.md").read_text(encoding="utf-8"),
     }
 
     sop_catalog = load_sop_specs()

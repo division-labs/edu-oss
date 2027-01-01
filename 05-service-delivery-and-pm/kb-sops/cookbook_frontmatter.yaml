@@ -137,12 +137,18 @@ pages:
     review_cycle: annual
     rag_eligible: true
   onboarding/new-analytics-engineer.md:
-    brief: First 90-day onboarding checklist covering FERPA/GLBA certification, dbt/Dagster workflows, Superset governance, and zero-download Tabularis to VSCodium/MLflow handoffs.
+    brief: Analytics Engineer role page linking daily Git, Tabularis, dbt, Dagster, and statutory workflows with the 90-day onboarding checklist.
     owner: Lead Analytics Engineer & Director of Institutional Research
     frappe_queue: ir-core-analytics
     priority: Medium
     review_cycle: semiannual
     sop_id: ONB-01
+  onboarding/vscodium-git-workflow.md:
+    brief: VSCodium Git guide covering writable folders, local bare origin, campus Git remotes, and data hygiene.
+    owner: Lead Analytics Engineer & Institutional Research Ops
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
   runbooks/incident-quarantine-and-drift-triage.md:
     brief: Incident, Silver quarantine triage, and MAD drift response runbook for Dagster ELT sensors and Frappe Helpdesk routing.
     owner: IR Director & Analytics Engineering

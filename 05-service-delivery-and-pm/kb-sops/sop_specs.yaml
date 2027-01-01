@@ -161,16 +161,16 @@ sops:
 
   - id: ONB-01
     output_path: onboarding/new-analytics-engineer.md
-    title: "Onboarding: New Analytics Engineer (30-60-90 Day Plan)"
-    brief: "First 90-day onboarding checklist covering FERPA/GLBA certification, dbt/Dagster workflows, Superset governance, and zero-download Tabularis to VSCodium/MLflow handoffs."
+    title: "Analytics Engineer Role"
+    brief: "Analytics Engineer role page linking daily Git, Tabularis, dbt, Dagster, and statutory workflows with the 90-day onboarding checklist."
     owner: "Lead Analytics Engineer & Director of Institutional Research"
     header_fields:
       - label: "Role"
-        value: "Analytics Engineer / Institutional Research Analyst"
+        value: "Analytics Engineer / IR Analyst"
       - label: "Owner"
         value: "Lead Analytics Engineer & Director of Institutional Research"
       - label: "Scope"
-        value: "First 90 days across compliance, dbt/Dagster workflows, Superset, and governance"
+        value: "Consoles, recurring workflows, and 90-day onboarding"
     frappe_queue: "ir-core-analytics"
     priority: "Medium"
     review_cycle: "semiannual"
@@ -217,6 +217,29 @@ sops:
         title: "Author one Zensical Data Cookbook runbook update or ADR"
         regulatory_track: "DOCUMENTATION"
     body_sections_markdown: |
+      ## Role Scope
+
+      Role template for **Analytics Engineer / IR Analyst**, grouping console access, recurring workflows, and the 90-day onboarding checklist above. Replicate this layout for other campus roles via `sop_specs.yaml` or `EDUOSS_BLUEPRINT_DIR`.
+
+      | Console | Access | Use |
+      | :--- | :--- | :--- |
+      | **VSCodium (`/ide/`)** | Read/Write (`scratch/`, `projects/`, `offices/`) | Author SQL, Python, notebooks, and Git branches against `:ro` BI DuckDB |
+      | **Tabularis (`/dba/`)** | Read-Only (`tabularis-analyst`) | Query Silver/Gold tables and export Parquet to `/exports/ml` |
+      | **Dagster (`/dagster/`)** | Trigger / Inspect | Monitor overnight ELT, sensors, and quarantine alerts |
+      | **Superset (`/superset/`)** | Analyst / Explore | Validate certified L1/L2 dashboards and RLS |
+      | **Cookbook (`/cookbook/`)** | Author / Edit | Maintain SQL recipes, glossary terms, and runbooks |
+
+      ## Workflows
+
+      | Workflow | Cadence | Guide |
+      | :--- | :--- | :--- |
+      | **VSCodium Git** | Daily | [VSCodium Git Workflow](vscodium-git-workflow.md) |
+      | **Parquet Handoff** | Daily | See Tabularis to VSCodium / MLflow steps below |
+      | **Quarantine Triage** | Daily | [Quarantine & Drift Triage](../runbooks/incident-quarantine-and-drift-triage.md) |
+      | **Overnight ELT** | Daily | [Overnight ELT & Drift](../architecture/dagster-orchestration-and-drift.md) |
+      | **Metric QA** | Per Request | [SQL Cookbook](../cookbook/index.md) and [Business Glossary](../governance/business-glossary-and-metrics.md) |
+      | **Statutory Filings** | Term / Annual | [SOP-01: IPEDS](../runbooks/sop-01-ipeds-fall-enrollment.md) and [SOP-02: SLDS & NSC](../runbooks/sop-02-state-slds-and-nsc-exchange.md) |
+
       ## Zero-Download Tabularis → Parquet → VSCodium / MLflow Handoff Workflow
 
       When preparing custom `L2_Internal` feature tables or analytical extracts for Python, Jupyter, or MLflow without downloading files to your laptop:

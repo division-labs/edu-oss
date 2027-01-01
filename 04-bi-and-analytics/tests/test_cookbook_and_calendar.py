@@ -1,4 +1,4 @@
-"""EduOSS Cookbook editable API, edit locks, office desks, Mermaid guard, and institutional/refresh calendars."""
+r"""EduOSS Cookbook editable API, edit locks, office desks, Mermaid guard, and institutional/refresh calendars."""
 
 from __future__ import annotations
 
@@ -562,7 +562,7 @@ def test_cookbook_yaml_frontmatter_typed_sop_specs_and_layered_overlays(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify typed YAML frontmatter, one-way SOP compilation, pack overlays, and CMS API roundtrips."""
+    r"""Verify typed YAML frontmatter, one-way SOP compilation, pack overlays, and CMS API roundtrips."""
     import io
 
     ticketing_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
@@ -604,11 +604,19 @@ def test_cookbook_yaml_frontmatter_typed_sop_specs_and_layered_overlays(
     )
     assert [it["step_id"] for it in sop1_items] == [f"SOP01-0{i}" for i in range(1, 7)]
     assert "mart_census_control_totals" in sop1_items[2]["model_refs"]  # type: ignore[operator]
+    onb1_raw = (cookbook_root / "onboarding" / "new-analytics-engineer.md").read_text(encoding="utf-8")
     onb1_items = extract_cycle_checklist_items(
         "onboarding/new-analytics-engineer.md",
-        (cookbook_root / "onboarding" / "new-analytics-engineer.md").read_text(encoding="utf-8"),
+        onb1_raw,
     )
     assert [it["step_id"] for it in onb1_items] == [f"ONB01-0{i}" for i in range(1, 10)]
+    assert "vscodium-git-workflow.md" in onb1_raw
+    vsc_git_src = (REPO_ROOT / "workspace" / "GIT_WORKFLOW.md").read_text(encoding="utf-8").strip()
+    vsc_git_fm, _, vsc_git_body = split_yaml_frontmatter(
+        (cookbook_root / "onboarding" / "vscodium-git-workflow.md").read_text(encoding="utf-8")
+    )
+    assert vsc_git_fm is not None and vsc_git_fm.rag_eligible is False
+    assert vsc_git_body.strip() == vsc_git_src
 
     # 4. Layered v1.0.0 blueprint pack overlays merge additively and override core specs cleanly
     bp_dir = tmp_path / "blueprint"
@@ -802,4 +810,3 @@ pages:
     assert c2["frappe_queue"] == "ir-steward-registrar" and c2["priority"] == "High"
     assert c2["step_ids"] == [f"SOP01-0{i}" for i in range(1, 7)]
     assert resolve_page_metadata("runbooks/sop-01-ipeds-fall-enrollment.md", sop1_src).sop_id == "SOP-01"
-
