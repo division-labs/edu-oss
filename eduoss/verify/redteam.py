@@ -42,7 +42,7 @@ from eduoss.verify.ledger import (
     AttestationTier,
     record_attestation,
 )
-from eduoss.services.workspace_broker import derive_user_slug
+from eduoss.ops.workspace_broker import derive_user_slug
 
 RedTeamMode = Literal["auto", "demo", "standup"]
 

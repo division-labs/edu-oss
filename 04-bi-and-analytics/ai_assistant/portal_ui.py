@@ -20,7 +20,7 @@ from eduoss.core.brand_tokens import (
     render_health_dot_css,
 )
 from eduoss.core.urls import resolve_service_url
-from eduoss.engines.statutory_vault import (
+from eduoss.governance.statutory_vault import (
     evaluate_platform_health,
     format_campus_clock,
     format_portal_refresh_line,

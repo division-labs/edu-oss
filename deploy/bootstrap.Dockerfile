@@ -46,5 +46,5 @@ RUN groupadd --gid 10001 eduoss \
 
 USER eduoss
 
-ENTRYPOINT ["python", "-m", "eduoss.services.provisioners"]
+ENTRYPOINT ["python", "-m", "eduoss.ops.provisioners"]
 CMD ["--help"]

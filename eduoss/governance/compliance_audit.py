@@ -192,7 +192,7 @@ def generate_compliance_report(
     verification_ledger_path: Path | None = None,
 ) -> tuple[Path, Path, dict[str, object]]:
     r"""Build and write quarterly FERPA, pgaudit, Sandbox, EduAI, and Standards Verification artifacts."""
-    from eduoss.engines.retention import summarize_retention_audit_status
+    from eduoss.governance.retention import summarize_retention_audit_status
     from eduoss.verify.ledger import DEFAULT_VERIFICATION_LEDGER, summarize_verification_ledger
 
     v_ledger = verification_ledger_path or DEFAULT_VERIFICATION_LEDGER
@@ -501,7 +501,7 @@ def main() -> int:
         if proj:
             in_net = run_in_app_network(
                 proj,
-                ["python", "-m", "eduoss.engines.compliance_audit", "--mode", args.mode, "--stale-days", str(args.stale_days)],
+                ["python", "-m", "eduoss.governance.compliance_audit", "--mode", args.mode, "--stale-days", str(args.stale_days)],
                 timeout=60,
             )
             if in_net.stdout:

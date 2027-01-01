@@ -167,7 +167,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")
 
     try:
-        from eduoss.engines.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
+        from eduoss.governance.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
 
         status_summary = build_platform_status_from_lakehouse(_duckdb_path())
         status_file = write_platform_status(status_summary)
@@ -286,7 +286,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
 
     if artifacts:
-        from eduoss.engines.statutory_vault import (
+        from eduoss.governance.statutory_vault import (
             build_platform_status_from_lakehouse,
             publish_statutory_filing_vault,
             write_platform_status,
@@ -317,7 +317,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
 )
 def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts."""
-    from eduoss.engines.compliance_audit import generate_compliance_report
+    from eduoss.governance.compliance_audit import generate_compliance_report
     from eduoss.core.secrets import get_minio_client
 
     json_path, md_path, report = generate_compliance_report()
@@ -343,7 +343,7 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
 )
 def program_review_packets(context: AssetExecutionContext) -> str:
     """Render reproducible per-department Academic Program Review HTML/PDF packets and manifest."""
-    from eduoss.engines.program_review import generate_program_review_packets
+    from eduoss.governance.program_review import generate_program_review_packets
     from eduoss.core.secrets import get_minio_client
 
     output_dir = Path(os.getenv("EDUOSS_PROGRAM_REVIEW_DIR", str(REPO_ROOT / "data" / "program_reviews")))

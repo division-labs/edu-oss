@@ -517,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
         ensure_minio_buckets()
         return 0
     if args.command == "provision-minio-iam":
-        subprocess.run([sys.executable, "-m", "eduoss.services.minio_iam", "--apply"], cwd=REPO_ROOT, check=True)
+        subprocess.run([sys.executable, "-m", "eduoss.ops.minio_iam", "--apply"], cwd=REPO_ROOT, check=True)
         return 0
     if args.command == "check-lakehouse":
         return 0 if check_lakehouse_complete() else 1

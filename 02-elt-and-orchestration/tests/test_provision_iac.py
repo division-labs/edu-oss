@@ -14,8 +14,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from eduoss.contracts.provision import EduossProvisionConfig, load_provision_config, provision_to_env_overrides
-from eduoss.engines.iac import main as render_main
-from eduoss.engines.iac import render_all_iac
+from eduoss.ops.iac import main as render_main
+from eduoss.ops.iac import render_all_iac
 from eduoss.ops.center_node import (
     build_colima_start_command,
     check_disk_encryption_status,

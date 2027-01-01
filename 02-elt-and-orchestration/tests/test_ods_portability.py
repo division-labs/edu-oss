@@ -28,7 +28,7 @@ from ingestion.connectors.router import (
     reset_campus_connectors,
     route_bronze_ingestion,
 )
-from eduoss.services.provisioners import build_tabularis_connection_specs
+from eduoss.ops.provisioners import build_tabularis_connection_specs
 from eduoss.ops.stack import _stage_a_services, build_demo_env
 from eduoss.ops.doctor import check_data_and_ferpa
 from eduoss.cli import main as cli_main
@@ -37,7 +37,7 @@ from eduoss.contracts.provision import (
     load_provision_config,
     provision_to_env_overrides,
 )
-from eduoss.engines.reconcile import run_reconciliation
+from eduoss.governance.reconcile import run_reconciliation
 from eduoss.core.env import resolve_ods_topology, uses_local_postgres_ods
 from eduoss.ops.validate_env import validate_environment
 from test_sql_sis_connectors import _seed_banner_sqlite

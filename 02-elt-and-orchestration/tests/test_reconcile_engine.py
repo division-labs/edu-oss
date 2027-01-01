@@ -22,7 +22,7 @@ for _p in (str(REPO_ROOT), str(ELT_ROOT), str(TESTS_DIR)):
 
 from dbt_test_utils import run_dbt
 from ingestion.connectors.router import ConnectorConfig
-from eduoss.engines.reconcile import (
+from eduoss.governance.reconcile import (
     load_reconciliation_specs,
     main as reconcile_main,
     run_reconciliation,
@@ -312,7 +312,7 @@ def test_postgres_ods_transport_parity_and_readonly_snapshot_copy(
 
     # Simulate an exclusive writer lock by holding a RW DuckDB connection in-process while another
     # connection triggers IOException fallback or verify _open_duckdb_readonly_safe snapshot path directly.
-    import eduoss.engines.reconcile as rec_mod
+    import eduoss.governance.reconcile as rec_mod
 
     orig_connect = rec_mod.duckdb.connect
     calls: list[str] = []

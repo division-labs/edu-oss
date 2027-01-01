@@ -467,7 +467,7 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify check_lakehouse_complete and sync_tabularis_instance against real DuckDB & RPC state."""
-    from eduoss.services.provisioners import check_lakehouse_complete, sync_tabularis_instance
+    from eduoss.ops.provisioners import check_lakehouse_complete, sync_tabularis_instance
 
     db = tmp_path / "lh.duckdb"
     con = duckdb.connect(str(db))
@@ -545,7 +545,7 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(
     import requests
     import yaml
 
-    import eduoss.services.provisioners as cp
+    import eduoss.ops.provisioners as cp
 
     assert cp._PROBE_TIMEOUT_S >= 30
     seen_timeouts: list[object] = []
@@ -647,7 +647,7 @@ def test_demo_reset_cleans_stale_dlt_staging_and_duckdb(tmp_path: Path) -> None:
 
 def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None:
     """Verify TabularisCapabilities rejects analyst OLTP write and demo_up probes base_url over strict TLS."""
-    from eduoss.services.provisioners import TabularisCapabilities, build_tabularis_connection_specs
+    from eduoss.ops.provisioners import TabularisCapabilities, build_tabularis_connection_specs
 
     adm = build_tabularis_connection_specs("admin", pg_db="sis_oltp", pg_pw="pw")
     ana = build_tabularis_connection_specs("analyst", pg_db="sis_oltp")
@@ -732,7 +732,7 @@ def test_bootstrap_rollover_layers_and_dev_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify 3-layer production rollover gating, EDUOSS_BLUEPRINT_DIR overrides, and ephemeral bootstrap dev mount."""
-    from eduoss.services.provisioners import should_skip_synthetic_sis
+    from eduoss.ops.provisioners import should_skip_synthetic_sis
     from eduoss.core.env import resolve_blueprint_path
 
     monkeypatch.delenv("EDUOSS_ENV", raising=False)

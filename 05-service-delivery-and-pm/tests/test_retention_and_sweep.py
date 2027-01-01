@@ -20,7 +20,7 @@ for _p in (str(REPO_ROOT), str(BI_DIR), str(AI_DIR)):
 
 from eduoss.contracts.api import LegalHoldSpec
 from eduoss.ops.stack import resolve_lan_hostname, sync_demo_localhost_redirect
-from eduoss.engines.retention import (
+from eduoss.governance.retention import (
     archive_warm_tickets_to_sql,
     evaluate_disposition_manifest,
     execute_approved_disposition,
@@ -280,8 +280,8 @@ def test_synergies_blueprint_overlay_multiyear_work_report_and_audit(
 ) -> None:
     """Verify campus blueprint overlay, cold archive -> Projects Work Report merge, and make audit ingestion."""
     from ai_assistant.projects_store import ProjectsStore, compute_work_report
-    from eduoss.engines.compliance_audit import generate_compliance_report
-    from eduoss.engines.retention import (
+    from eduoss.governance.compliance_audit import generate_compliance_report
+    from eduoss.governance.retention import (
         load_archived_tickets_for_work_report,
         summarize_retention_audit_status,
     )
@@ -368,7 +368,7 @@ def test_legal_compliance_invariants_zero_pii_archival_review_custodians_and_res
     from pydantic import ValidationError
 
     from eduoss.contracts.api import SanitizationCertificate
-    from eduoss.engines.retention import (
+    from eduoss.governance.retention import (
         find_suppressed_records_after_restore,
         summarize_retention_audit_status,
     )
@@ -483,7 +483,7 @@ def test_legal_compliance_invariants_zero_pii_archival_review_custodians_and_res
     assert audit["status"] == "alert"
 
     # 6. MinIO WORM provisioning includes both statutory filings & ITSM archive buckets, and Frappe seed uses valid links
-    from eduoss.services.provisioners import MINIO_REQUIRED_BUCKETS, MINIO_VERSIONED_BUCKETS, MINIO_WORM_BUCKETS
+    from eduoss.ops.provisioners import MINIO_REQUIRED_BUCKETS, MINIO_VERSIONED_BUCKETS, MINIO_WORM_BUCKETS
 
     for bkt in ("lakehouse-statutory-filings", "lakehouse-itsm-archive"):
         assert bkt in MINIO_REQUIRED_BUCKETS
@@ -523,9 +523,9 @@ from dagster import build_asset_context
 import orchestration.definitions as d
 
 # Verify scripts.* imports used by Dagster ops resolve without REPO_ROOT in PYTHONPATH
-from eduoss.engines.retention import load_retention_policy, sweep_closed_tickets_to_archived
-from eduoss.engines.statutory_vault import build_platform_status_from_lakehouse, publish_statutory_filing_vault
-from eduoss.engines.compliance_audit import generate_compliance_report
+from eduoss.governance.retention import load_retention_policy, sweep_closed_tickets_to_archived
+from eduoss.governance.statutory_vault import build_platform_status_from_lakehouse, publish_statutory_filing_vault
+from eduoss.governance.compliance_audit import generate_compliance_report
 
 # Verify daily_kanban_archive_sweep executes cleanly in dry/unconfigured mode
 res = d.daily_kanban_archive_sweep(build_asset_context())
