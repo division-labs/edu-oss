@@ -6,7 +6,7 @@
 
 > **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server ODS/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics.** Companion to the [*edu-oss Playbook*](./edu-oss-playbook.pdf).
 
-https://github.com/user-attachments/assets/ae8ca17c-d3b1-4279-be37-f7116b52d3dc
+https://github.com/user-attachments/assets/01b409bc-19ca-4505-8b2e-bc84ee79ada3
 
 Anyone preparing for a pre-census enrollment briefing recognizes a recurring higher-education paradox: Admissions, the Registrar, Financial Aid, and Institutional Research can each arrive at the same leadership table with different numbers despite running capable local operations. As Karl Weick (1976) observed, universities function as *"loosely coupled systems"* in which academic and administrative units preserve local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad et al. (2024) show how data-capable campus offices become *"effective subunits in ineffective systems,"* tightly coupled to their own internal workflows while remaining loosely coupled to shared institutional definitions.
 
